@@ -152,3 +152,47 @@ class TestConfigWriter:
             with h5py.File(config_path, "r") as f:
                 assert f["source"]["stf_t"].dtype == np.float64
                 assert f["source"]["stf_values"].dtype == np.float64
+
+    def test_writes_force_vector_and_output_groups(self):
+        config = _make_mock_config()
+        config.source_force_vector = [0.6, 0.3, 0.7]
+        domain_bounds = {"xmin": 0, "xmax": 1, "ymin": 0, "ymax": 1, "zmin": 0, "zmax": 2}
+        stf_t = np.array([0.0, 0.001], dtype=np.float64)
+        stf_values = np.array([0.0, 1.0], dtype=np.float64)
+        wf_cfg = {
+            "enabled": True,
+            "fields": ["displacement", "strain"],
+            "dt_s": 0.002,
+            "precision": "float32",
+            "include_pml": True,
+        }
+        st_cfg = {
+            "enabled": False,
+            "fields": [],
+            "dt_s": 0.0,
+            "precision": "float32",
+            "stations": [],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            config_path = os.path.join(td, "config.h5")
+            write_config(
+                config_path,
+                config,
+                domain_bounds,
+                stf_t,
+                stf_values,
+                wavefield_output_cfg=wf_cfg,
+                wavefield_stride=2,
+                station_output_cfg=st_cfg,
+                station_stride=0,
+            )
+            with h5py.File(config_path, "r") as f:
+                np.testing.assert_allclose(f["source/force_vector"][:], [0.6, 0.3, 0.7])
+                assert f["source/force_vector"].compression is None
+                wf = f["output/wavefield"]
+                assert int(wf.attrs["enabled"]) == 1
+                assert int(wf.attrs["stride"]) == 2
+                assert int(wf.attrs["include_pml"]) == 1
+                assert wf.attrs["precision"] == "float32"
+                assert wf.attrs["fields"] == "displacement,strain"
+                assert int(f["output/stations"].attrs["enabled"]) == 0

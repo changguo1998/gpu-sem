@@ -19,7 +19,7 @@ import time
 import h5py
 import numpy as np
 
-from preprocess.config_loader import load_config
+from preprocess.config_loader import load_config, resolve_station_output, resolve_wavefield_output
 from preprocess.topology_reader import read_topology
 
 # ── Logging ──
@@ -377,11 +377,35 @@ def step_lame_and_cfl(
     density: np.ndarray,
     coords: np.ndarray,
     h_min: float,
+    wavefield_output_cfg: dict | None = None,
+    station_output_cfg: dict | None = None,
 ) -> dict:
     """Compute λ/μ, CFL solver_dt, nsteps. C++ stage2 if available."""
     N = int(config.polynomial_order)
     pml_thickness = getattr(config, "pml_thickness", {}) or {}
     pml_widths = _physical_pml_widths(config, coords)
+
+    if wavefield_output_cfg is None:
+        wavefield_output_cfg = resolve_wavefield_output(config)
+    if station_output_cfg is None:
+        station_output_cfg = resolve_station_output(config)
+
+    output_intervals_s: dict[str, float] = {}
+    if wavefield_output_cfg["enabled"]:
+        output_intervals_s["wavefield"] = float(wavefield_output_cfg["dt_s"])
+    if station_output_cfg["enabled"]:
+        output_intervals_s["station"] = float(station_output_cfg["dt_s"])
+
+    wavefield_dt_s = float(output_intervals_s.get("wavefield", 0.0))
+    station_dt_s = float(output_intervals_s.get("station", 0.0))
+    legacy_output_dt = (
+        wavefield_dt_s
+        if wavefield_dt_s > 0.0
+        else (station_dt_s if station_dt_s > 0.0 else float(getattr(config, "output_dt_s", 0.0)))
+    )
+    legacy_precision = str(
+        wavefield_output_cfg.get("precision", getattr(config, "snapshot_precision", "float32"))
+    )
 
     if _PREPROCESS_BINARY is not None:
         # Write vp/vs/density + config to HDF5, run stage2
@@ -395,10 +419,12 @@ def step_lame_and_cfl(
             cfg = f.require_group("config")
             cfg_attrs = {
                 "cfl_safety": float(config.cfl_safety),
-                "output_dt_s": float(config.output_dt_s),
+                "output_dt_s": legacy_output_dt,
+                "wavefield_dt_s": wavefield_dt_s,
+                "station_dt_s": station_dt_s,
                 "total_duration_s": float(config.total_duration_s),
                 "n_ranks": int(config.n_ranks),
-                "snapshot_precision": np.bytes_(config.snapshot_precision.encode()),
+                "snapshot_precision": np.bytes_(legacy_precision.encode()),
                 "storage_limit_gb": float(getattr(config, "storage_limit_gb", 100.0)),
                 "record_depth_max_m": float(config.record_depth_max_m),
                 "nx_elements": int(config.nx_elements),
@@ -425,6 +451,12 @@ def step_lame_and_cfl(
                 mu = np.array(f["field/element/mu"])
             solver_dt = float(stats.get("STAT_SOLVER_DT", "0"))
             snapshot_stride = int(stats.get("STAT_SNAPSHOT_STRIDE", "1"))
+            wavefield_stride = int(
+                stats.get(
+                    "STAT_WAVEFIELD_STRIDE", str(snapshot_stride if wavefield_dt_s > 0 else 0)
+                )
+            )
+            station_stride = int(stats.get("STAT_STATION_STRIDE", "0"))
             nsteps = int(stats.get("STAT_NSTEPS", "0"))
             cfl_dt = float(stats.get("STAT_CFL_DT", "0"))
             elastic_cfl_dt = float(stats.get("STAT_ELASTIC_CFL_DT", cfl_dt))
@@ -448,6 +480,8 @@ def step_lame_and_cfl(
                 "mu": mu,
                 "solver_dt": solver_dt,
                 "snapshot_stride": snapshot_stride,
+                "wavefield_stride": wavefield_stride,
+                "station_stride": station_stride,
                 "nsteps": nsteps,
                 "cfl_dt": cfl_dt,
                 "elastic_cfl_dt": elastic_cfl_dt,
@@ -461,19 +495,25 @@ def step_lame_and_cfl(
     lam = density * (vp**2 - 2.0 * vs**2)
 
     logger.info("Computing CFL (Python)...")
-    from preprocess.cfl_validator import compute_cpml_stability_dt, compute_solver_dt
+    from preprocess.cfl_validator import (
+        CPML_K_MAX_PML,
+        compute_cpml_stability_dt,
+        compute_multi_output_solver_dt,
+    )
 
     vp_max = float(vp.max())
-    from preprocess.cfl_validator import CPML_K_MAX_PML
-
     elastic_cfl_dt = float(config.cfl_safety) * h_min / (vp_max * np.sqrt(CPML_K_MAX_PML))
     cpml_dt_limit = compute_cpml_stability_dt(pml_widths, vp_max)
     cfl_dt = min(elastic_cfl_dt, cpml_dt_limit)
-    solver_dt, snapshot_stride = compute_solver_dt(float(config.output_dt_s), cfl_dt)
+    solver_dt, strides = compute_multi_output_solver_dt(output_intervals_s, cfl_dt)
+    wavefield_stride = int(strides.get("wavefield", 0))
+    station_stride = int(strides.get("station", 0))
+    snapshot_stride = wavefield_stride if wavefield_stride > 0 else max(station_stride, 1)
     nsteps = math.ceil(float(config.total_duration_s) / solver_dt)
     logger.info(
         f"  elastic_cfl_dt={elastic_cfl_dt:.6e}, cpml_dt_limit={cpml_dt_limit:.6e}, "
-        f"solver_dt={solver_dt:.6e}, nsteps={nsteps}"
+        f"solver_dt={solver_dt:.6e}, wavefield_stride={wavefield_stride}, "
+        f"station_stride={station_stride}, nsteps={nsteps}"
     )
 
     return {
@@ -481,6 +521,8 @@ def step_lame_and_cfl(
         "mu": mu,
         "solver_dt": solver_dt,
         "snapshot_stride": snapshot_stride,
+        "wavefield_stride": wavefield_stride,
+        "station_stride": station_stride,
         "nsteps": nsteps,
         "cfl_dt": cfl_dt,
         "elastic_cfl_dt": elastic_cfl_dt,
@@ -651,12 +693,26 @@ def main() -> None:
     _profile_record(profile, "material_interpolation", stage_start)
 
     # ── Step 5: λ/μ + CFL solver_dt ──
+    wavefield_output_cfg = resolve_wavefield_output(config)
+    station_output_cfg = resolve_station_output(config)
     stage_start = time.perf_counter()
-    lame = step_lame_and_cfl(model_path, config, vp, vs, density, coords, h_min)
+    lame = step_lame_and_cfl(
+        model_path,
+        config,
+        vp,
+        vs,
+        density,
+        coords,
+        h_min,
+        wavefield_output_cfg=wavefield_output_cfg,
+        station_output_cfg=station_output_cfg,
+    )
     lam = lame["lam"]
     mu = lame["mu"]
     solver_dt = lame["solver_dt"]
     snapshot_stride = lame["snapshot_stride"]
+    wavefield_stride = lame["wavefield_stride"]
+    station_stride = lame["station_stride"]
     nsteps = lame["nsteps"]
     _profile_record(profile, "lame_cfl", stage_start)
 
@@ -695,6 +751,22 @@ def main() -> None:
         f"{mode_label}, in {src_result['n_src_cell']} element(s)"
     )
     _profile_record(profile, "source_location", stage_start)
+
+    # ── Step 6b: Station location ──
+    station_loc_result = None
+    if station_output_cfg["enabled"]:
+        stage_start = time.perf_counter()
+        from preprocess.station_locator import locate_stations
+
+        logger.info(f"Locating {len(station_output_cfg['stations'])} station(s)...")
+        station_loc_result = locate_stations(
+            station_output_cfg["stations"], coords, vp, vs, density, N, is_pml=is_pml
+        )
+        logger.info(
+            f"  Located {station_loc_result['n_stations']} station(s), "
+            f"{station_loc_result['n_strain_entries']} strain entry/entries"
+        )
+        _profile_record(profile, "station_location", stage_start)
 
     # ── Step 7: STF ──
     stage_start = time.perf_counter()
@@ -818,6 +890,11 @@ def main() -> None:
         snapshot_stride=snapshot_stride,
         nsteps=nsteps,
         recording_map=rec_map,
+        wavefield_output_cfg=wavefield_output_cfg,
+        wavefield_stride=wavefield_stride,
+        station_output_cfg=station_output_cfg,
+        station_stride=station_stride,
+        station_loc_result=station_loc_result,
     )
     config_write_s = time.perf_counter() - stage_start
     logger.info(f"  config write: {config_write_s:.2f}s")

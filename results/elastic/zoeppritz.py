@@ -666,7 +666,7 @@ def _build_mesh_and_write_inputs(
     nsteps = final_step + 1
 
     (work_dir / "partitions").mkdir(parents=True, exist_ok=True)
-    (work_dir / "wavefields" / "x").mkdir(parents=True, exist_ok=True)
+    (work_dir / "output").mkdir(parents=True, exist_ok=True)
     (work_dir / "log").mkdir(parents=True, exist_ok=True)
 
     with h5py.File(work_dir / "config.h5", "w") as config_file:
@@ -688,6 +688,16 @@ def _build_mesh_and_write_inputs(
         )
         simulation.create_dataset("tilex_elements", data=[nx_elements], compression=None)
         simulation.create_dataset("tiley_elements", data=[ny_elements], compression=None)
+        output_grp = config_file.create_group("output")
+        wf_grp = output_grp.create_group("wavefield")
+        wf_grp.attrs.update(
+            enabled=1,
+            dt_s=case.solver_dt_s * final_step,
+            stride=final_step,
+            precision="float64",
+            include_pml=1,
+            fields="displacement",
+        )
         domain = config_file.create_group("domain")
         domain.attrs.update(
             xmin=0.0,
@@ -768,8 +778,7 @@ def _build_mesh_and_write_inputs(
     if float(np.max(np.abs(initial_displacement[near_left_edge]))) / peak_init > 1.0e-7:
         raise ValueError(f"{case.name}: initial packet leaks onto x=0 boundary")
 
-    with h5py.File(work_dir / "wavefields" / "x" / "restart_0.h5", "w") as restart_file:
-        restart_file.attrs["source_direction"] = "x"
+    with h5py.File(work_dir / "output" / "restart_0.h5", "w") as restart_file:
         restart_file.attrs["rank"] = 0
         restart_file.attrs["ngll"] = ngll
         restart_file.attrs["use_global_dof"] = 1
@@ -814,7 +823,7 @@ def run_case_mesh(
             work_dir, case, nx_elements, ny_elements
         )
         subprocess.run(
-            [str(solver_path), "--direction", "x", "--resume"],
+            [str(solver_path), "--output-dir", "output", "--resume"],
             cwd=work_dir,
             check=True,
             capture_output=True,
@@ -826,7 +835,7 @@ def run_case_mesh(
             node_ids = np.asarray(
                 part_file["field/cell/local_cell2rank_node"], dtype=np.int32
             ).ravel()
-        record_path = work_dir / "wavefields" / "x" / f"record_0_{final_step}.h5"
+        record_path = work_dir / "output" / f"record_0_{final_step}.h5"
         with h5py.File(record_path, "r") as record_file:
             local_disp = np.asarray(record_file["displacement"][0], dtype=np.float64).reshape(
                 -1, 3

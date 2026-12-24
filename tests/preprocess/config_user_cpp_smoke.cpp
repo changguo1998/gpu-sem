@@ -36,8 +36,19 @@ Config get_config() {
     config.source_x_m = 2000.0;
     config.source_y_m = 2000.0;
     config.source_z_m = 2000.0;
+    config.source_force_vector = {0.6, 0.3, 0.7};
     config.source_force_amplitude_n = 1.0;
     config.f0_for_pml_hz = 5.0;
+    config.wavefield_output.enabled = true;
+    config.wavefield_output.fields = {"displacement", "velocity", "acceleration", "strain"};
+    config.wavefield_output.dt_s = 0.02;
+    config.wavefield_output.precision = "float64";
+    config.wavefield_output.include_pml = false;
+    config.station_output.enabled = true;
+    config.station_output.fields = {"displacement", "velocity", "acceleration", "strain"};
+    config.station_output.dt_s = 0.02;
+    config.station_output.precision = "float64";
+    config.station_output.stations = {{"STA_CENTER", 2000.0, 2000.0, 2000.0, false}};
     return config;
 }
 

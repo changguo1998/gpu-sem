@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "gf/cuda_check.hpp"
+#include "gf/station.hpp"
 #include "gf/types.hpp"
 
 namespace gf {
@@ -85,6 +86,18 @@ struct CudaDeviceState {
     int n_local_cell = 0;  // number of local elements
     bool use_global_dof = false;
 
+    // --- Station sampling device buffers ---
+    int n_station_cont = 0;
+    int n_station_strain = 0;
+    int32_t* d_station_cont_cells = nullptr;
+    gf::Real* d_station_cont_weights = nullptr;
+    int32_t* d_station_strain_cells = nullptr;
+    gf::Real* d_station_strain_grad_weights = nullptr;
+    gf::Real* d_station_disp_out = nullptr;
+    gf::Real* d_station_vel_out = nullptr;
+    gf::Real* d_station_acc_out = nullptr;
+    gf::Real* d_station_strain_out = nullptr;
+
     bool allocated = false;
 };
 
@@ -129,9 +142,9 @@ void cuda_cpml_update_strain_memory(CudaDeviceState& state, int ngll, int n_node
 void cuda_cpml_accel_contribution(CudaDeviceState& state, gf::Real solver_dt, int ngll,
                                   int n_node);
 
-/// Source injection: add STF * weights to residual at source element nodes.
-void cuda_source_injection(CudaDeviceState& state, int direction, gf::Real stf_val,
-                           int n_src_cell);
+/// Source injection: add (fx, fy, fz) * weights to residual at source element nodes.
+void cuda_source_injection(CudaDeviceState& state, gf::Real force_x, gf::Real force_y,
+                           gf::Real force_z, int n_src_cell);
 
 /// Newmark corrector.
 void cuda_newmark_correct(CudaDeviceState& state, gf::Real dt, gf::Real beta, gf::Real gamma);
@@ -140,6 +153,21 @@ void cuda_newmark_correct(CudaDeviceState& state, gf::Real dt, gf::Real beta, gf
 void cuda_copy_state_to_host(const CudaDeviceState& state, std::vector<gf::Real>& h_displacement,
                              std::vector<gf::Real>& h_velocity,
                              std::vector<gf::Real>& h_acceleration);
+
+/// Selective single-field device -> host copies (for configurable wavefield snapshots).
+void cuda_copy_displacement_to_host(const CudaDeviceState& state,
+                                    std::vector<gf::Real>& h_displacement);
+void cuda_copy_velocity_to_host(const CudaDeviceState& state, std::vector<gf::Real>& h_velocity);
+void cuda_copy_acceleration_to_host(const CudaDeviceState& state,
+                                    std::vector<gf::Real>& h_acceleration);
+
+/// Upload local station bindings and allocate device output buffers.
+void cuda_upload_station_data(CudaDeviceState& state, const StationRecorder& recorder);
+
+/// Sample enabled station fields natively on GPU and copy only tiny station arrays D2H.
+void cuda_sample_stations(const CudaDeviceState& state, const OutputFieldMask& fields,
+                          std::vector<gf::Real>& h_displacement, std::vector<gf::Real>& h_velocity,
+                          std::vector<gf::Real>& h_acceleration, std::vector<gf::Real>& h_strain);
 
 /// Upload state vectors from host when resuming a run.
 void cuda_copy_state_from_host(CudaDeviceState& state, const std::vector<gf::Real>& h_displacement,

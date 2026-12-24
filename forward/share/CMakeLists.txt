@@ -6,8 +6,14 @@
 # (solver.cpp, exchange.cpp, cuda_step.cu) and solver-specific sources (element residual) are
 # compiled per-target in each solver's CMakeLists.txt.
 
-set(SHARED_SRCS src/assembly.cpp src/pml.cpp src/io.cpp src/record.cpp src/restart.cpp
-                src/attenuation.cpp)
+set(SHARED_SRCS
+    src/assembly.cpp
+    src/pml.cpp
+    src/io.cpp
+    src/record.cpp
+    src/station.cpp
+    src/restart.cpp
+    src/attenuation.cpp)
 
 add_library(libgf_shared STATIC ${SHARED_SRCS})
 option(GF_DOUBLE_PRECISION "Use FP64 instead of FP32 in forward solvers" OFF)

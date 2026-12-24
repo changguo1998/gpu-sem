@@ -2,17 +2,23 @@
 
 import importlib
 import importlib.util
+import math
 import sys
 from pathlib import Path
 from types import ModuleType
 
+import numpy as np
+
+VALID_OUTPUT_FIELDS = ("displacement", "velocity", "acceleration", "strain")
+_WAVEFIELD_OUTPUT_KEYS = {"enabled", "fields", "dt_s", "precision", "include_pml"}
+_STATION_OUTPUT_KEYS = {"enabled", "fields", "dt_s", "precision", "stations"}
+_STATION_ITEM_KEYS = {"name", "x_m", "y_m", "z_m", "allow_pml"}
+
 REQUIRED_KEYS = {
     "title": (str,),
     "polynomial_order": (int,),
-    "output_dt_s": (int, float),
     "total_duration_s": (int, float),
     "cfl_safety": (int, float),
-    "snapshot_precision": (str,),
     "storage_limit_gb": (int, float),
     "n_ranks": (int,),
     "pml_thickness": (dict,),
@@ -31,6 +37,251 @@ class ConfigValidationError(Exception):
     """Raised when config validation fails."""
 
     pass
+
+
+def _is_real_number(value: object) -> bool:
+    return isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(
+        value, (bool, np.bool_)
+    )
+
+
+def _validate_output_fields(fields: object, section_name: str) -> list[str]:
+    if not isinstance(fields, (list, tuple)) or len(fields) == 0:
+        raise ConfigValidationError(
+            f"{section_name}.fields must be a non-empty list/tuple of field names"
+        )
+    result: list[str] = []
+    seen: set[str] = set()
+    for entry in fields:
+        if not isinstance(entry, str) or entry not in VALID_OUTPUT_FIELDS:
+            raise ConfigValidationError(
+                f"{section_name}.fields contains invalid field {entry!r}; "
+                f"expected subset of {VALID_OUTPUT_FIELDS}"
+            )
+        if entry in seen:
+            raise ConfigValidationError(
+                f"{section_name}.fields contains duplicate field {entry!r}"
+            )
+        seen.add(entry)
+        result.append(entry)
+    return result
+
+
+def resolve_source_force_vector(mod: ModuleType) -> list[float]:
+    """Return validated unnormalized 3D source force vector [fx, fy, fz]."""
+    raw = getattr(mod, "source_force_vector", None)
+    if raw is None:
+        return [0.0, 0.0, 1.0]
+    if not isinstance(raw, (list, tuple, np.ndarray)):
+        raise ConfigValidationError(
+            f"source_force_vector must be a length-3 sequence, got {type(raw)}"
+        )
+    if len(raw) != 3:
+        raise ConfigValidationError(f"source_force_vector must have length 3, got {len(raw)}")
+    vector: list[float] = []
+    for index, component in enumerate(raw):
+        if not _is_real_number(component):
+            raise ConfigValidationError(
+                f"source_force_vector[{index}] must be a real number, got {component!r}"
+            )
+        value = float(component)
+        if not math.isfinite(value):
+            raise ConfigValidationError(
+                f"source_force_vector[{index}] must be finite, got {value!r}"
+            )
+        vector.append(value)
+    norm = math.sqrt(vector[0] ** 2 + vector[1] ** 2 + vector[2] ** 2)
+    if norm <= 0.0:
+        raise ConfigValidationError("source_force_vector must be non-zero")
+    return vector
+
+
+def resolve_wavefield_output(mod: ModuleType) -> dict:
+    """Resolve and validate wavefield_output (synthesizing legacy defaults if omitted)."""
+    legacy_precision = getattr(mod, "snapshot_precision", "float32")
+    raw = getattr(mod, "wavefield_output", None)
+    if raw is None:
+        if not hasattr(mod, "output_dt_s"):
+            raise ConfigValidationError(
+                "Missing required config field: 'output_dt_s' (or define wavefield_output)"
+            )
+        output_dt_s = getattr(mod, "output_dt_s")
+        if not _is_real_number(output_dt_s) or not math.isfinite(float(output_dt_s)):
+            raise ConfigValidationError(
+                f"output_dt_s must be a finite positive number, got {output_dt_s!r}"
+            )
+        if float(output_dt_s) <= 0.0:
+            raise ConfigValidationError(f"output_dt_s must be > 0, got {output_dt_s}")
+        _validate_snapshot_precision(legacy_precision)
+        return {
+            "enabled": True,
+            "fields": ["strain"],
+            "dt_s": float(output_dt_s),
+            "precision": str(legacy_precision),
+            "include_pml": False,
+        }
+
+    if not isinstance(raw, dict):
+        raise ConfigValidationError(f"wavefield_output must be a dict, got {type(raw)}")
+    unknown_keys = set(raw.keys()) - _WAVEFIELD_OUTPUT_KEYS
+    if unknown_keys:
+        raise ConfigValidationError(f"wavefield_output has unknown key(s): {sorted(unknown_keys)}")
+
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ConfigValidationError(
+            f"wavefield_output.enabled must be a bool, got {type(enabled)}"
+        )
+    precision = raw.get("precision", legacy_precision)
+    if not isinstance(precision, str):
+        raise ConfigValidationError(
+            f"wavefield_output.precision must be a string, got {type(precision)}"
+        )
+    _validate_snapshot_precision(precision)
+
+    include_pml = raw.get("include_pml", False)
+    if not isinstance(include_pml, bool):
+        raise ConfigValidationError(
+            f"wavefield_output.include_pml must be a bool, got {type(include_pml)}"
+        )
+
+    if not enabled:
+        return {
+            "enabled": False,
+            "fields": [],
+            "dt_s": 0.0,
+            "precision": precision,
+            "include_pml": include_pml,
+        }
+
+    fields = _validate_output_fields(raw.get("fields"), "wavefield_output")
+    dt_raw = raw.get("dt_s", getattr(mod, "output_dt_s", None))
+    if not _is_real_number(dt_raw) or not math.isfinite(float(dt_raw)) or float(dt_raw) <= 0.0:
+        raise ConfigValidationError(
+            f"wavefield_output.dt_s must be a finite positive number, got {dt_raw!r}"
+        )
+    return {
+        "enabled": True,
+        "fields": fields,
+        "dt_s": float(dt_raw),
+        "precision": precision,
+        "include_pml": include_pml,
+    }
+
+
+def resolve_station_output(mod: ModuleType) -> dict:
+    """Resolve and validate station_output (disabled by default when omitted)."""
+    raw = getattr(mod, "station_output", None)
+    if raw is None:
+        return {
+            "enabled": False,
+            "fields": [],
+            "dt_s": 0.0,
+            "precision": "float32",
+            "stations": [],
+        }
+
+    if not isinstance(raw, dict):
+        raise ConfigValidationError(f"station_output must be a dict, got {type(raw)}")
+    unknown_keys = set(raw.keys()) - _STATION_OUTPUT_KEYS
+    if unknown_keys:
+        raise ConfigValidationError(f"station_output has unknown key(s): {sorted(unknown_keys)}")
+
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ConfigValidationError(f"station_output.enabled must be a bool, got {type(enabled)}")
+
+    precision = raw.get("precision", "float32")
+    if not isinstance(precision, str):
+        raise ConfigValidationError(
+            f"station_output.precision must be a string, got {type(precision)}"
+        )
+    _validate_snapshot_precision(precision)
+
+    if not enabled:
+        return {
+            "enabled": False,
+            "fields": [],
+            "dt_s": 0.0,
+            "precision": precision,
+            "stations": [],
+        }
+
+    fields = _validate_output_fields(raw.get("fields"), "station_output")
+    wavefield_raw = getattr(mod, "wavefield_output", None)
+    fallback_dt = None
+    if isinstance(wavefield_raw, dict) and wavefield_raw.get("enabled", True):
+        fallback_dt = wavefield_raw.get("dt_s")
+    if fallback_dt is None:
+        fallback_dt = getattr(mod, "output_dt_s", None)
+    dt_raw = raw.get("dt_s", fallback_dt)
+    if not _is_real_number(dt_raw) or not math.isfinite(float(dt_raw)) or float(dt_raw) <= 0.0:
+        raise ConfigValidationError(
+            f"station_output.dt_s must be a finite positive number, got {dt_raw!r}"
+        )
+
+    stations_raw = raw.get("stations")
+    if not isinstance(stations_raw, (list, tuple)) or len(stations_raw) == 0:
+        raise ConfigValidationError("station_output.stations must be a non-empty list of dicts")
+
+    stations: list[dict] = []
+    seen_names: set[str] = set()
+    for index, item in enumerate(stations_raw):
+        if not isinstance(item, dict):
+            raise ConfigValidationError(
+                f"station_output.stations[{index}] must be a dict, got {type(item)}"
+            )
+        unknown_item_keys = set(item.keys()) - _STATION_ITEM_KEYS
+        if unknown_item_keys:
+            raise ConfigValidationError(
+                f"station_output.stations[{index}] has unknown key(s): {sorted(unknown_item_keys)}"
+            )
+        name = item.get("name")
+        if not isinstance(name, str) or not name or "/" in name or "\x00" in name:
+            raise ConfigValidationError(
+                f"station_output.stations[{index}].name must be a non-empty ASCII string "
+                "without '/' or NUL"
+            )
+        try:
+            name.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise ConfigValidationError(
+                f"station_output.stations[{index}].name must be ASCII, got {name!r}"
+            ) from exc
+        if name in seen_names:
+            raise ConfigValidationError(
+                f"station_output.stations contains duplicate name {name!r}"
+            )
+        seen_names.add(name)
+
+        coords: dict[str, float] = {}
+        for axis in ("x_m", "y_m", "z_m"):
+            if axis not in item:
+                raise ConfigValidationError(
+                    f"station_output.stations[{index}] missing required field '{axis}'"
+                )
+            coord_val = item[axis]
+            if not _is_real_number(coord_val) or not math.isfinite(float(coord_val)):
+                raise ConfigValidationError(
+                    f"station_output.stations[{index}].{axis} must be a finite real number, "
+                    f"got {coord_val!r}"
+                )
+            coords[axis] = float(coord_val)
+
+        allow_pml = item.get("allow_pml", False)
+        if not isinstance(allow_pml, bool):
+            raise ConfigValidationError(
+                f"station_output.stations[{index}].allow_pml must be a bool, got {type(allow_pml)}"
+            )
+        stations.append({"name": name, **coords, "allow_pml": allow_pml})
+
+    return {
+        "enabled": True,
+        "fields": fields,
+        "dt_s": float(dt_raw),
+        "precision": precision,
+        "stations": stations,
+    }
 
 
 def load_config(config_path: str, validate: bool = True) -> ModuleType:
@@ -105,8 +356,10 @@ def validate_config(mod: ModuleType) -> None:
     # Validate ranges
     _validate_range(mod)
     _validate_pml_thickness(mod.pml_thickness)
-    _validate_snapshot_precision(mod.snapshot_precision)
     _validate_tile_sizes(mod)
+    resolve_source_force_vector(mod)
+    resolve_wavefield_output(mod)
+    resolve_station_output(mod)
 
 
 def _validate_range(mod: ModuleType) -> None:
@@ -116,7 +369,7 @@ def _validate_range(mod: ModuleType) -> None:
     if mod.polynomial_order < 1:
         errors.append(f"polynomial_order must be >= 1, got {mod.polynomial_order}")
 
-    if mod.output_dt_s <= 0:
+    if hasattr(mod, "output_dt_s") and mod.output_dt_s <= 0:
         errors.append(f"output_dt_s must be > 0, got {mod.output_dt_s}")
 
     if mod.total_duration_s <= 0:

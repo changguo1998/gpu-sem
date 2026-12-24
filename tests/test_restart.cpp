@@ -30,12 +30,12 @@ TEST_CASE("Restart round-trip preserves C-PML state", "[restart][cpml]") {
     part.rmemory_strain = {4.1, 4.2, 4.3, 4.4, 4.5};
 
     {
-        RestartWriter writer(output_dir.string(), "x", 0, 1, 2, true, 2);
+        RestartWriter writer(output_dir.string(), 0, 1, 2, true, 2);
         writer.write(20, 0.2, displacement, velocity, acceleration, damping, &part);
         writer.close();
     }
 
-    RestartState state = read_restart(output_dir.string(), "x", 0);
+    RestartState state = read_restart(output_dir.string(), 0);
     REQUIRE(state.step == 20);
     REQUIRE(state.time_s == Catch::Approx(0.2));
     REQUIRE(state.has_cpml);
@@ -44,12 +44,12 @@ TEST_CASE("Restart round-trip preserves C-PML state", "[restart][cpml]") {
     REQUIRE(state.rmemory_displ == part.rmemory_displ);
     REQUIRE(state.rmemory_strain == part.rmemory_strain);
 
-    const std::filesystem::path restart_path = output_dir / "x/restart_0.h5";
+    const std::filesystem::path restart_path = output_dir / "restart_0.h5";
     hid_t file = H5Fopen(restart_path.c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
     REQUIRE(file >= 0);
     REQUIRE(H5Ldelete(file, "rmemory_strain", H5P_DEFAULT) >= 0);
     H5Fclose(file);
-    REQUIRE_THROWS_AS(read_restart(output_dir.string(), "x", 0), std::runtime_error);
+    REQUIRE_THROWS_AS(read_restart(output_dir.string(), 0), std::runtime_error);
 
     std::filesystem::remove_all(output_dir);
 }
@@ -70,24 +70,24 @@ TEST_CASE("Restart round-trip preserves SLS attenuation state", "[restart][sls]"
     part.strain_old = {0.01, -0.02, 0.03, 0.04, -0.05, 0.06};
 
     {
-        RestartWriter writer(output_dir.string(), "y", 0, 1, 2, true, 2);
+        RestartWriter writer(output_dir.string(), 0, 1, 2, true, 2);
         writer.write(15, 0.375, displacement, velocity, acceleration, damping, &part);
         writer.close();
     }
 
-    RestartState state = read_restart(output_dir.string(), "y", 0);
+    RestartState state = read_restart(output_dir.string(), 0);
     REQUIRE(state.step == 15);
     REQUIRE(state.time_s == Catch::Approx(0.375));
     REQUIRE(state.has_attenuation);
     REQUIRE(state.rmemory_sls == part.rmemory_sls);
     REQUIRE(state.sls_strain_old == part.strain_old);
 
-    const std::filesystem::path restart_path = output_dir / "y/restart_0.h5";
+    const std::filesystem::path restart_path = output_dir / "restart_0.h5";
     hid_t file = H5Fopen(restart_path.c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
     REQUIRE(file >= 0);
     REQUIRE(H5Ldelete(file, "sls_strain_old", H5P_DEFAULT) >= 0);
     H5Fclose(file);
-    REQUIRE_THROWS_AS(read_restart(output_dir.string(), "y", 0), std::runtime_error);
+    REQUIRE_THROWS_AS(read_restart(output_dir.string(), 0), std::runtime_error);
 
     std::filesystem::remove_all(output_dir);
 }

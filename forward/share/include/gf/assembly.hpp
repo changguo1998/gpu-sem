@@ -30,4 +30,10 @@ void gather_from_rank(const std::vector<gf::Real>& rank_node_field,
                       const std::vector<int32_t>& local_cell2rank_node, int n_local_cell,
                       int n_node, std::vector<gf::Real>& local_cell_field);
 
+/// Gather per-rank global field for a selected subset of local cells only.
+void gather_cells_from_rank(const std::vector<gf::Real>& rank_node_field,
+                            const std::vector<int32_t>& local_cell2rank_node,
+                            const std::vector<int32_t>& output_cell_local, int n_node,
+                            std::vector<gf::Real>& output_cell_field);
+
 }  // namespace gf

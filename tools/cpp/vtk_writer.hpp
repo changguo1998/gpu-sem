@@ -105,6 +105,15 @@ public:
         fputc('\n', fp_);
     }
 
+    void write_vector_field(const std::string& name, const std::vector<float>& data) {
+        fprintf(fp_, "VECTORS %s float\n", name.c_str());
+        std::vector<float> be(data.size());
+        for (size_t i = 0; i < data.size(); ++i)
+            be[i] = to_big_float(data[i]);
+        fwrite(be.data(), sizeof(float), be.size(), fp_);
+        fputc('\n', fp_);
+    }
+
     void begin_point_data(int64_t n_points) { fprintf(fp_, "POINT_DATA %ld\n", (long)n_points); }
 
 private:

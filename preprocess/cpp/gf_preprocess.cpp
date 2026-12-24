@@ -181,8 +181,17 @@ static int run_main(int argc, char** argv) {
             H5Sclose(sp);
         };
 
+        const double wf_dt =
+            stage2_cfg.wavefield_output.enabled
+                ? (stage2_cfg.wavefield_output.dt_s > 0.0 ? stage2_cfg.wavefield_output.dt_s
+                                                          : stage2_cfg.output_dt_s)
+                : 0.0;
+        const double st_dt =
+            stage2_cfg.station_output.enabled ? stage2_cfg.station_output.dt_s : 0.0;
         write_dbl("cfl_safety", stage2_cfg.cfl_safety);
         write_dbl("output_dt_s", stage2_cfg.output_dt_s);
+        write_dbl("wavefield_dt_s", wf_dt);
+        write_dbl("station_dt_s", st_dt);
         write_dbl("total_duration_s", stage2_cfg.total_duration_s);
         write_dbl("storage_limit_gb", stage2_cfg.storage_limit_gb);
         write_dbl("record_depth_max_m", stage2_cfg.record_depth_max_m);
@@ -236,6 +245,8 @@ static int run_main(int argc, char** argv) {
     // Stage2 is authoritative for the solver timestep and total step count.
     double solver_dt = 0.0;
     int snapshot_stride = 0;
+    int wavefield_stride = 0;
+    int station_stride = 0;
     int64_t nsteps64 = 0;
     {
         hid_t info_group = H5Gopen2(model_fid, "info", H5P_DEFAULT);
@@ -249,6 +260,18 @@ static int run_main(int argc, char** argv) {
         attribute = H5Aopen(info_group, "snapshot_stride", H5P_DEFAULT);
         H5Aread(attribute, H5T_NATIVE_INT, &snapshot_stride);
         H5Aclose(attribute);
+        if (H5Aexists(info_group, "wavefield_stride") > 0) {
+            attribute = H5Aopen(info_group, "wavefield_stride", H5P_DEFAULT);
+            H5Aread(attribute, H5T_NATIVE_INT, &wavefield_stride);
+            H5Aclose(attribute);
+        } else {
+            wavefield_stride = cfg.wavefield_output.enabled ? snapshot_stride : 0;
+        }
+        if (H5Aexists(info_group, "station_stride") > 0) {
+            attribute = H5Aopen(info_group, "station_stride", H5P_DEFAULT);
+            H5Aread(attribute, H5T_NATIVE_INT, &station_stride);
+            H5Aclose(attribute);
+        }
         attribute = H5Aopen(info_group, "nsteps", H5P_DEFAULT);
         H5Aread(attribute, H5T_NATIVE_INT64, &nsteps64);
         H5Aclose(attribute);
@@ -440,6 +463,20 @@ static int run_main(int argc, char** argv) {
                                 source_result.xi[0], source_result.eta[0], source_result.zeta[0]);
     }
 
+    gf::StationLocationResult station_result;
+    const gf::StationLocationResult* station_result_ptr = nullptr;
+    if (cfg.station_output.enabled && !cfg.station_output.stations.empty()) {
+        GF_PREPROCESS_DEBUG_LOG("=== Station location ===\n");
+        std::vector<double> vs_flat = gf::h5::read_double(model_fid, "field/element/vs");
+        std::vector<double> density_flat = gf::h5::read_double(model_fid, "field/element/density");
+        station_result =
+            gf::locate_stations(cfg.station_output.stations, gll_coords.data(), vp_flat.data(),
+                                vs_flat.data(), density_flat.data(), n_cell, ngll, is_pml.data());
+        station_result_ptr = &station_result;
+        GF_PREPROCESS_DEBUG_LOG("  Located %d station(s), %d strain entry/entries\n",
+                                station_result.n_stations, station_result.n_strain_entries);
+    }
+
     H5Fclose(model_fid);
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -474,7 +511,8 @@ static int run_main(int argc, char** argv) {
         std::filesystem::path(model_path).parent_path() / "config.h5";
     gf::write_config_h5(config_path.c_str(), cfg, solver_dt, snapshot_stride, nsteps, stf_times,
                         stf_values, source_result, domain_bounds, nz_elements,
-                        record_depth_actual_m);
+                        record_depth_actual_m, station_result_ptr, wavefield_stride,
+                        station_stride);
 
     GF_PREPROCESS_DEBUG_LOG("=== Preprocess complete ===\n");
     return 0;

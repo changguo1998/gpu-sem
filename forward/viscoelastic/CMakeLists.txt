@@ -22,8 +22,4 @@ add_gf_physics_solvers(
     CPU_ELEM_SRCS
     ${VISCO_CPU_SRCS}
     CUDA_ELEM_SRCS
-    ${VISCO_CUDA_SRCS}
-    EXTRA_SRCS
-    src/solver.cpp
-    EXTRA_INCLUDES
-    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    ${VISCO_CUDA_SRCS})

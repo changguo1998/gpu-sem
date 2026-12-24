@@ -36,29 +36,6 @@ void write_scalar_attr(hid_t loc_id, const std::string& name, hid_t type_id, con
         throw std::runtime_error("H5Awrite failed for attr: " + name);
 }
 
-// Overwrite string attribute: delete if exists, then create+write
-void write_string_attr(hid_t loc_id, const std::string& name, const std::string& value) {
-    if (H5Aexists(loc_id, name.c_str()) > 0) {
-        H5Adelete(loc_id, name.c_str());
-    }
-    hid_t str_type = H5Tcopy(H5T_C_S1);
-    H5Tset_size(str_type, value.size());
-    hid_t attr_space = H5Screate(H5S_SCALAR);
-    hid_t attr_id =
-        H5Acreate2(loc_id, name.c_str(), str_type, attr_space, H5P_DEFAULT, H5P_DEFAULT);
-    if (attr_id < 0) {
-        H5Sclose(attr_space);
-        H5Tclose(str_type);
-        throw std::runtime_error("H5Acreate2 failed for string attr: " + name);
-    }
-    herr_t status = H5Awrite(attr_id, str_type, value.c_str());
-    H5Aclose(attr_id);
-    H5Sclose(attr_space);
-    H5Tclose(str_type);
-    if (status < 0)
-        throw std::runtime_error("H5Awrite failed for string attr: " + name);
-}
-
 void write_dset(hid_t loc_id, const std::string& name, const std::vector<gf::Real>& data, int ndim,
                 const hsize_t* dims) {
     hid_t space = H5Screate_simple(ndim, dims, nullptr);
@@ -80,18 +57,15 @@ void write_dset(hid_t loc_id, const std::string& name, const std::vector<gf::Rea
 
 }  // anonymous namespace
 
-RestartWriter::RestartWriter(const std::string& output_dir, const std::string& source_direction,
-                             int rank, int n_local_cell, int ngll, bool use_global_dof,
-                             int n_rank_node)
+RestartWriter::RestartWriter(const std::string& output_dir, int rank, int n_local_cell, int ngll,
+                             bool use_global_dof, int n_rank_node)
     : rank_(rank),
       n_elem_local_(n_local_cell),
       ngll_(ngll),
-      source_direction_(source_direction),
       use_global_dof_(use_global_dof),
       n_rank_node_(n_rank_node) {
-    std::string restart_dir = output_dir + "/" + source_direction;
-    filepath_ = restart_dir + "/restart_" + std::to_string(rank) + ".h5";
-    std::filesystem::create_directories(restart_dir);
+    filepath_ = output_dir + "/restart_" + std::to_string(rank) + ".h5";
+    std::filesystem::create_directories(output_dir);
 }
 
 RestartWriter::~RestartWriter() {
@@ -114,7 +88,6 @@ void RestartWriter::write(int step, double time_s, const std::vector<gf::Real>& 
     }
 
     try {
-        write_string_attr(file_id, "source_direction", source_direction_);
         write_scalar_attr(file_id, "rank", H5T_NATIVE_INT, &rank_);
         write_scalar_attr(file_id, "ngll", H5T_NATIVE_INT, &ngll_);
         int dof_flag = use_global_dof_ ? 1 : 0;
@@ -178,10 +151,8 @@ void RestartWriter::write(int step, double time_s, const std::vector<gf::Real>& 
 /// Close the restart resource (no-op; each write creates, closes, and atomically replaces).
 void RestartWriter::close() {}
 
-RestartState read_restart(const std::string& output_dir, const std::string& source_direction,
-                          int rank) {
-    std::string filepath =
-        output_dir + "/" + source_direction + "/restart_" + std::to_string(rank) + ".h5";
+RestartState read_restart(const std::string& output_dir, int rank) {
+    std::string filepath = output_dir + "/restart_" + std::to_string(rank) + ".h5";
 
     hid_t fid = H5Fopen(filepath.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
     if (fid < 0) {

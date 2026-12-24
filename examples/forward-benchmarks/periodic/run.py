@@ -74,6 +74,16 @@ def write_config(args, intervals, stride):
             simulation.create_dataset(
                 f"tile{axis}_elements", data=[args.elements], compression=None
             )
+        output_grp = config.create_group("output")
+        wf_grp = output_grp.create_group("wavefield")
+        wf_grp.attrs.update(
+            enabled=1,
+            dt_s=stride * args.dt,
+            stride=stride,
+            precision="float64",
+            include_pml=1,
+            fields="displacement,velocity,acceleration",
+        )
         domain = config.create_group("domain")
         for axis in "xyz":
             domain.attrs[axis + "min"] = 0.0
@@ -163,7 +173,7 @@ def main():
     for rank, slab in enumerate(slabs):
         cells = np.arange(slab[0] * args.elements**2, (slab[-1] + 1) * args.elements**2)
         write_partition(args, points, rank, cells)
-    subprocess.run([*launcher, executable, "--direction", args.axis], check=True)
+    subprocess.run([*launcher, executable, "--output-dir", "output"], check=True)
 
 
 if __name__ == "__main__":

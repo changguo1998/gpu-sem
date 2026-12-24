@@ -1,6 +1,6 @@
 // forward/elastic/src/main.cpp
 //
-// gf_solver --direction {x,y,z} [--resume]
+// gf_solver_elastic_* [--config PATH] [--partitions-dir DIR] [--output-dir DIR] [--resume]
 #include "gf/solver.hpp"
 
 int main(int argc, char** argv) {

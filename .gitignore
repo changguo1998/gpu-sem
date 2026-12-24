@@ -21,6 +21,7 @@ bin/
 bin-*/
 
 # Simulation output (reproducible from preprocess + solver)
+output/
 wavefields/
 restart/
 

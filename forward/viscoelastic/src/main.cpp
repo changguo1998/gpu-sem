@@ -1,6 +1,6 @@
 // forward/viscoelastic/src/main.cpp
 //
-// gf_solver_viscoelastic --direction {x,y,z} [--resume]
+// gf_solver_viscoelastic_* [--config PATH] [--partitions-dir DIR] [--output-dir DIR] [--resume]
 #include "gf/solver.hpp"
 
 int main(int argc, char** argv) {

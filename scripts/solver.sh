@@ -8,8 +8,8 @@
 #
 # Usage:
 #   scripts/solver.sh                                    # interactive menu
-#   scripts/solver.sh --physics elastic --backend cpu --mpi -- --direction x
-#   scripts/solver.sh --physics elastic --backend cuda -- --direction x
+#   scripts/solver.sh --physics elastic --backend cpu --mpi -- --output-dir output
+#   scripts/solver.sh --physics elastic --backend cuda -- --output-dir output
 #
 # Options:
 #   --physics elastic|viscoelastic    Solver physics (required in CLI mode)
@@ -63,9 +63,9 @@ ${BOLD}Options:${NC}
   -h, --help                        Show this help
 
 ${BOLD}Examples:${NC}
-  $0 --physics elastic --backend cpu --mpi -- --direction x
-  $0 --physics elastic --backend cuda -- --direction x
-  $0 --physics viscoelastic --backend cpu --mpi --n-ranks 16 -- --direction x
+  $0 --physics elastic --backend cpu --mpi -- --output-dir output
+  $0 --physics elastic --backend cuda -- --output-dir output
+  $0 --physics viscoelastic --backend cpu --mpi --n-ranks 16 -- --resume
   $0                                              # interactive mode
 
 ${BOLD}Available binaries in ${BIN_DIR}:${NC}
@@ -195,7 +195,7 @@ interactive() {
 	fi
 
 	local extra=""
-	read -r -p "Extra solver args (e.g. --direction x): " extra
+	read -r -p "Extra solver args (e.g. --output-dir output --resume): " extra
 	INTERACTIVE_SOLVER_ARGS=()
 	if [ -n "$extra" ]; then
 		read -r -a INTERACTIVE_SOLVER_ARGS <<<"$extra"

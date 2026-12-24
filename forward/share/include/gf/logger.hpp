@@ -25,12 +25,12 @@ namespace gf {
 
 class Logger {
 public:
-    Logger(const std::string& direction, int rank) : rank_(rank) {
+    explicit Logger(int rank) : rank_(rank) {
         // Create log directory
         std::filesystem::create_directories("log");
 
         std::ostringstream filename;
-        filename << "log/forward_" << direction << "_" << rank << ".log";
+        filename << "log/forward_" << rank << ".log";
         file_.open(filename.str(), std::ios::out | std::ios::trunc);
         if (!file_.is_open() && rank_ == 0) {
             std::cerr << "[Rank 0] WARNING: Cannot open log file: " << filename.str() << std::endl;

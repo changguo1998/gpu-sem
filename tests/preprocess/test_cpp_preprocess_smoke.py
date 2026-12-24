@@ -203,11 +203,19 @@ def test_cpp_run_writes_solver_ready_partitions(tmp_path: Path, bottom_width: fl
         for partition in partitions:
             partition.close()
 
-    (tmp_path / "wavefields/x").mkdir(parents=True)
-    _run([mpirun, "-n", "2", str(solver), "--direction", "x"], cwd=tmp_path)
-    record_paths = sorted((tmp_path / "wavefields/x").glob("record_*.h5"))
+    _run([mpirun, "-n", "2", str(solver), "--output-dir", "output"], cwd=tmp_path)
+    map_paths = sorted((tmp_path / "output").glob("wavefield_map_*.h5"))
+    record_paths = sorted((tmp_path / "output").glob("record_*_*.h5"))
+    stations_path = tmp_path / "output" / "stations.h5"
+    assert len(map_paths) == 2
     assert record_paths
+    assert stations_path.is_file()
     with h5py.File(record_paths[-1], "r") as record:
         assert record["strain"].shape[-1] == 6
         assert np.all(np.isfinite(record["strain"]))
         assert np.any(np.asarray(record["strain"]) != 0.0)
+    with h5py.File(stations_path, "r") as stations:
+        assert int(stations.attrs["n_stations"]) == 1
+        assert int(stations.attrs["n_strain_entries"]) >= 1
+        assert np.all(np.isfinite(stations["displacement"]))
+        assert np.all(np.isfinite(stations["strain"]))

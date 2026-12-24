@@ -20,12 +20,19 @@ def _find_stage2_binary() -> str | None:
     this_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(this_dir)
 
-    candidates = [
-        os.path.join(project_root, "bin", "gf_preprocess"),
-        os.path.join(this_dir, "cpp", "bin", "gf_preprocess"),
-        os.path.join(this_dir, "cpp", "build", "gf_preprocess"),
-        "gf_preprocess",  # PATH
-    ]
+    candidates: list[str] = []
+    bin_dir_env = os.environ.get("GF_BIN_DIR")
+    if bin_dir_env:
+        candidates.append(os.path.join(bin_dir_env, "gf_preprocess"))
+    candidates.extend(
+        [
+            os.path.join(project_root, "bin", "gf_preprocess"),
+            os.path.join(project_root, "bin-debug", "gf_preprocess"),
+            os.path.join(this_dir, "cpp", "bin", "gf_preprocess"),
+            os.path.join(this_dir, "cpp", "build", "gf_preprocess"),
+            "gf_preprocess",  # PATH
+        ]
+    )
     for cand in candidates:
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             logger.debug(f"Found stage2 binary: {cand}")

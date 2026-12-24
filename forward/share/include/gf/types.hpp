@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -7,6 +8,45 @@
 #include "gf/precision.hpp"
 
 namespace gf {
+
+struct OutputFieldMask {
+    bool displacement = false;
+    bool velocity = false;
+    bool acceleration = false;
+    bool strain = false;
+
+    bool any() const noexcept { return displacement || velocity || acceleration || strain; }
+};
+
+struct WavefieldOutputSettings {
+    bool enabled = false;
+    OutputFieldMask fields;
+    double dt_s = 0.0;
+    int stride = 0;
+    std::string precision = "float32";
+    bool include_pml = false;
+};
+
+struct StationOutputSettings {
+    bool enabled = false;
+    OutputFieldMask fields;
+    double dt_s = 0.0;
+    int stride = 0;
+    std::string precision = "float32";
+    int n_stations = 0;
+    int n_strain_entries = 0;
+    std::vector<std::string> names;
+    std::vector<double> coords;                 // [n_stations * 3]
+    std::vector<int64_t> canonical_cell_ids;    // [n_stations]
+    std::vector<gf::Real> canonical_weights;    // [n_stations * n_node]
+    std::vector<int32_t> strain_station_index;  // [n_strain_entries]
+    std::vector<int64_t> strain_cell_ids;       // [n_strain_entries]
+    std::vector<gf::Real> strain_grad_weights;  // [n_strain_entries * n_node * 3]
+    std::vector<double> strain_cell_centroids;  // [n_strain_entries * 3]
+    std::vector<double> strain_vp_m_s;          // [n_strain_entries]
+    std::vector<double> strain_vs_m_s;          // [n_strain_entries]
+    std::vector<double> strain_density_kg_m3;   // [n_strain_entries]
+};
 
 // --- Quadrature ---
 struct GLLQuad {
@@ -38,6 +78,7 @@ struct RankData {
     std::vector<gf::Real> vp, vs, density;  // material at GLL nodes
     std::vector<gf::Real> lambda_, mu_;     // precomputed elastic coefficients at GLL nodes
     std::vector<gf::Real> pml_damping;      // PML damping, 0=interior (legacy linear-ramp)
+    std::vector<int8_t> is_pml;             // [n_local_cell] 1=PML, 0=interior
 
     // C-PML data (recursive convolution PML, Wang et al. 2006)
     // Per-element region code: 0=interior, 1-7=PML region (see cpml.md §2.2)
@@ -152,6 +193,11 @@ struct ConfigData {
     std::vector<gf::Real> stf_t;
     std::vector<gf::Real> stf_values;
     double source_x = 0.0, source_y = 0.0, source_z = 0.0;
+    std::array<gf::Real, 3> source_force_vector = {0.0, 0.0, 1.0};
+
+    // Configurable outputs
+    WavefieldOutputSettings wavefield_output;
+    StationOutputSettings station_output;
 
     // Source elements (precomputed by preprocess/source_locator.py)
     std::vector<int64_t> src_cell_ids;  // global 1-based element IDs containing source

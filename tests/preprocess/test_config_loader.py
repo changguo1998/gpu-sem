@@ -162,3 +162,86 @@ def density_kg_m3(x, y, z): return 2500.0
 """)
         with pytest.raises(ConfigValidationError, match="output_dt_s"):
             load_config(str(config_path))
+
+    def test_stage2_configurable_io_and_force_vector(self, tmp_dir):
+        """Modern config with source_force_vector, wavefield_output, station_output validates."""
+        from preprocess.config_loader import (
+            resolve_source_force_vector,
+            resolve_station_output,
+            resolve_wavefield_output,
+        )
+
+        config_path = tmp_dir / "modern.py"
+        config_path.write_text("""title = "modern"
+polynomial_order = 2
+total_duration_s = 0.5
+cfl_safety = 0.5
+storage_limit_gb = 10
+n_ranks = 1
+pml_thickness = {"xmin": 0, "xmax": 0, "ymin": 0, "ymax": 0, "zmin": 0, "zmax": 0}
+source_x_m = 500.0
+source_y_m = 500.0
+source_force_vector = [0.6, 0.3, 0.7]
+wavefield_output = {
+    "enabled": True,
+    "fields": ["displacement", "strain"],
+    "dt_s": 0.02,
+    "include_pml": False,
+}
+station_output = {
+    "enabled": True,
+    "fields": ["displacement", "velocity", "acceleration", "strain"],
+    "dt_s": 0.01,
+    "stations": [{"name": "STA1", "x_m": 250.0, "y_m": 250.0, "z_m": 250.0}],
+}
+record_depth_max_m = 1000.0
+nx_elements = 4
+ny_elements = 4
+nz_elements = 4
+tilex_elements = [4]
+tiley_elements = [4]
+log_stride = 1
+def stf_func(t): return 1.0
+def vp_m_s(x, y, z): return 3000.0
+def vs_m_s(x, y, z): return 1500.0
+def density_kg_m3(x, y, z): return 2500.0
+""")
+        mod = load_config(str(config_path))
+        assert resolve_source_force_vector(mod) == [0.6, 0.3, 0.7]
+        wf = resolve_wavefield_output(mod)
+        assert wf["precision"] == "float32"
+        assert wf["fields"] == ["displacement", "strain"]
+        assert wf["include_pml"] is False
+        st = resolve_station_output(mod)
+        assert st["precision"] == "float32"
+        assert len(st["stations"]) == 1
+        assert st["stations"][0]["allow_pml"] is False
+
+    def test_zero_force_vector_raises(self, tmp_dir):
+        config_path = tmp_dir / "zero_force.py"
+        config_path.write_text("""title = "zero_force"
+polynomial_order = 2
+output_dt_s = 0.01
+total_duration_s = 0.5
+cfl_safety = 0.5
+snapshot_precision = "float32"
+storage_limit_gb = 10
+n_ranks = 1
+pml_thickness = {"xmin": 0, "xmax": 0, "ymin": 0, "ymax": 0, "zmin": 0, "zmax": 0}
+source_x_m = 500.0
+source_y_m = 500.0
+source_force_vector = [0.0, 0.0, 0.0]
+record_depth_max_m = 1000.0
+nx_elements = 4
+ny_elements = 4
+nz_elements = 4
+tilex_elements = [4]
+tiley_elements = [4]
+log_stride = 1
+def stf_func(t): return 1.0
+def vp_m_s(x, y, z): return 3000.0
+def vs_m_s(x, y, z): return 1500.0
+def density_kg_m3(x, y, z): return 2500.0
+""")
+        with pytest.raises(ConfigValidationError, match="non-zero"):
+            load_config(str(config_path))

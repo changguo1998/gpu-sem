@@ -58,47 +58,11 @@ if(MPI_FOUND)
     # Restart round-trip tests (HDF5 + C-PML state)
     add_gf_test(test_restart test_restart.cpp)
 
-    # Fixture setup: create record output directories
-    add_test(NAME "record_test_prepare" COMMAND ${CMAKE_COMMAND} -E make_directory "wavefields/x"
-                                                "wavefields/y")
-    set_tests_properties(
-        record_test_prepare PROPERTIES FIXTURES_SETUP "record_test" WORKING_DIRECTORY
-                                       "${CMAKE_CURRENT_BINARY_DIR}")
+    # Record writer tests (HDF5) — unified schema across Debug and Release
+    add_gf_test(test_record test_record.cpp)
 
-    if(DEBUG)
-        # Record writer tests (HDF5) Note: Manual registration instead of catch_discover_tests so
-        # CTest creates output directories before running (caller creates dirs, not C++ code).
-        add_gf_test_build(test_record test_record.cpp)
-
-        # Record test cases (registered manually to depend on fixture)
-        add_test(NAME "RecordWriter writes full-domain dynamic fields"
-                 COMMAND test_record "RecordWriter writes full-domain dynamic fields")
-        set_tests_properties(
-            "RecordWriter writes full-domain dynamic fields"
-            PROPERTIES FIXTURES_REQUIRED "record_test" WORKING_DIRECTORY
-                       "${CMAKE_CURRENT_BINARY_DIR}")
-
-        add_test(NAME "RecordWriter with float32" COMMAND test_record "RecordWriter with float32")
-        set_tests_properties(
-            "RecordWriter with float32" PROPERTIES FIXTURES_REQUIRED "record_test"
-                                                   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-    endif()
-
-    # Compile the production RecordWriter branch regardless of DEBUG.
-    add_executable(test_record_release test_record_release.cpp
-                                       ${CMAKE_SOURCE_DIR}/forward/share/src/record.cpp)
-    target_include_directories(
-        test_record_release PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(test_record_release PRIVATE Catch2::Catch2WithMain ${HDF5_C_LIBRARIES})
-    target_compile_features(test_record_release PRIVATE cxx_std_17)
-    if(GF_DOUBLE_PRECISION)
-        target_compile_definitions(test_record_release PRIVATE GF_DOUBLE_PRECISION)
-    endif()
-    target_compile_options(test_record_release PRIVATE -UDEBUG)
-    add_test(NAME "Release RecordWriter writes compact strain only" COMMAND test_record_release)
-    set_tests_properties(
-        "Release RecordWriter writes compact strain only"
-        PROPERTIES FIXTURES_REQUIRED "record_test" WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    # Station recorder tests (HDF5, shard merge, resume truncation)
+    add_gf_test(test_station test_station.cpp)
     # Assembly tests
     add_gf_test(test_assembly test_assembly.cpp)
 

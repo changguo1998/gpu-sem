@@ -4,12 +4,12 @@
 // Keep Python edition in tools/model2vtk.py for reference.
 
 #include <omp.h>
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <set>
@@ -25,8 +25,10 @@ using namespace gf_h5io;
 
 // ── CLI ────────────────────────────────────────────────────────────
 static void print_usage(const char* prog) {
-    std::fprintf(stderr, "Usage: %s [--verbose] [--model MODEL.H5] [--vtk-dir DIR]\n", prog);
-    std::fprintf(stderr, "  Reads model.h5 (and partitions/ if present), writes vtk/model.vtk\n");
+    std::fprintf(stderr,
+                 "Usage: %s [--verbose] [--model MODEL.H5] [--config CONFIG.H5] [--vtk-dir DIR]\n",
+                 prog);
+    std::fprintf(stderr, "  Reads model.h5 (and config.h5 if present), writes vtk/model.vtk\n");
 }
 
 // ── Mesh vertex interpolation (cell-averaged → vertex) ────────────
@@ -93,7 +95,6 @@ int main(int argc, char** argv) {
     std::string model_path = "model.h5";
     std::string vtk_dir = "vtk";
     std::string config_path = "config.h5";
-    std::string part_dir = "partitions";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -101,34 +102,21 @@ int main(int argc, char** argv) {
             verbose = true;
         else if (arg == "--model" && i + 1 < argc)
             model_path = argv[++i];
+        else if (arg == "--config" && i + 1 < argc)
+            config_path = argv[++i];
         else if (arg == "--vtk-dir" && i + 1 < argc)
             vtk_dir = argv[++i];
         else if (arg == "--help" || arg == "-h") {
             print_usage(argv[0]);
             return 0;
         } else {
-            std::cerr << "Unknown option: " << arg << "\n";
+            std::cerr << "Unknown or incomplete option: " << arg << "\n";
             print_usage(argv[0]);
             return 1;
         }
     }
 
-    // Create output directory
-    std::string mkdir_cmd = "mkdir -p " + vtk_dir;
-    // mkdir -p already created vtk_dir
-    // If mkdir fails, we will catch it when trying to write the file
-    struct stat st = {};
-    if (stat(vtk_dir.c_str(), &st) != 0) {
-        if (mkdir(vtk_dir.c_str(), 0755) != 0) {
-            std::cerr << "Warning: could not create " << vtk_dir << "\n";
-        }
-    }
-
-    bool has_partitions = false;
-    {
-        H5File f(model_path);
-        has_partitions = dataset_exists(f.id(), "partitions");
-    }
+    std::filesystem::create_directories(vtk_dir);
 
     // ── Read topology ────────────────────────────────────────────
     std::cout << "[model_to_vtk] Reading " << model_path << "\n";
@@ -200,9 +188,9 @@ int main(int argc, char** argv) {
     for (int64_t i = 0; i < n_cell; ++i)
         cell_fields["PML_flag"][i] = (float)is_pml[i];
 
-    cell_fields["Tile_Index"].assign(n_cell, -1.0f);
-    // Try to read tile_index from model.h5
+    // Try to read tile_index from model.h5 (optional)
     if (dataset_exists(fm.id(), "field/cell/tile_index")) {
+        cell_fields["Tile_Index"].assign(n_cell, -1.0f);
         auto tile_raw = read_int64_1d(fm.id(), "field/cell/tile_index");
         for (size_t i = 0; i < tile_raw.size() && i < (size_t)n_cell; ++i)
             cell_fields["Tile_Index"][i] = (float)tile_raw[i];
@@ -225,48 +213,36 @@ int main(int argc, char** argv) {
         std::vector<std::string> gll_field_names = {"vp", "vs", "density", "mass", "damping"};
         std::map<std::string, std::vector<double>> gll_fields;
 
-        if (has_partitions) {
-            if (verbose)
-                std::cout << "[model_to_vtk] Reading partitions/...\n";
-            // Read from partition files
-            // (simplified: just read from model.h5 if available)
-            for (const auto& name : gll_field_names) {
-                std::string path = "field/cell/" + name;
-                if (dataset_exists(fm.id(), path)) {
-                    std::vector<hsize_t> sh;
-                    gll_fields[name] = read_float64_nd(fm.id(), path, sh);
-                }
-            }
-        } else {
-            if (verbose)
-                std::cout << "[model_to_vtk] Reading fields from model.h5...\n";
-            for (const auto& name : gll_field_names) {
-                std::string path = "field/cell/" + name;
-                if (dataset_exists(fm.id(), path)) {
-                    std::vector<hsize_t> sh;
-                    gll_fields[name] = read_float64_nd(fm.id(), path, sh);
-                }
+        if (verbose)
+            std::cout << "[model_to_vtk] Reading fields from model.h5...\n";
+        for (const auto& name : gll_field_names) {
+            std::string path = "field/cell/" + name;
+            if (dataset_exists(fm.id(), path)) {
+                std::vector<hsize_t> sh;
+                gll_fields[name] = read_float64_nd(fm.id(), path, sh);
             }
         }
 
-        // Read source coefficient from config.h5
+        // Read source coefficient from config.h5 (RAII, zero-based cell_ids, 2D or 4D weights)
         std::vector<double> source_coeff(n_cell * gll_per_cell, 0.0);
-        if (dataset_exists(H5Fopen(config_path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT),
-                           "source/cells/cell_ids")) {
+        if (std::filesystem::is_regular_file(config_path)) {
             H5File fc(config_path);
             if (dataset_exists(fc.id(), "source/cells/cell_ids") &&
                 dataset_exists(fc.id(), "source/cells/weights")) {
                 auto eids = read_int64_1d(fc.id(), "source/cells/cell_ids");
                 std::vector<hsize_t> wsh;
                 auto weights = read_float64_nd(fc.id(), "source/cells/weights", wsh);
-                // wsh: [n_src, ngll, ngll, ngll]
-                if (wsh.size() >= 4 && (int)wsh[1] == ngll) {
-                    int64_t src_gll = (int64_t)ngll * ngll * ngll;
-                    for (size_t si = 0; si < eids.size(); ++si) {
-                        int64_t idx = eids[si] - 1;  // 1-based → 0-based
+                bool valid_4d = (wsh.size() == 4 && (int64_t)wsh[1] == ngll &&
+                                 (int64_t)wsh[2] == ngll && (int64_t)wsh[3] == ngll);
+                bool valid_2d = (wsh.size() == 2 && (int64_t)wsh[1] == gll_per_cell);
+                if (valid_4d || valid_2d) {
+                    for (size_t si = 0; si < eids.size() && si < (size_t)wsh[0]; ++si) {
+                        int64_t idx = eids[si];  // 0-based global cell ID
                         if (idx >= 0 && idx < n_cell) {
-                            for (int64_t gp = 0; gp < src_gll; ++gp)
-                                source_coeff[idx * gll_per_cell + gp] = weights[si * src_gll + gp];
+                            for (int64_t gp = 0; gp < gll_per_cell; ++gp) {
+                                source_coeff[idx * gll_per_cell + gp] =
+                                    weights[si * gll_per_cell + gp];
+                            }
                         }
                     }
                 }

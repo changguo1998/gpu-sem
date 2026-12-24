@@ -20,6 +20,7 @@ add_executable(
     main.cpp
     stage2_main.cpp
     source_locator.cpp
+    station_locator.cpp
     cpml.cpp
     metis_partition.cpp
     partition_writer.cpp

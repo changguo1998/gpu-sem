@@ -199,13 +199,18 @@ int stage2_main(int argc, char** argv) {
 
     // ---- Read config attrs ----
     hid_t cfg_gid = H5Gopen2(fid, "config", H5P_DEFAULT);
-    double cfl_safety = 0.5, output_dt_s = 1.0, total_duration_s = 5.0;
+    double cfl_safety = 0.5, output_dt_s = 1.0, wavefield_dt_s = 0.0, station_dt_s = 0.0;
+    double total_duration_s = 5.0;
     double storage_limit_gb = 50.0, record_depth_max_m = 5000.0;
     int64_t n_ranks = 1, nx_elements = 16, ny_elements = 16, ngll = 5;
     int64_t pml_xmin = 0, pml_xmax = 0, pml_ymin = 0, pml_ymax = 0, pml_zmin = 0, pml_zmax = 0;
     char snapshot_precision[16] = "float32";
     read_attr_double(cfg_gid, "cfl_safety", cfl_safety);
     read_attr_double(cfg_gid, "output_dt_s", output_dt_s);
+    if (H5Aexists(cfg_gid, "wavefield_dt_s") > 0)
+        read_attr_double(cfg_gid, "wavefield_dt_s", wavefield_dt_s);
+    if (H5Aexists(cfg_gid, "station_dt_s") > 0)
+        read_attr_double(cfg_gid, "station_dt_s", station_dt_s);
     read_attr_double(cfg_gid, "total_duration_s", total_duration_s);
     read_attr_double(cfg_gid, "storage_limit_gb", storage_limit_gb);
     read_attr_double(cfg_gid, "record_depth_max_m", record_depth_max_m);
@@ -302,23 +307,72 @@ int stage2_main(int argc, char** argv) {
     double cfl_dt = std::min(elastic_cfl_dt, cpml_dt_limit);
     double solver_dt = 0;
     int snapshot_stride = 0;
-    if (cfl_dt > 0 && output_dt_s > 0) {
-        for (int stride = 1; stride <= MAX_STRIDE; ++stride) {
-            double candidate_dt = output_dt_s / stride;
-            if (candidate_dt <= cfl_dt) {
+    int wavefield_stride = 0;
+    int station_stride = 0;
+    const bool has_explicit_streams = (wavefield_dt_s > 0.0 || station_dt_s > 0.0);
+    if (has_explicit_streams) {
+        const bool use_wf = wavefield_dt_s > 0.0;
+        const bool use_st = station_dt_s > 0.0;
+        const double dt_min = (use_wf && use_st) ? std::min(wavefield_dt_s, station_dt_s)
+                                                 : (use_wf ? wavefield_dt_s : station_dt_s);
+        constexpr int max_multi_stride = 1000;
+        for (int stride_min = 1; stride_min <= max_multi_stride; ++stride_min) {
+            double candidate_dt = dt_min / stride_min;
+            if (candidate_dt > cfl_dt)
+                continue;
+            bool ok = true;
+            int cand_wf = 0;
+            int cand_st = 0;
+            if (use_wf) {
+                double ratio = wavefield_dt_s / candidate_dt;
+                int rounded = static_cast<int>(std::llround(ratio));
+                if (rounded < 1 || std::abs(ratio - rounded) > 1.0e-7 * rounded)
+                    ok = false;
+                cand_wf = rounded;
+            }
+            if (ok && use_st) {
+                double ratio = station_dt_s / candidate_dt;
+                int rounded = static_cast<int>(std::llround(ratio));
+                if (rounded < 1 || std::abs(ratio - rounded) > 1.0e-7 * rounded)
+                    ok = false;
+                cand_st = rounded;
+            }
+            if (ok) {
                 solver_dt = candidate_dt;
-                snapshot_stride = stride;
+                wavefield_stride = cand_wf;
+                station_stride = cand_st;
+                snapshot_stride = use_wf ? cand_wf : std::max(cand_st, 1);
                 break;
             }
         }
-    }
-    if (solver_dt <= 0.0) {
-        fprintf(stderr,
-                "ERROR: no integer snapshot stride 1..%d satisfies timestep limit %.6e s "
-                "for output_dt_s %.6e s\n",
-                MAX_STRIDE, cfl_dt, output_dt_s);
-        H5Fclose(fid);
-        return 1;
+        if (solver_dt <= 0.0) {
+            fprintf(stderr,
+                    "ERROR: output intervals (wavefield=%.6e, station=%.6e) cannot be divided "
+                    "by a common solver_dt <= %.6e s within max_stride=%d\n",
+                    wavefield_dt_s, station_dt_s, cfl_dt, max_multi_stride);
+            H5Fclose(fid);
+            return 1;
+        }
+    } else {
+        if (cfl_dt > 0 && output_dt_s > 0) {
+            for (int stride = 1; stride <= MAX_STRIDE; ++stride) {
+                double candidate_dt = output_dt_s / stride;
+                if (candidate_dt <= cfl_dt) {
+                    solver_dt = candidate_dt;
+                    snapshot_stride = stride;
+                    wavefield_stride = stride;
+                    break;
+                }
+            }
+        }
+        if (solver_dt <= 0.0) {
+            fprintf(stderr,
+                    "ERROR: no integer snapshot stride 1..%d satisfies timestep limit %.6e s "
+                    "for output_dt_s %.6e s\n",
+                    MAX_STRIDE, cfl_dt, output_dt_s);
+            H5Fclose(fid);
+            return 1;
+        }
     }
     int64_t nsteps = (total_duration_s > 0 && solver_dt > 0)
                          ? (int64_t)std::ceil(total_duration_s / solver_dt)
@@ -401,6 +455,8 @@ int stage2_main(int argc, char** argv) {
             };
             overwrite_attr("solver_dt", H5T_NATIVE_DOUBLE, &solver_dt);
             overwrite_attr("snapshot_stride", H5T_NATIVE_INT, &snapshot_stride);
+            overwrite_attr("wavefield_stride", H5T_NATIVE_INT, &wavefield_stride);
+            overwrite_attr("station_stride", H5T_NATIVE_INT, &station_stride);
             int64_t ns = nsteps;
             overwrite_attr("nsteps", H5T_NATIVE_INT64, &ns);
             H5Gclose(info_gid);
@@ -414,6 +470,8 @@ int stage2_main(int argc, char** argv) {
     printf("STAT_NSTEPS=%lld\n", (long long)nsteps);
     printf("STAT_NSNAPSHOTS=%lld\n", (long long)n_snapshots);
     printf("STAT_SNAPSHOT_STRIDE=%d\n", snapshot_stride);
+    printf("STAT_WAVEFIELD_STRIDE=%d\n", wavefield_stride);
+    printf("STAT_STATION_STRIDE=%d\n", station_stride);
     printf("STAT_SOLVER_DT=%.15e\n", solver_dt);
     printf("STAT_ELASTIC_CFL_DT=%.15e\n", elastic_cfl_dt);
     printf("STAT_CPML_DT_LIMIT=%.15e\n", cpml_dt_limit);

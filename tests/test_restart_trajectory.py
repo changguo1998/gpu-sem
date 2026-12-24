@@ -80,8 +80,28 @@ pml_thickness = {{
 source_x_m = 3000.0
 source_y_m = 3000.0
 source_z_m = 3000.0
+source_force_vector = [1.0, 0.0, 0.0]
 source_force_amplitude_n = 1.0e16
 f0_for_pml_hz = 2.0
+
+wavefield_output = {{
+    "enabled": True,
+    "fields": ["displacement", "velocity", "acceleration", "strain"],
+    "dt_s": {output_dt_s:.12f},
+    "precision": "float64",
+    "include_pml": True,
+}}
+
+station_output = {{
+    "enabled": True,
+    "fields": ["displacement", "velocity", "acceleration", "strain"],
+    "dt_s": {output_dt_s:.12f},
+    "precision": "float64",
+    "stations": [
+        {{"name": "STA_INT", "x_m": 2500.0, "y_m": 2600.0, "z_m": 2700.0}},
+        {{"name": "STA_FACE", "x_m": 3000.0, "y_m": 2500.0, "z_m": 2500.0}},
+    ],
+}}
 
 q_mu = 20.0
 q_kappa = 20.0
@@ -145,7 +165,7 @@ def _copy_inputs(source_dir: Path, target_dir: Path) -> None:
         else:
             shutil.copy2(source_path, target_path)
     (target_dir / "log").mkdir(parents=True, exist_ok=True)
-    (target_dir / "wavefields" / "x").mkdir(parents=True, exist_ok=True)
+    (target_dir / "output").mkdir(parents=True, exist_ok=True)
 
 
 def _set_nsteps(config_path: Path, nsteps: int) -> None:
@@ -160,7 +180,7 @@ def _solver_command(solver_path: Path, backend: str, resume: bool) -> list[str]:
         if mpirun is None:
             pytest.skip("mpirun is unavailable")
         command.extend([mpirun, "-n", "2"])
-    command.extend([str(solver_path), "--direction", "x"])
+    command.extend([str(solver_path), "--output-dir", "output"])
     if resume:
         command.append("--resume")
     return command
@@ -245,14 +265,36 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
     expected_ranks = [0, 1] if backend == "mpi" else [0]
     for rank_index in expected_ranks:
         _assert_restart_state(
-            resumed_dir / "wavefields" / "x" / f"restart_{rank_index}.h5",
+            resumed_dir / "output" / f"restart_{rank_index}.h5",
             expected_step=checkpoint_step,
             expected_time_s=float(checkpoint_step) * solver_dt_s,
             expect_sls=(physics == "viscoelastic"),
         )
 
-    for stale_record in (resumed_dir / "wavefields" / "x").glob("record_*_*.h5"):
+    for stale_record in (resumed_dir / "output").glob("record_*_*.h5"):
         stale_record.unlink()
+
+    # Inject a bogus stale sample beyond checkpoint_step into each shard to prove truncation.
+    for shard_path in sorted((resumed_dir / "output").glob(".stations_rank_*.h5")):
+        with h5py.File(shard_path, "r+") as shard_file:
+            old_steps = np.asarray(shard_file["steps"], dtype=np.int32)
+            old_times = np.asarray(shard_file["time_s"], dtype=np.float64)
+            new_steps = np.append(old_steps, np.int32(checkpoint_step + 1))
+            new_times = np.append(old_times, float(checkpoint_step + 1) * solver_dt_s)
+            del shard_file["steps"]
+            del shard_file["time_s"]
+            shard_file.create_dataset("steps", data=new_steps, compression=None)
+            shard_file.create_dataset("time_s", data=new_times, compression=None)
+            for field_name in ("displacement", "velocity", "acceleration", "strain"):
+                if field_name not in shard_file:
+                    continue
+                old_arr = np.asarray(shard_file[field_name], dtype=np.float64)
+                bogus = np.full((1,) + old_arr.shape[1:], 1.0e9, dtype=np.float64)
+                del shard_file[field_name]
+                shard_file.create_dataset(
+                    field_name, data=np.concatenate([old_arr, bogus], axis=0), compression=None
+                )
+
     _set_nsteps(resumed_dir / "config.h5", total_steps)
     subprocess.run(
         _solver_command(solver_path, backend, resume=True),
@@ -262,8 +304,8 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
         text=True,
     )
 
-    continuous_records = _record_map(continuous_dir / "wavefields" / "x")
-    resumed_records = _record_map(resumed_dir / "wavefields" / "x")
+    continuous_records = _record_map(continuous_dir / "output")
+    resumed_records = _record_map(resumed_dir / "output")
     assert all(step > checkpoint_step for _rank, step in resumed_records)
     expected_keys = {
         (rank_index, step) for rank_index, step in continuous_records if step > checkpoint_step
@@ -304,6 +346,22 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
                         f"{physics}/{backend} {key} {dataset_name}: "
                         f"rel_l2={rel_l2:.3e} max_abs={max_abs_diff:.3e}"
                     )
+
+    # Also verify stations.h5 continuity and truncation of the injected post-checkpoint row.
+    with (
+        h5py.File(continuous_dir / "output" / "stations.h5", "r") as cont_sta,
+        h5py.File(resumed_dir / "output" / "stations.h5", "r") as res_sta,
+    ):
+        np.testing.assert_array_equal(res_sta["steps"][:], cont_sta["steps"][:])
+        for field_name in ("displacement", "velocity", "acceleration", "strain"):
+            cont_val = np.asarray(cont_sta[field_name], dtype=np.float64)
+            res_val = np.asarray(res_sta[field_name], dtype=np.float64)
+            assert res_val.shape == cont_val.shape
+            if backend == "mpi":
+                assert np.array_equal(res_val, cont_val)
+            else:
+                rel = float(np.linalg.norm(res_val - cont_val) / np.linalg.norm(cont_val))
+                assert rel < 1.0e-5
 
     print(
         f"RESTART_DIFF {physics} {backend} bin={bin_dir.name} "

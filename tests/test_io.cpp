@@ -190,7 +190,27 @@ TEST_CASE("Read config data round-trip", "[io]") {
     H5Dwrite(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, stf.data());
     H5Dclose(ds);
     H5Sclose(st);
+
+    hsize_t dims3[1] = {3};
+    double fvec[3] = {0.6, 0.3, 0.7};
+    hid_t fsp = H5Screate_simple(1, dims3, nullptr);
+    ds = H5Dcreate2(source, "force_vector", H5T_NATIVE_DOUBLE, fsp, H5P_DEFAULT, H5P_DEFAULT,
+                    H5P_DEFAULT);
+    H5Dwrite(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, fvec);
+    H5Dclose(ds);
+    H5Sclose(fsp);
     H5Gclose(source);
+
+    hid_t out = H5Gcreate2(file, "/output", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    hid_t wf = H5Gcreate2(out, "wavefield", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    write_int_attr(wf, "enabled", 1);
+    write_double_attr(wf, "dt_s", 0.01);
+    write_int_attr(wf, "stride", 10);
+    write_string_attr(wf, "precision", "float32");
+    write_int_attr(wf, "include_pml", 1);
+    write_string_attr(wf, "fields", "displacement,strain");
+    H5Gclose(wf);
+    H5Gclose(out);
     H5Fclose(file);
 
     ConfigData cfg = read_config("test_config.h5");
@@ -203,6 +223,14 @@ TEST_CASE("Read config data round-trip", "[io]") {
     REQUIRE(cfg.snapshot_precision == "float32");
     REQUIRE(cfg.stf_values.size() == 10);
     REQUIRE(cfg.source_x == 0.5);
+    REQUIRE_THAT(cfg.source_force_vector[0], WithinAbs(0.6, 1e-6));
+    REQUIRE_THAT(cfg.source_force_vector[1], WithinAbs(0.3, 1e-6));
+    REQUIRE_THAT(cfg.source_force_vector[2], WithinAbs(0.7, 1e-6));
+    REQUIRE(cfg.wavefield_output.enabled);
+    REQUIRE(cfg.wavefield_output.include_pml);
+    REQUIRE(cfg.wavefield_output.fields.displacement);
+    REQUIRE_FALSE(cfg.wavefield_output.fields.velocity);
+    REQUIRE(cfg.wavefield_output.fields.strain);
 
     std::remove("test_config.h5");
 }

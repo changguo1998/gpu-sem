@@ -36,6 +36,7 @@
 #include "gf/pml.hpp"
 #include "gf/record.hpp"
 #include "gf/restart.hpp"
+#include "gf/station.hpp"
 #include "gf/types.hpp"
 
 namespace gf {
@@ -233,11 +234,12 @@ inline void newmark_correct(gf::Real solver_dt, gf::Real beta, gf::Real gamma,
 }  // anonymous namespace
 
 /// Main forward time-integration loop (CG-SEM global DOF).
-int run_forward(const std::string& direction, bool resume_mode, int effective_nprocs) {
-    // All paths relative to CWD
-    std::string config_path = "config.h5";
-    std::string partition_dir = "partitions";
-    std::string output_dir = "wavefields";
+int run_forward(const RunOptions& options) {
+    const std::string& config_path = options.config_path;
+    const std::string& partition_dir = options.partitions_dir;
+    const std::string& output_dir = options.output_dir;
+    const bool resume_mode = options.resume_mode;
+    const int effective_nprocs = options.effective_nprocs;
     int rank = 0;
     int nprocs = 1;
 #ifndef GF_NO_MPI
@@ -248,18 +250,18 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
     if (effective_nprocs > 0 && effective_nprocs < nprocs)
         eff_nprocs = effective_nprocs;
 
-    Logger logger(direction, rank);
+    Logger logger(rank);
     ForwardProfile profile;
     if (GF_PROFILE_ENABLED(profile))
         logger.info("Performance profiling enabled (GF_FORWARD_PROFILE=1)");
 #ifdef GF_NO_MPI
-    logger.info("single process, direction=" + direction);
+    logger.info("single process, output_dir=" + output_dir);
 #else
     if (eff_nprocs < nprocs) {
         logger.info(std::to_string(nprocs) + " MPI ranks (reduced to " +
-                    std::to_string(eff_nprocs) + " effective), direction=" + direction);
+                    std::to_string(eff_nprocs) + " effective), output_dir=" + output_dir);
     } else {
-        logger.info(std::to_string(nprocs) + " MPI ranks, direction=" + direction);
+        logger.info(std::to_string(nprocs) + " MPI ranks, output_dir=" + output_dir);
     }
 #endif
 
@@ -270,10 +272,6 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
         const bool periodic = cfg.periodic_mode != 0;
         if (periodic && (cfg.periodic_ranks != nprocs || eff_nprocs != nprocs))
             throw std::runtime_error("Periodic MPI rank count must match the partition count");
-#ifndef DEBUG
-        if (cfg.periodic_mode)
-            throw std::runtime_error("Periodic verification requires a DEBUG full-field build");
-#endif
 
         int ngll = cfg.polynomial_order + 1;
         auto io_elapsed =
@@ -356,10 +354,6 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
 
         // Element-local temp arrays for kernel (always element-local)
         std::vector<gf::Real> local_cell_displacement(n_local_cell_dof, 0.0);
-#ifdef DEBUG
-        std::vector<gf::Real> local_cell_velocity(n_local_cell_dof, 0.0);
-        std::vector<gf::Real> local_cell_acceleration(n_local_cell_dof, 0.0);
-#endif
         std::vector<gf::Real> local_cell_residual(n_local_cell_dof, 0.0);
 #ifdef GF_WITH_CUDA
         CudaDeviceState gpu_state;
@@ -474,17 +468,82 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                             " nodes, n_sls=" + std::to_string(SLS::N_SLS));
         }
 
-        // === Initialize record writer ===
-        bool use_float32 = (cfg.snapshot_precision == "float32");
-#ifdef DEBUG
-        RecordWriter record(output_dir, direction, rank, n_local_cell, ngll,
-                            part.source_partition_start, part.source_partition_count, use_float32);
-        GF_FORWARD_DEBUG_LOG(
-            logger, "  full-domain record cells: " + std::to_string(record.n_record_cell()));
-#else
-        RecordWriter record(output_dir, direction, rank, part.recording, ngll,
-                            part.source_partition_start, part.source_partition_count, use_float32);
+        // === Initialize configurable wavefield record writer ===
+        std::vector<int32_t> output_cell_local;
+        std::vector<int64_t> output_cell_global_ids;
+        std::unique_ptr<RecordWriter> record_writer;
+        std::vector<gf::Real> wavefield_displacement;
+        std::vector<gf::Real> wavefield_velocity;
+        std::vector<gf::Real> wavefield_acceleration;
+        const auto& wf_cfg = cfg.wavefield_output;
+        if (wf_cfg.enabled) {
+            output_cell_local.reserve(n_local_cell);
+            output_cell_global_ids.reserve(n_local_cell);
+            for (int e = 0; e < n_local_cell; ++e) {
+                const bool is_pml_cell = !part.is_pml.empty() &&
+                                         static_cast<size_t>(e) < part.is_pml.size() &&
+                                         part.is_pml[e] != 0;
+                if (wf_cfg.include_pml || !is_pml_cell) {
+                    output_cell_local.push_back(static_cast<int32_t>(e));
+                    output_cell_global_ids.push_back(part.local_cell_ids.empty()
+                                                         ? static_cast<int64_t>(e)
+                                                         : part.local_cell_ids[e]);
+                }
+            }
+            record_writer = std::make_unique<RecordWriter>(
+                output_dir, rank, output_cell_local, output_cell_global_ids, n_local_cell, ngll,
+                wf_cfg, part.source_partition_start, part.source_partition_count);
+            record_writer->write_map();
+            const size_t wf_vec_size = output_cell_local.size() * static_cast<size_t>(n_node) * 3;
+            if (wf_cfg.fields.displacement || wf_cfg.fields.strain)
+                wavefield_displacement.resize(wf_vec_size, 0.0);
+            if (wf_cfg.fields.velocity)
+                wavefield_velocity.resize(wf_vec_size, 0.0);
+            if (wf_cfg.fields.acceleration)
+                wavefield_acceleration.resize(wf_vec_size, 0.0);
+            logger.info("  wavefield output: " + std::to_string(output_cell_local.size()) + "/" +
+                        std::to_string(n_local_cell) +
+                        " cells, include_pml=" + (wf_cfg.include_pml ? "true" : "false") +
+                        " stride=" + std::to_string(wf_cfg.stride) +
+                        " precision=" + wf_cfg.precision);
+        }
+
+        // === Initialize configurable station recorder ===
+        std::unique_ptr<StationRecorder> station_recorder;
+        const auto& st_cfg = cfg.station_output;
+        if (st_cfg.enabled) {
+            station_recorder = std::make_unique<StationRecorder>(
+                output_dir, rank, eff_nprocs, ngll, cfg.solver_dt, st_cfg, part.local_cell_ids);
+            int owned_counts[2] = {station_recorder->local_continuous_count(),
+                                   station_recorder->local_strain_count()};
+            int expected_strain = st_cfg.fields.strain ? st_cfg.n_strain_entries : 0;
+            if (eff_nprocs == 1) {
+                if (owned_counts[0] != st_cfg.n_stations || owned_counts[1] != expected_strain) {
+                    throw std::runtime_error(
+                        "Station ownership check failed (single rank): continuous " +
+                        std::to_string(owned_counts[0]) + "/" + std::to_string(st_cfg.n_stations) +
+                        ", strain " + std::to_string(owned_counts[1]) + "/" +
+                        std::to_string(expected_strain));
+                }
+            }
+#ifndef GF_NO_MPI
+            else {
+                int global_counts[2] = {0, 0};
+                MPI_Allreduce(owned_counts, global_counts, 2, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+                if (global_counts[0] != st_cfg.n_stations || global_counts[1] != expected_strain) {
+                    throw std::runtime_error(
+                        "Station ownership check failed across MPI ranks: continuous " +
+                        std::to_string(global_counts[0]) + "/" +
+                        std::to_string(st_cfg.n_stations) + ", strain " +
+                        std::to_string(global_counts[1]) + "/" + std::to_string(expected_strain));
+                }
+            }
 #endif
+            logger.info("  station output: " + std::to_string(st_cfg.n_stations) +
+                        " station(s), " + std::to_string(expected_strain) +
+                        " strain entry/entries, stride=" + std::to_string(st_cfg.stride) +
+                        " precision=" + st_cfg.precision);
+        }
 
         // === Build source element lookup table ===
         // Map precomputed source element IDs (from config.h5) to local element indices.
@@ -520,11 +579,13 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
         }
 #endif
 
-        // Shared helper: compute full-volume strain (all nodes, all cells)
-        // Used by both GPU and CPU snapshot paths.
-        auto compute_full_strain = [&](const gf::Real* strain_disp) -> std::vector<gf::Real> {
-            std::vector<gf::Real> full_strain(static_cast<size_t>(n_local_cell) * n_node * 6, 0.0);
-            for (int elem = 0; elem < n_local_cell; ++elem) {
+        // Shared helper: compute strain ONLY on output_cell_local cells.
+        auto compute_subset_strain = [&](const gf::Real* subset_disp) -> std::vector<gf::Real> {
+            const size_t n_output_cell = output_cell_local.size();
+            std::vector<gf::Real> subset_strain(n_output_cell * n_node * 6, 0.0);
+            for (size_t out_idx = 0; out_idx < n_output_cell; ++out_idx) {
+                const int elem = output_cell_local[out_idx];
+                const gf::Real* disp_ptr = &subset_disp[out_idx * n_node * 3];
                 for (int i = 0; i < ngll; ++i) {
                     for (int j = 0; j < ngll; ++j) {
                         for (int k = 0; k < ngll; ++k) {
@@ -532,13 +593,6 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                             const gf::Real* dxi_dx_ptr =
                                 &part.dxi_dx[static_cast<size_t>(elem) * n_node * 9 +
                                              node_idx * 9];
-                            // Element base pointer: stencil reads below add
-                            // 3*node_sjk / 3*node_isk / 3*node_ijs themselves.
-                            // (Previously "+ node_idx * 3" double-offset the
-                            // reads — wrong nodes everywhere and out-of-bounds
-                            // heap reads at the last element.)
-                            const gf::Real* disp_ptr =
-                                &strain_disp[static_cast<size_t>(elem) * n_node * 3];
                             gf::Real dudxi[3] = {0.0, 0.0, 0.0};
                             gf::Real dudeta[3] = {0.0, 0.0, 0.0};
                             gf::Real dudzeta[3] = {0.0, 0.0, 0.0};
@@ -550,12 +604,8 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                                 int node_isk = (i * ngll + s) * ngll + k;
                                 int node_ijs = (i * ngll + j) * ngll + s;
                                 for (int d = 0; d < 3; ++d) {
-                                    // GLL derivatives annihilate constants. Subtract the center to
-                                    // avoid FP32 cancellation.
                                     const gf::Real ptr_center =
-                                        gf::single_precision
-                                            ? disp_ptr[3 * ((i * ngll + j) * ngll + k) + d]
-                                            : 0;
+                                        gf::single_precision ? disp_ptr[3 * node_idx + d] : 0;
                                     dudxi[d] += Di_s * (disp_ptr[3 * node_sjk + d] - ptr_center);
                                     dudeta[d] += Dj_s * (disp_ptr[3 * node_isk + d] - ptr_center);
                                     dudzeta[d] += Dk_s * (disp_ptr[3 * node_ijs + d] - ptr_center);
@@ -573,50 +623,31 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                                                       dudeta[component] * dxi_dx_ptr[7] +
                                                       dudzeta[component] * dxi_dx_ptr[8];
                             }
-                            const size_t strain_offset =
-                                (static_cast<size_t>(elem) * n_node + node_idx) * 6;
-                            full_strain[strain_offset + 0] = du_dx[0][0];
-                            full_strain[strain_offset + 1] = du_dx[1][1];
-                            full_strain[strain_offset + 2] = du_dx[2][2];
-                            full_strain[strain_offset + 3] = 0.5f * (du_dx[0][1] + du_dx[1][0]);
-                            full_strain[strain_offset + 4] = 0.5f * (du_dx[0][2] + du_dx[2][0]);
-                            full_strain[strain_offset + 5] = 0.5f * (du_dx[1][2] + du_dx[2][1]);
+                            const size_t strain_offset = (out_idx * n_node + node_idx) * 6;
+                            subset_strain[strain_offset + 0] = du_dx[0][0];
+                            subset_strain[strain_offset + 1] = du_dx[1][1];
+                            subset_strain[strain_offset + 2] = du_dx[2][2];
+                            subset_strain[strain_offset + 3] = 0.5f * (du_dx[0][1] + du_dx[1][0]);
+                            subset_strain[strain_offset + 4] = 0.5f * (du_dx[0][2] + du_dx[2][0]);
+                            subset_strain[strain_offset + 5] = 0.5f * (du_dx[1][2] + du_dx[2][1]);
                         }
                     }
                 }
             }
-            return full_strain;
+            return subset_strain;
         };
-
-#ifndef DEBUG
-        auto extract_recording_strain = [&](const std::vector<gf::Real>& full_strain) {
-            const size_t n_record_cell = part.recording.rec_cell_local.size();
-            std::vector<gf::Real> recording_strain(n_record_cell * n_node * 6, 0.0);
-            for (size_t record_cell = 0; record_cell < n_record_cell; ++record_cell) {
-                const int local_cell = part.recording.rec_cell_local[record_cell];
-                if (local_cell < 0 || local_cell >= n_local_cell)
-                    throw std::runtime_error("recording cell index is out of range");
-                const size_t source_offset = static_cast<size_t>(local_cell) * n_node * 6;
-                const size_t destination_offset = record_cell * n_node * 6;
-                std::copy_n(full_strain.data() + source_offset, static_cast<size_t>(n_node) * 6,
-                            recording_strain.data() + destination_offset);
-            }
-            return recording_strain;
-        };
-#endif
 
         // === Newmark parameters ===
         gf::Real beta = 0.0;  // explicit central difference
         gf::Real gamma = 0.5;
         if (periodic) {
             if (!use_global_dof || part.has_cpml || part.has_attenuation ||
-                direction[0] != "xyz"[cfg.periodic_component] ||
                 part.coords.size() != static_cast<size_t>(n_local_cell_dof) ||
                 part.vp.size() != part.local_cell2rank_node.size() ||
                 part.vs.size() != part.vp.size() ||
                 std::any_of(part.pml_damping.begin(), part.pml_damping.end(),
                             [](gf::Real damping) { return damping != 0; }))
-                throw std::runtime_error("Incompatible periodic partition or direction");
+                throw std::runtime_error("Incompatible periodic partition");
 
             const gf::Real wavenumber =
                 2 * std::acos(-1.0) * cfg.periodic_mode / cfg.periodic_length_m;
@@ -660,7 +691,7 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
         int start_step = 0;
         if (resume_mode) {
             try {
-                RestartState rs = read_restart(output_dir, direction, rank);
+                RestartState rs = read_restart(output_dir, rank);
                 if (!rs.displacement.empty() && rs.step > 0 && rs.step < cfg.nsteps) {
                     if (part.has_cpml != rs.has_cpml) {
                         throw std::runtime_error(
@@ -710,6 +741,9 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                         part.strain_old = std::move(rs.sls_strain_old);
                     }
                     start_step = rs.step + 1;
+                    if (station_recorder) {
+                        station_recorder->load_for_resume(rs.step);
+                    }
                     logger.info("  resumed at step " + std::to_string(start_step) +
                                 " (time_s=" + std::to_string(rs.time_s) + ")");
                 }
@@ -720,12 +754,15 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
         }
         std::unique_ptr<RestartWriter> restart_writer;
         if (do_restart) {
-            restart_writer = std::make_unique<RestartWriter>(
-                output_dir, direction, rank, n_local_cell, ngll, use_global_dof, part.n_rank_node);
+            restart_writer = std::make_unique<RestartWriter>(output_dir, rank, n_local_cell, ngll,
+                                                             use_global_dof, part.n_rank_node);
         }
 #ifdef GF_WITH_CUDA
         cuda_upload_cpml_data(gpu_state, part, n_node);
         cuda_upload_sls_data(gpu_state, part, n_node);
+        if (station_recorder) {
+            cuda_upload_station_data(gpu_state, *station_recorder);
+        }
         if (start_step > 0 || periodic) {
             cuda_copy_state_from_host(gpu_state, displacement, velocity, acceleration);
             if (start_step > 0 && !part.has_cpml) {
@@ -795,13 +832,15 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                 }
                 GF_CUDA_PROFILE_RECORD(cuda_step_profile, 8);
                 {
-                    int dir = (direction == "x") ? 0 : ((direction == "y") ? 1 : 2);
                     gf::Real stf_val = 0.0;
                     if (step < static_cast<int>(cfg.stf_t.size())) {
                         stf_val = cfg.stf_values[step];
                     }
                     if (stf_val != 0.0) {
-                        cuda_source_injection(gpu_state, dir, stf_val, cfg.n_src_cell);
+                        cuda_source_injection(gpu_state, stf_val * cfg.source_force_vector[0],
+                                              stf_val * cfg.source_force_vector[1],
+                                              stf_val * cfg.source_force_vector[2],
+                                              cfg.n_src_cell);
                     }
                 }
                 GF_CUDA_PROFILE_RECORD(cuda_step_profile, 9);
@@ -826,62 +865,70 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                                            !exchange_patterns.empty());
             }
 
-            // --- Write restart (every restart_stride solver steps) ---
+            // 1. Sample stations BEFORE restart checkpoint so shard stays aligned with restart.
+            const double step_time_s =
+                static_cast<double>(step) * static_cast<double>(cfg.solver_dt);
+            if (station_recorder && st_cfg.stride > 0 && step % st_cfg.stride == 0) {
+                std::vector<gf::Real> st_disp, st_vel, st_acc, st_strain;
+                cuda_sample_stations(gpu_state, st_cfg.fields, st_disp, st_vel, st_acc, st_strain);
+                station_recorder->append_sample(step, step_time_s, st_disp, st_vel, st_acc,
+                                                st_strain);
+            }
+
+            // 2. Write restart (every restart_stride solver steps)
             if (do_restart && step > 0 && step % restart_stride == 0) {
                 GF_PROFILE_START(stage_start);
                 cuda_copy_state_to_host(gpu_state, displacement, velocity, acceleration);
                 cuda_copy_cpml_to_host(gpu_state, part);
                 cuda_copy_sls_to_host(gpu_state, part);
-                restart_writer->write(
-                    step, static_cast<double>(step) * static_cast<double>(solver_dt), displacement,
-                    velocity, acceleration, use_global_dof ? rank_node_damping : part.pml_damping,
-                    &part);
+                restart_writer->write(step, step_time_s, displacement, velocity, acceleration,
+                                      use_global_dof ? rank_node_damping : part.pml_damping,
+                                      &part);
+                if (station_recorder) {
+                    station_recorder->flush_shard();
+                }
                 GF_PROFILE_ACCUMULATE(profile.restart_io_s, stage_start);
             }
 
-            // --- Write snapshot (every snapshot_stride solver steps) ---
-            if (cfg.snapshot_stride > 0 && step % cfg.snapshot_stride == 0) {
-                // Copy all dynamic state to host, then convert global nodal arrays to the
-                // element-local layout used by the full-domain record format.
+            // 3. Write wavefield snapshot (selective D2H copy + compact gather + strain)
+            if (record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0 &&
+                !output_cell_local.empty()) {
                 GF_PROFILE_START(stage_start);
-                cuda_copy_state_to_host(gpu_state, displacement, velocity, acceleration);
+                const bool need_disp = wf_cfg.fields.displacement || wf_cfg.fields.strain;
+                if (need_disp)
+                    cuda_copy_displacement_to_host(gpu_state, displacement);
+                if (wf_cfg.fields.velocity)
+                    cuda_copy_velocity_to_host(gpu_state, velocity);
+                if (wf_cfg.fields.acceleration)
+                    cuda_copy_acceleration_to_host(gpu_state, acceleration);
                 GF_PROFILE_ACCUMULATE(profile.snapshot_state_copy_s, stage_start);
 
                 GF_PROFILE_RESTART(stage_start);
-                if (gpu_state.use_global_dof) {
-                    gather_from_rank(displacement, part.local_cell2rank_node, n_local_cell, n_node,
-                                     local_cell_displacement);
-#ifdef DEBUG
-                    gather_from_rank(velocity, part.local_cell2rank_node, n_local_cell, n_node,
-                                     local_cell_velocity);
-                    gather_from_rank(acceleration, part.local_cell2rank_node, n_local_cell, n_node,
-                                     local_cell_acceleration);
-#endif
-                }
+                if (need_disp)
+                    gather_cells_from_rank(displacement, part.local_cell2rank_node,
+                                           output_cell_local, n_node, wavefield_displacement);
+                if (wf_cfg.fields.velocity)
+                    gather_cells_from_rank(velocity, part.local_cell2rank_node, output_cell_local,
+                                           n_node, wavefield_velocity);
+                if (wf_cfg.fields.acceleration)
+                    gather_cells_from_rank(acceleration, part.local_cell2rank_node,
+                                           output_cell_local, n_node, wavefield_acceleration);
                 GF_PROFILE_ACCUMULATE(profile.snapshot_gather_s, stage_start);
-                const gf::Real* snapshot_displacement = gpu_state.use_global_dof
-                                                            ? local_cell_displacement.data()
-                                                            : displacement.data();
-#ifdef DEBUG
-                const gf::Real* snapshot_velocity =
-                    gpu_state.use_global_dof ? local_cell_velocity.data() : velocity.data();
-                const gf::Real* snapshot_acceleration = gpu_state.use_global_dof
-                                                            ? local_cell_acceleration.data()
-                                                            : acceleration.data();
-#endif
 
-                GF_PROFILE_RESTART(stage_start);
-                auto full_strain = compute_full_strain(snapshot_displacement);
-                GF_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
+                std::vector<gf::Real> subset_strain;
+                if (wf_cfg.fields.strain) {
+                    GF_PROFILE_RESTART(stage_start);
+                    subset_strain = compute_subset_strain(wavefield_displacement.data());
+                    GF_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
+                }
 
                 GF_PROFILE_START(write_start);
-#ifdef DEBUG
-                record.write_step(step, full_strain.data(), snapshot_displacement,
-                                  snapshot_velocity, snapshot_acceleration);
-#else
-                auto recording_strain = extract_recording_strain(full_strain);
-                record.write_step(step, recording_strain.data());
-#endif
+                record_writer->write_step(
+                    step, step_time_s,
+                    wf_cfg.fields.displacement ? wavefield_displacement.data() : nullptr,
+                    wf_cfg.fields.velocity ? wavefield_velocity.data() : nullptr,
+                    wf_cfg.fields.acceleration ? wavefield_acceleration.data() : nullptr,
+                    wf_cfg.fields.strain ? subset_strain.data() : nullptr);
                 GF_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
             }
 #else
@@ -995,28 +1042,29 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                 // 5. Source injection into element-local residual
                 GF_PROFILE_RESTART(stage_start);
                 {
-                    int dir = (direction == "x") ? 0 : ((direction == "y") ? 1 : 2);
                     gf::Real stf_val = 0.0;
                     if (step < static_cast<int>(cfg.stf_t.size())) {
                         stf_val = cfg.stf_values[step];
                     }
                     if (stf_val != 0.0) {
+                        const gf::Real force_components[3] = {
+                            stf_val * cfg.source_force_vector[0],
+                            stf_val * cfg.source_force_vector[1],
+                            stf_val * cfg.source_force_vector[2]};
                         for (int si = 0; si < cfg.n_src_cell; ++si) {
                             int elem_idx = src_elem_to_local[si];
                             if (elem_idx < 0)
                                 continue;
                             int weight_off = si * n_node;
                             int dof_base_elem = elem_idx * n_node * 3;
-                            for (int k = 0; k < ngll; ++k) {
-                                for (int j = 0; j < ngll; ++j) {
-                                    for (int i = 0; i < ngll; ++i) {
-                                        gf::Real w = cfg.src_weights[weight_off +
-                                                                     (i * ngll + j) * ngll + k];
-                                        if (w == 0.0)
-                                            continue;
-                                        int node_off = (i * ngll + j) * ngll + k;
-                                        local_cell_residual[dof_base_elem + node_off * 3 + dir] +=
-                                            stf_val * w;
+                            for (int n = 0; n < n_node; ++n) {
+                                gf::Real w = cfg.src_weights[weight_off + n];
+                                if (w == 0.0)
+                                    continue;
+                                for (int d = 0; d < 3; ++d) {
+                                    if (force_components[d] != 0.0) {
+                                        local_cell_residual[dof_base_elem + n * 3 + d] +=
+                                            force_components[d] * w;
                                     }
                                 }
                             }
@@ -1045,53 +1093,56 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                 // 8. C-PML memory updates moved to step 3b (before kernel)
             }
 
-            // --- Write restart (every restart_stride solver steps) ---
+            // 1. Sample stations BEFORE restart checkpoint so shard stays aligned with restart.
+            const double step_time_s =
+                static_cast<double>(step) * static_cast<double>(cfg.solver_dt);
+            if (station_recorder && st_cfg.stride > 0 && step % st_cfg.stride == 0) {
+                station_recorder->sample_cpu(step, step_time_s, part, displacement, velocity,
+                                             acceleration);
+            }
+
+            // 2. Write restart (every restart_stride solver steps)
             if (do_restart && step > 0 && step % restart_stride == 0) {
                 GF_PROFILE_START(stage_start);
-                restart_writer->write(
-                    step, static_cast<double>(step) * static_cast<double>(solver_dt), displacement,
-                    velocity, acceleration, use_global_dof ? rank_node_damping : part.pml_damping,
-                    &part);
+                restart_writer->write(step, step_time_s, displacement, velocity, acceleration,
+                                      use_global_dof ? rank_node_damping : part.pml_damping,
+                                      &part);
+                if (station_recorder) {
+                    station_recorder->flush_shard();
+                }
                 GF_PROFILE_ACCUMULATE(profile.restart_io_s, stage_start);
             }
 
-            // --- Write snapshot (every snapshot_stride solver steps) ---
-            if (cfg.snapshot_stride > 0 && step % cfg.snapshot_stride == 0) {
-                // Convert all dynamic fields to element-local layout. Selection by depth,
-                // PML status, and tile is intentionally deferred to postprocessing.
+            // 3. Write wavefield snapshot (compact gather + strain only on enabled fields)
+            if (record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0 &&
+                !output_cell_local.empty()) {
                 GF_PROFILE_START(stage_start);
-                if (use_global_dof) {
-                    gather_from_rank(displacement, part.local_cell2rank_node, n_local_cell, n_node,
-                                     local_cell_displacement);
-#ifdef DEBUG
-                    gather_from_rank(velocity, part.local_cell2rank_node, n_local_cell, n_node,
-                                     local_cell_velocity);
-                    gather_from_rank(acceleration, part.local_cell2rank_node, n_local_cell, n_node,
-                                     local_cell_acceleration);
-#endif
-                }
+                const bool need_disp = wf_cfg.fields.displacement || wf_cfg.fields.strain;
+                if (need_disp)
+                    gather_cells_from_rank(displacement, part.local_cell2rank_node,
+                                           output_cell_local, n_node, wavefield_displacement);
+                if (wf_cfg.fields.velocity)
+                    gather_cells_from_rank(velocity, part.local_cell2rank_node, output_cell_local,
+                                           n_node, wavefield_velocity);
+                if (wf_cfg.fields.acceleration)
+                    gather_cells_from_rank(acceleration, part.local_cell2rank_node,
+                                           output_cell_local, n_node, wavefield_acceleration);
                 GF_PROFILE_ACCUMULATE(profile.snapshot_gather_s, stage_start);
-                const gf::Real* snapshot_displacement =
-                    use_global_dof ? local_cell_displacement.data() : displacement.data();
-#ifdef DEBUG
-                const gf::Real* snapshot_velocity =
-                    use_global_dof ? local_cell_velocity.data() : velocity.data();
-                const gf::Real* snapshot_acceleration =
-                    use_global_dof ? local_cell_acceleration.data() : acceleration.data();
-#endif
 
-                GF_PROFILE_RESTART(stage_start);
-                auto full_strain = compute_full_strain(snapshot_displacement);
-                GF_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
+                std::vector<gf::Real> subset_strain;
+                if (wf_cfg.fields.strain) {
+                    GF_PROFILE_RESTART(stage_start);
+                    subset_strain = compute_subset_strain(wavefield_displacement.data());
+                    GF_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
+                }
 
                 GF_PROFILE_START(write_start);
-#ifdef DEBUG
-                record.write_step(step, full_strain.data(), snapshot_displacement,
-                                  snapshot_velocity, snapshot_acceleration);
-#else
-                auto recording_strain = extract_recording_strain(full_strain);
-                record.write_step(step, recording_strain.data());
-#endif
+                record_writer->write_step(
+                    step, step_time_s,
+                    wf_cfg.fields.displacement ? wavefield_displacement.data() : nullptr,
+                    wf_cfg.fields.velocity ? wavefield_velocity.data() : nullptr,
+                    wf_cfg.fields.acceleration ? wavefield_acceleration.data() : nullptr,
+                    wf_cfg.fields.strain ? subset_strain.data() : nullptr);
                 GF_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
             }
 #endif
@@ -1132,7 +1183,24 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
 #endif
 
         // === Finalize ===
-        record.close();
+        if (station_recorder) {
+            if (eff_nprocs == 1) {
+                station_recorder->write_final_single_rank();
+            }
+#ifndef GF_NO_MPI
+            else {
+                station_recorder->flush_shard();
+                MPI_Barrier(MPI_COMM_WORLD);
+                if (rank == 0) {
+                    station_recorder->merge_shards_on_rank0();
+                }
+                MPI_Barrier(MPI_COMM_WORLD);
+            }
+#endif
+        }
+        if (record_writer) {
+            record_writer->close();
+        }
         if (restart_writer) {
             restart_writer->close();
         }
@@ -1224,43 +1292,66 @@ int run_cli(int argc, char** argv, const char* solver_name) {
 #endif
 
     try {
-        std::string direction;
-        bool resume_mode = false;
+        RunOptions options;
+        options.effective_nprocs = effective_nprocs_pass;
 
         for (int i = 1; i < argc; ++i) {
-            if (std::strcmp(argv[i], "--direction") == 0 && i + 1 < argc) {
-                direction = argv[++i];
-            } else if (std::strcmp(argv[i], "--resume") == 0) {
-                resume_mode = true;
-            }
-        }
-
-        if (direction != "x" && direction != "y" && direction != "z") {
-            if (rank == 0) {
-                std::cerr << "Error: --direction must be x, y, or z, got '" << direction << "'\n"
-                          << "Usage: " << argv[0] << " --direction {x,y,z} [--resume]\n"
-                          << "  All I/O paths are frozen relative to CWD:\n"
-                          << "    Input:   config.h5, partitions/partition_{r}.h5\n"
-                          << "    Output:  wavefields/{direction}/record_{r}_{step}.h5\n"
-                          << "    Restart: wavefields/{direction}/restart_{r}.h5\n";
-            }
+            const std::string arg = argv[i];
+            if (arg == "--config" && i + 1 < argc) {
+                options.config_path = argv[++i];
+            } else if (arg == "--partitions-dir" && i + 1 < argc) {
+                options.partitions_dir = argv[++i];
+            } else if (arg == "--output-dir" && i + 1 < argc) {
+                options.output_dir = argv[++i];
+            } else if (arg == "--resume") {
+                options.resume_mode = true;
+            } else if (arg == "--direction") {
+                if (rank == 0) {
+                    std::cerr << "Error: --direction has been removed; configure "
+                                 "source_force_vector in config.py / config.h5 instead.\n";
+                }
 #ifndef GF_NO_MPI
-            MPI_Finalize();
+                MPI_Finalize();
 #endif
-            return 1;
+                return 1;
+            } else if (arg == "--help" || arg == "-h") {
+                if (rank == 0) {
+                    std::cout << "Usage: " << argv[0]
+                              << " [--config PATH] [--partitions-dir DIR] [--output-dir DIR]"
+                                 " [--resume]\n"
+                              << "  Defaults:\n"
+                              << "    --config         config.h5\n"
+                              << "    --partitions-dir partitions\n"
+                              << "    --output-dir     output\n";
+                }
+#ifndef GF_NO_MPI
+                MPI_Finalize();
+#endif
+                return 0;
+            } else {
+                if (rank == 0) {
+                    std::cerr << "Error: unknown or incomplete option: " << arg << "\n"
+                              << "Usage: " << argv[0]
+                              << " [--config PATH] [--partitions-dir DIR] [--output-dir DIR]"
+                                 " [--resume]\n";
+                }
+#ifndef GF_NO_MPI
+                MPI_Finalize();
+#endif
+                return 1;
+            }
         }
 
         if (rank == 0) {
-            std::cout << solver_name << ": direction=" << direction;
-            if (resume_mode)
+            std::cout << solver_name << ": config=" << options.config_path
+                      << " partitions=" << options.partitions_dir
+                      << " output=" << options.output_dir;
+            if (options.resume_mode)
                 std::cout << " (resume mode)";
             std::cout << std::endl;
-            std::cout << "  input:  config.h5 + partitions/partition_{r}.h5\n"
-                      << "  output: wavefields/" << direction << "/record_{r}_{step}.h5"
-                      << std::endl;
         }
 
-        int result = run_forward(direction, resume_mode, effective_nprocs_pass);
+        int result = run_forward(options);
 
 #ifndef GF_NO_MPI
         MPI_Finalize();

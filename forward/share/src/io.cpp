@@ -4,8 +4,11 @@
 #include <hdf5.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -87,6 +90,8 @@ std::vector<T> read_dataset_impl(hid_t file_id, const std::string& name) {
         nat_type = H5T_NATIVE_INT64;
     } else if (std::is_same<T, int32_t>::value) {
         nat_type = H5T_NATIVE_INT;
+    } else if (std::is_same<T, int8_t>::value) {
+        nat_type = H5T_NATIVE_INT8;
     } else {
         nat_type = H5T_NATIVE_DOUBLE;
     }
@@ -160,6 +165,70 @@ bool read_attr_string(hid_t loc_id, const std::string& name, std::string& out) {
         return false;
     out = std::string(buf.data());
     return true;
+}
+
+std::vector<std::string> read_string_dataset(hid_t loc_id, const std::string& name) {
+    hid_t dset = H5Dopen2(loc_id, name.c_str(), H5P_DEFAULT);
+    if (dset < 0)
+        throw std::runtime_error("H5Dopen2 failed for: " + name);
+    H5FileGuard dset_guard(dset);
+    hid_t dspace = H5Dget_space(dset);
+    if (dspace < 0)
+        throw std::runtime_error("H5Dget_space failed for: " + name);
+    H5FileGuard space_guard(dspace);
+    hsize_t count = static_cast<hsize_t>(H5Sget_simple_extent_npoints(dspace));
+    hid_t ftype = H5Dget_type(dset);
+    if (ftype < 0)
+        throw std::runtime_error("H5Dget_type failed for: " + name);
+    H5FileGuard type_guard(ftype);
+
+    std::vector<std::string> result;
+    result.reserve(count);
+    if (H5Tis_variable_str(ftype) > 0) {
+        std::vector<char*> ptrs(count, nullptr);
+        hid_t mtype = H5Tcopy(H5T_C_S1);
+        H5Tset_size(mtype, H5T_VARIABLE);
+        H5FileGuard mtype_guard(mtype);
+        if (H5Dread(dset, mtype, H5S_ALL, H5S_ALL, H5P_DEFAULT, ptrs.data()) < 0)
+            throw std::runtime_error("H5Dread failed for variable string dataset: " + name);
+        for (hsize_t i = 0; i < count; ++i)
+            result.emplace_back(ptrs[i] ? ptrs[i] : "");
+        H5Dvlen_reclaim(mtype, dspace, H5P_DEFAULT, ptrs.data());
+    } else {
+        size_t stride = H5Tget_size(ftype);
+        std::vector<char> buf(count * stride, '\0');
+        if (H5Dread(dset, ftype, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data()) < 0)
+            throw std::runtime_error("H5Dread failed for fixed string dataset: " + name);
+        for (hsize_t i = 0; i < count; ++i) {
+            const char* start = buf.data() + i * stride;
+            const void* nul = std::memchr(start, '\0', stride);
+            const size_t len =
+                nul ? static_cast<size_t>(static_cast<const char*>(nul) - start) : stride;
+            result.emplace_back(start, len);
+        }
+    }
+    return result;
+}
+
+OutputFieldMask parse_output_fields(const std::string& csv) {
+    OutputFieldMask mask;
+    std::stringstream stream(csv);
+    std::string token;
+    while (std::getline(stream, token, ',')) {
+        if (token.empty())
+            continue;
+        if (token == "displacement")
+            mask.displacement = true;
+        else if (token == "velocity")
+            mask.velocity = true;
+        else if (token == "acceleration")
+            mask.acceleration = true;
+        else if (token == "strain")
+            mask.strain = true;
+        else
+            throw std::runtime_error("Unknown output field name: '" + token + "'");
+    }
+    return mask;
 }
 
 }  // anonymous namespace
@@ -250,9 +319,17 @@ RankData read_partition(const std::string& path, int rank) {
     data.lambda_ = try_read_dataset<gf::Real>(fid, "/field/cell/lambda");
     data.mu_ = try_read_dataset<gf::Real>(fid, "/field/cell/mu");
     data.pml_damping = try_read_dataset<gf::Real>(fid, "/field/cell/damping");
+    data.is_pml = try_read_dataset<int8_t>(fid, "/field/cell/is_pml");
 
     // --- Read C-PML data (optional, falls back to legacy damping if absent) ---
     data.pml_region = try_read_dataset<int32_t>(fid, "/field/cell/pml_region");
+    if (data.is_pml.empty() && data.n_local_cell > 0) {
+        data.is_pml.assign(static_cast<size_t>(data.n_local_cell), 0);
+        if (static_cast<int>(data.pml_region.size()) == data.n_local_cell) {
+            for (int e = 0; e < data.n_local_cell; ++e)
+                data.is_pml[e] = data.pml_region[e] != 0 ? 1 : 0;
+        }
+    }
     data.pml_coef_alpha = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_alpha");
     data.pml_coef_beta = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_beta");
     data.pml_coef_abar = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_abar");
@@ -439,6 +516,7 @@ RankData read_partition_all(const std::string& partition_dir) {
             concat_vec(merged.lambda_, part.lambda_);
             concat_vec(merged.mu_, part.mu_);
             concat_vec(merged.pml_damping, part.pml_damping);
+            concat_vec(merged.is_pml, part.is_pml);
             concat_vec(merged.pml_region, part.pml_region);
             concat_vec(merged.pml_coef_alpha, part.pml_coef_alpha);
             concat_vec(merged.pml_coef_beta, part.pml_coef_beta);
@@ -588,6 +666,7 @@ RankData read_partition_range(const std::string& partition_dir, int effective_ra
             concat_vec(merged.lambda_, part.lambda_);
             concat_vec(merged.mu_, part.mu_);
             concat_vec(merged.pml_damping, part.pml_damping);
+            concat_vec(merged.is_pml, part.is_pml);
             concat_vec(merged.pml_region, part.pml_region);
             concat_vec(merged.pml_coef_alpha, part.pml_coef_alpha);
             concat_vec(merged.pml_coef_beta, part.pml_coef_beta);
@@ -761,10 +840,116 @@ ConfigData read_config(const std::string& path) {
             cfg.zmax = zmax[0];
     }
 
+    auto read_wavefield_output = [&](bool is_periodic) {
+        hid_t wf_grp = -1;
+        H5E_BEGIN_TRY {
+            wf_grp = H5Gopen2(fid, "/output/wavefield", H5P_DEFAULT);
+        }
+        H5E_END_TRY;
+        if (wf_grp >= 0) {
+            H5FileGuard wf_guard(wf_grp);
+            int enabled_flag = 0;
+            read_attr_int(wf_grp, "enabled", enabled_flag);
+            cfg.wavefield_output.enabled = (enabled_flag != 0);
+            read_attr_double(wf_grp, "dt_s", cfg.wavefield_output.dt_s);
+            read_attr_int(wf_grp, "stride", cfg.wavefield_output.stride);
+            read_attr_string(wf_grp, "precision", cfg.wavefield_output.precision);
+            int include_pml_flag = 0;
+            read_attr_int(wf_grp, "include_pml", include_pml_flag);
+            cfg.wavefield_output.include_pml = (include_pml_flag != 0);
+            std::string fields_csv;
+            read_attr_string(wf_grp, "fields", fields_csv);
+            cfg.wavefield_output.fields = parse_output_fields(fields_csv);
+            if (cfg.wavefield_output.enabled && !cfg.wavefield_output.fields.any()) {
+                throw std::runtime_error(
+                    "/output/wavefield is enabled but specifies no output fields");
+            }
+            if (cfg.wavefield_output.precision != "float32" &&
+                cfg.wavefield_output.precision != "float64") {
+                throw std::runtime_error("Invalid /output/wavefield precision: " +
+                                         cfg.wavefield_output.precision);
+            }
+            if (cfg.wavefield_output.enabled && cfg.wavefield_output.stride > 0) {
+                cfg.snapshot_stride = cfg.wavefield_output.stride;
+                cfg.snapshot_precision = cfg.wavefield_output.precision;
+            }
+        } else {
+            // Backward-compatible default when /output/wavefield is absent.
+            cfg.wavefield_output.enabled = (cfg.snapshot_stride > 0);
+            cfg.wavefield_output.dt_s = cfg.output_dt_s;
+            cfg.wavefield_output.stride = cfg.snapshot_stride;
+            cfg.wavefield_output.precision =
+                cfg.snapshot_precision.empty() ? "float32" : cfg.snapshot_precision;
+            cfg.wavefield_output.include_pml = is_periodic;
+            if (is_periodic) {
+                cfg.wavefield_output.fields = {true, true, true, false};
+            } else {
+                cfg.wavefield_output.fields = {false, false, false, true};
+            }
+        }
+    };
+
+    auto read_station_output = [&]() {
+        hid_t st_grp = -1;
+        H5E_BEGIN_TRY {
+            st_grp = H5Gopen2(fid, "/output/stations", H5P_DEFAULT);
+        }
+        H5E_END_TRY;
+        if (st_grp < 0)
+            return;
+        H5FileGuard st_guard(st_grp);
+        int enabled_flag = 0;
+        read_attr_int(st_grp, "enabled", enabled_flag);
+        cfg.station_output.enabled = (enabled_flag != 0);
+        read_attr_double(st_grp, "dt_s", cfg.station_output.dt_s);
+        read_attr_int(st_grp, "stride", cfg.station_output.stride);
+        read_attr_string(st_grp, "precision", cfg.station_output.precision);
+        std::string fields_csv;
+        read_attr_string(st_grp, "fields", fields_csv);
+        cfg.station_output.fields = parse_output_fields(fields_csv);
+        read_attr_int(st_grp, "n_stations", cfg.station_output.n_stations);
+        read_attr_int(st_grp, "n_strain_entries", cfg.station_output.n_strain_entries);
+        if (!cfg.station_output.enabled)
+            return;
+        if (!cfg.station_output.fields.any())
+            throw std::runtime_error("/output/stations is enabled but specifies no output fields");
+        if (cfg.station_output.stride < 1)
+            throw std::runtime_error("/output/stations is enabled with invalid stride");
+        if (cfg.station_output.precision != "float32" &&
+            cfg.station_output.precision != "float64") {
+            throw std::runtime_error("Invalid /output/stations precision: " +
+                                     cfg.station_output.precision);
+        }
+        if (cfg.station_output.n_stations > 0) {
+            cfg.station_output.names = read_string_dataset(st_grp, "names");
+            cfg.station_output.coords = read_dataset_impl<double>(st_grp, "coords");
+            cfg.station_output.canonical_cell_ids =
+                read_dataset_impl<int64_t>(st_grp, "canonical_cell_ids");
+            cfg.station_output.canonical_weights =
+                read_dataset_impl<gf::Real>(st_grp, "canonical_weights");
+        }
+        if (cfg.station_output.n_strain_entries > 0) {
+            cfg.station_output.strain_station_index =
+                read_dataset_impl<int32_t>(st_grp, "strain_station_index");
+            cfg.station_output.strain_cell_ids =
+                read_dataset_impl<int64_t>(st_grp, "strain_cell_ids");
+            cfg.station_output.strain_grad_weights =
+                read_dataset_impl<gf::Real>(st_grp, "strain_grad_weights");
+            cfg.station_output.strain_cell_centroids =
+                read_dataset_impl<double>(st_grp, "strain_cell_centroids");
+            cfg.station_output.strain_vp_m_s = read_dataset_impl<double>(st_grp, "strain_vp_m_s");
+            cfg.station_output.strain_vs_m_s = read_dataset_impl<double>(st_grp, "strain_vs_m_s");
+            cfg.station_output.strain_density_kg_m3 =
+                read_dataset_impl<double>(st_grp, "strain_density_kg_m3");
+        }
+    };
+
     if (cfg.periodic_mode) {
         if (H5Lexists(fid, "/source", H5P_DEFAULT) > 0 || !(cfg.solver_dt > 0) ||
             cfg.snapshot_stride < 1 || cfg.nsteps < 2)
             throw std::runtime_error("Periodic waves require valid timing and no source");
+        read_wavefield_output(true);
+        read_station_output();
         return cfg;
     }
 
@@ -777,6 +962,21 @@ ConfigData read_config(const std::string& path) {
         read_attr_double(source_grp, "x", cfg.source_x);
         read_attr_double(source_grp, "y", cfg.source_y);
         read_attr_double(source_grp, "z", cfg.source_z);
+        auto force_vec = try_read_dataset<double>(fid, "/source/force_vector");
+        if (!force_vec.empty()) {
+            if (force_vec.size() != 3)
+                throw std::runtime_error("/source/force_vector must have exactly 3 components");
+            const double norm =
+                std::sqrt(force_vec[0] * force_vec[0] + force_vec[1] * force_vec[1] +
+                          force_vec[2] * force_vec[2]);
+            if (!std::isfinite(force_vec[0]) || !std::isfinite(force_vec[1]) ||
+                !std::isfinite(force_vec[2]) || !(norm > 0.0)) {
+                throw std::runtime_error("/source/force_vector must be finite and non-zero");
+            }
+            cfg.source_force_vector = {static_cast<gf::Real>(force_vec[0]),
+                                       static_cast<gf::Real>(force_vec[1]),
+                                       static_cast<gf::Real>(force_vec[2])};
+        }
     } else {
         cfg.stf_t = try_read_dataset<gf::Real>(fid, "stf_t");
         cfg.stf_values = try_read_dataset<gf::Real>(fid, "stf_values");
@@ -795,6 +995,9 @@ ConfigData read_config(const std::string& path) {
     cfg.src_cell_ids = try_read_dataset<int64_t>(fid, "/source/cells/cell_ids");
     cfg.src_weights = try_read_dataset<gf::Real>(fid, "/source/cells/weights");
     cfg.n_src_cell = static_cast<int>(cfg.src_cell_ids.size());
+
+    read_wavefield_output(false);
+    read_station_output();
     return cfg;
 }
 

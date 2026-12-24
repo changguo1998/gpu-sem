@@ -162,3 +162,58 @@ def compute_solver_dt(
         f"No integer stride 1..{max_stride} gives solver_dt ≤ cfl_dt. "
         "Increase cfl_safety, reduce output_dt_s, or increase element size."
     )
+
+
+def compute_multi_output_solver_dt(
+    output_intervals_s: dict[str, float], cfl_dt: float, max_stride: int = 1000
+) -> tuple[float, dict[str, int]]:
+    """Derive one shared solver_dt dividing all enabled output intervals.
+
+    Args:
+        output_intervals_s: Mapping of output stream name to positive interval in seconds.
+        cfl_dt: Stability-limited maximum solver timestep in seconds.
+        max_stride: Maximum integer stride searched for the smallest interval.
+
+    Returns:
+        Tuple of ``(solver_dt, strides)`` where ``strides[name] * solver_dt == dt``.
+    """
+    if cfl_dt <= 0:
+        raise ValueError(f"cfl_dt must be positive, got {cfl_dt}")
+    if max_stride < 1:
+        raise ValueError(f"max_stride must be >= 1, got {max_stride}")
+
+    for name, interval_s in output_intervals_s.items():
+        if not np.isfinite(interval_s) or interval_s <= 0:
+            raise ValueError(
+                f"Output interval '{name}' must be finite and positive, got {interval_s}"
+            )
+
+    if not output_intervals_s:
+        return float(cfl_dt), {}
+
+    if len(output_intervals_s) == 1:
+        only_name, only_interval = next(iter(output_intervals_s.items()))
+        solver_dt, stride = compute_solver_dt(float(only_interval), float(cfl_dt), max_stride)
+        return solver_dt, {only_name: stride}
+
+    dt_min = float(min(output_intervals_s.values()))
+    for stride_min in range(1, max_stride + 1):
+        candidate_dt = dt_min / stride_min
+        if candidate_dt > cfl_dt:
+            continue
+        strides: dict[str, int] = {}
+        divisible = True
+        for name, interval_s in output_intervals_s.items():
+            ratio = float(interval_s) / candidate_dt
+            rounded = round(ratio)
+            if rounded < 1 or abs(ratio - rounded) > 1.0e-7 * rounded:
+                divisible = False
+                break
+            strides[name] = int(rounded)
+        if divisible:
+            return candidate_dt, strides
+
+    raise ValueError(
+        f"Output intervals {output_intervals_s} are incommensurable or too large for "
+        f"cfl_dt={cfl_dt:.6e} within max_stride={max_stride}."
+    )

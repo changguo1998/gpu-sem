@@ -13,7 +13,6 @@ def check(root):
     with h5py.File(root / "config.h5") as config:
         settings = dict(config["simulation"].attrs)
     component = settings["periodic_component"]
-    axis = "xy"[component]
     mode = (3, -5)[component]
     width = 48
     total_mass = 0.0
@@ -26,7 +25,7 @@ def check(root):
             indices.append(fields["local_cell2global_node"][:].ravel())
             positions.append(fields["coords"][:].reshape(-1, 3))
         for step, arrays in records.items():
-            with h5py.File(root / f"wavefields/{axis}/record_{rank}_{step}.h5") as snapshot:
+            with h5py.File(root / f"output/record_{rank}_{step}.h5") as snapshot:
                 arrays.append(
                     np.stack(
                         [
