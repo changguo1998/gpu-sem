@@ -14,8 +14,7 @@ spack load llvm
 SKIP_DIRS=(.venv '*.pyfk-venv' '*.egg-info' __pycache__ .pytest_cache .ruff_cache
 	build build-debug build_mpi build_test build_tmp build.bak bin bin-debug CMakeFiles
 	.git .pi .pi-subagents
-	log wavefields vtk partitions external_reference_codes
-	postprocess/_archive tools/_archive docs/_archive)
+	log wavefields vtk partitions external_reference_codes)
 SKIP_EXPR=()
 for d in "${SKIP_DIRS[@]}"; do SKIP_EXPR+=(-path "*/$d" -prune -o); done
 ALL_TMP=$(mktemp)

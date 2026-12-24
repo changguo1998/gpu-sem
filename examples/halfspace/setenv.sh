@@ -15,7 +15,7 @@ EXAMPLE_DIR="${PROJECT_DIR}/examples/halfspace"
 PROJECT_BIN="${GF_BIN_DIR:-${PROJECT_DIR}/bin}"
 
 # Source project env (Python venv + Spack MPI/Eigen/HDF5)
-source "${PROJECT_DIR}/env_setup.sh"
+source "${PROJECT_DIR}/scripts/env.sh"
 
 # MPI settings — read n_ranks from config.py
 N_RANKS=$(python -c "import sys; sys.path.insert(0, '${EXAMPLE_DIR}'); import config; print(config.n_ranks)")

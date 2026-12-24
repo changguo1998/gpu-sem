@@ -1,180 +1,205 @@
-# gf-calculation
+# gpu-sem
 
-**项目状态（2026 年 12 月 24 日）**。暂停格林函数专用功能开发，保留当前离线流程和[测试基准](docs/test-reports/README.md)。待通用正演流程通过独立参考解验证后，再按[项目分工设想](docs/design/project-direction.md)恢复开发。
+3D elastic and viscoelastic CG-SEM forward solver with post-hoc strain Green's function extraction.
 
-3D elastic/viscoelastic SEM wave-equation solver + strain Green's function extraction.
-
-Python pre-processing, C++17 postprocess + MPI compute, HDF5 I/O, METIS partitioning.
+Repository name is `gpu-sem`; existing package, target, and executable names keep the `gf-calculation` / `gf_*` prefix. Python handles preprocessing orchestration, GMSH conversion, and Green's function queries; C++17 (with optional OpenMP, MPI, and CUDA) powers accelerated preprocessing, forward solvers, postprocessing, and VTK export.
 
 ## Pipeline
 
-```
-config.py + model.h5 → preprocess → partition_{r}.h5 + config.h5
-                                   → forward solver (x3 directions)
-                                   → wavefields/{x,y,z}/record_{r}_{step}.h5
-                                   → postprocess index preparation
-                                   → wavefields/tile_indexes/tile_index_x{i}_y{j}.h5
-                                   → postprocess → greenfun/tile*.h5
+```text
+config.py + model.h5 -> python -m preprocess (optional gf_preprocess stage1/stage2)
+                     -> partitions/partition_{r}.h5 + config.h5
+                     -> forward solver (3 runs: --direction x/y/z)
+                     -> wavefields/{x,y,z}/record_{r}_{step}.h5
+                     -> gf_postprocess / gf_postprocess_mpi
+                     -> wavefields/tile_indexes/tile_index_x{i}_y{j}.h5
+                     -> greenfun/tile_x{i}_y{j}.h5
+                     -> gf_greenquery
 ```
 
 ## Quick Start
 
 ```bash
-# Environment
-# Install dependencies
-uv sync --group dev
+# Install Python dependencies
+uv sync --locked --group dev
 
-# Set up environment (Spack + venv + PATH)
+# Load Spack toolchain, Python venv, and bin/ (when present)
 source scripts/env.sh
 
-# Build all solvers and tools
-scripts/build.sh
+# Build all targets (default: Release, FP32)
+bash scripts/build.sh
 
-# Run a solver (interactive menu)
-scripts/solver.sh
+# Diagnostic build with full-domain fields and C++/CUDA tests
+bash scripts/build.sh --debug
 
-# Or run directly:
-scripts/solver.sh elastic cpu mpi -- --direction x
-scripts/solver.sh elastic cuda -- --direction x
+# Double-precision forward solver (FP64)
+bash scripts/build.sh --debug --double
+
+# Single target (use --target, not -t)
+bash scripts/build.sh --target gf_postprocess
 ```
 
-## Forward Solvers
+Note on `UV_DEFAULT_INDEX`: if your shell or user uv config overrides the PyPI mirror configured in `pyproject.toml`, `uv sync --locked` may reject the lockfile. In that case pass `--no-config --default-index https://mirrors.cernet.edu.cn/pypi/web/simple` without editing `uv.lock`.
 
-Six solver binaries, selected via `scripts/solver.sh` or directly:
+## Build Modes & Current Script Caveats
+
+Forward solvers default to **FP32** across CPU, MPI, and CUDA. Pass `--double` (or CMake `-DGF_DOUBLE_PRECISION=ON`) to compile **FP64**, and omit it to return to FP32. Snapshot output precision is controlled separately by `snapshot_precision` in `config.py`.
+
+| Mode | Command | Output directories | Recording & tile contents | Tests & profiling |
+| --- | --- | --- | --- | --- |
+| Release (`DEBUG=OFF`) | `bash scripts/build.sh` | `build/`, `bin/` | Compact non-PML recording-cell strain only (`cell_scope="recording_cells"`); tiles contain `greens_tensor` only | Excluded |
+| Debug (`DEBUG=ON`) | `bash scripts/build.sh --debug` | `build-debug/`, `bin-debug/` | Full-domain `strain`, `displacement`, `velocity`, `acceleration` (`cell_scope="all_local_cells"`); tiles also include `displacement_tensor`, `velocity_tensor`, `acceleration_tensor` | Catch2 & CTest enabled |
+
+Both modes write latest-only restart files (`wavefields/{direction}/restart_{r}.h5`) and disable HDF5 compression.
+
+**Known build/install caveat (`--backend cpu`)**: `scripts/build.sh --backend cpu` and `bash scripts/install.sh --backend cpu` pass `-DGF_DEVICE_BACKEND=CPU`, which the root `CMakeLists.txt` currently ignores. Whenever `CUDAToolkit` is installed on the host, CMake still auto-detects and enables CUDA targets. To force a CPU-only build on a machine with CUDA installed, call CMake directly with `-DCMAKE_DISABLE_FIND_PACKAGE_CUDAToolkit=TRUE`.
+
+## Install
+
+`scripts/install.sh` does not have executable permission by default and only accepts named options (`--prefix PATH [--backend cpu|cuda]`), not positional paths:
+
+```bash
+bash scripts/install.sh --help
+bash scripts/install.sh --prefix /opt/gf-calculation
+export PATH="/opt/gf-calculation/bin:$PATH"
+```
+
+Note that running `scripts/install.sh` builds in `build-install/` (`CMAKE_BUILD_TYPE=Release`) and writes binaries into both the repository's `bin/` directory and `$PREFIX/bin/`.
+
+To uninstall files written to `$PREFIX/bin/`:
+
+```bash
+rm -f /opt/gf-calculation/bin/gf_* /opt/gf-calculation/bin/solver.sh
+rm -f /opt/gf-calculation/bin/build.sh /opt/gf-calculation/bin/env.sh
+```
+
+## Forward Solvers & Running
 
 | Binary | Physics | Backend | MPI |
-|--------|---------|---------|-----|
+| --- | --- | --- | --- |
 | `gf_solver_elastic_mpi` | elastic | CPU | yes |
 | `gf_solver_elastic_cuda` | elastic | CUDA | no |
 | `gf_solver_elastic_mpi_cuda` | elastic | CUDA | yes |
-| `gf_solver_viscoelastic_mpi` | viscoelastic | CPU | yes |
-| `gf_solver_viscoelastic_cuda` | viscoelastic | CUDA | no |
-| `gf_solver_viscoelastic_mpi_cuda` | viscoelastic | CUDA | yes |
+| `gf_solver_viscoelastic_mpi` | viscoelastic (SLS) | CPU | yes |
+| `gf_solver_viscoelastic_cuda` | viscoelastic (SLS) | CUDA | no |
+| `gf_solver_viscoelastic_mpi_cuda` | viscoelastic (SLS) | CUDA | yes |
 
-- MPI and CUDA are auto-detected by CMake. Missing dependencies skip their targets.
-- GPU auto-binds via `cudaSetDevice(rank % n_devices)`.
-- When MPI ranks exceed GPUs (e.g. `-n 16` on 1-GPU host), solver warns, reduces to 1 rank per GPU, and redistributes partitions.
+- CUDA builds bind devices via `cudaSetDevice(rank % n_devices)`.
+- When MPI ranks exceed available GPUs on a node, the solver warns, reduces to 1 rank per GPU, and redistributes partitions.
 
-## Modules
-
-| Module | Language | Purpose |
-|--------|----------|---------|
-| `preprocess/` | Python + C++17 | GLL geometry, material, PML, partition, config |
-| `forward/` | C++17 | Elastic CG-SEM solver (libgf_elastic) + 3 MPI/CUDA executables |
-| `forward/viscoelastic/` | C++17 | Viscoelastic SEM solver with finite-Q SLS attenuation |
-| `postprocess/` | C++17 | Strain Green's function extraction (Python archived) |
-| `tools/` | Python + C++17 | GMSH->HDF5 converter (Python); VTK tools (C++ primary, Python archived) |
-
-## Key Commands
-
-### Build
-
-弹性波和黏弹性波正演默认使用单精度（FP32），适用于 CPU、MPI 和 CUDA。需要双精度（FP64）时给构建脚本加上 `--double`，直接使用 CMake 时设置 `-DGF_DOUBLE_PRECISION=ON`。再次执行构建脚本时省略该选项即可恢复单精度。快照精度由 `snapshot_precision` 单独控制。
+### Direct Commands (Recommended)
 
 ```bash
-scripts/build.sh              # all targets (auto-detect CPU/CUDA)
-scripts/build.sh --backend cpu          # CPU only
-scripts/build.sh --backend cuda         # CPU + CUDA
-scripts/build.sh --debug                # diagnostics + C++ tests, output to bin-debug/
-scripts/build.sh -t gf_postprocess  # single target
-```
+# Preprocess (reads config.py and model.h5 from current working directory)
+python -m preprocess
 
-The default `DEBUG=OFF` build writes production binaries to `bin/`. It records only compact
-recording-cell strain, writes only the strain Green tensor, and excludes profiling code, verbose
-diagnostics, Catch2, and C++ test targets. `--debug` sets `DEBUG=ON`, uses `build-debug/` and
-`bin-debug/`, and retains full-domain strain/displacement/velocity/acceleration records, diagnostic
-tile fields, profiling, and tests.
+# Forward runs (three orthogonal force directions share one config.h5)
+mpirun -n "$N_RANKS" bin/gf_solver_elastic_mpi --direction x
+mpirun -n "$N_RANKS" bin/gf_solver_elastic_mpi --direction y
+mpirun -n "$N_RANKS" bin/gf_solver_elastic_mpi --direction z
 
-### Solver run
-
-```bash
-scripts/solver.sh                       # interactive menu
-scripts/solver.sh elastic cpu mpi -- --direction x
-```
-
-### Full pipeline run
-
-```bash
-# Preprocess
-python -m preprocess                          # reads config.py + model.h5 from CWD
-
-# Forward (3 directions) — choose your binary:
-mpirun -n $N_RANKS bin/gf_solver_elastic_mpi --direction x
-mpirun -n $N_RANKS bin/gf_solver_elastic_mpi --direction y
-mpirun -n $N_RANKS bin/gf_solver_elastic_mpi --direction z
-
-# Or single-GPU (no MPI):
+# Single-GPU (no MPI) and multi-GPU CUDA runs
 bin/gf_solver_elastic_cuda --direction x
+mpirun -n "$N_RANKS" bin/gf_solver_elastic_mpi_cuda --direction x
 
-# Or multi-GPU via MPI:
-mpirun -n $N_RANKS bin/gf_solver_elastic_mpi_cuda --direction x
+# Viscoelastic SLS counterparts
+mpirun -n "$N_RANKS" bin/gf_solver_viscoelastic_mpi --direction x
+bin/gf_solver_viscoelastic_cuda --direction x
 
-# Post-process
-gf_postprocess model.h5 config.h5 --fx wavefields/x/ --fy wavefields/y/ --fz wavefields/z/
+# Postprocess (serial or MPI, optional repeatable --tile-x/--tile-y pairs)
+gf_postprocess model.h5 config.h5 --fx wavefields/x/ --fy wavefields/y/ --fz wavefields/z/ -o greenfun/
+mpirun -n 4 gf_postprocess_mpi model.h5 config.h5 --fx wavefields/x/ --fy wavefields/y/ --fz wavefields/z/ -o greenfun/
 
-# C++ accelerator thread count
-export OMP_NUM_THREADS=8   # default: all available CPUs
+# Query extracted Green's function tiles
+gf_greenquery --help
+
+# Optional OpenMP / postprocess memory controls
+export OMP_NUM_THREADS=8
+export GF_POST_MEMORY_GB=32
 ```
 
-### Install
+### `scripts/solver.sh` Limitations
+
+Interactive mode works across all installed solver binaries in `bin/`:
 
 ```bash
-scripts/install.sh                              # → /usr/local, auto-backend
-scripts/install.sh /opt/gf-calculation          # custom prefix
-scripts/install.sh ~/.local cpu                 # user install, CPU only
+scripts/solver.sh
 ```
 
-Binaries go to `$PREFIX/bin/`. Add to PATH and run:
+In CLI mode, positional arguments are rejected; use named flags (`--physics`, `--backend`, optional `--mpi` and `--n-ranks`). CUDA CLI mode works as shown below:
 
 ```bash
-export PATH="/opt/gf-calculation/bin:$PATH"
-solver.sh                                       # interactive solver selector
-solver.sh elastic cpu mpi -- --direction x
+scripts/solver.sh --physics elastic --backend cuda -- --direction x
 ```
+
+Current limitation: `--backend cpu` in CLI mode resolves `gf_solver_<physics>` instead of `gf_solver_<physics>_mpi`, so CPU+MPI runs should use interactive mode or invoke `mpirun -n "$N_RANKS" bin/gf_solver_*_mpi` directly.
+
+## Output & Modeling Constraints
+
+- **No receivers in solver pipeline**: preprocess, forward, and postprocess operate on shallow non-PML element-local GLL recording maps (`record_depth_max_m`, snapped to `record_depth_actual_m`) rather than `receivers.csv`. Point lookup and trilinear interpolation live in the separate `greenfun` reader.
+- **Timestep split**: `solver_dt` is derived automatically from CFL and C-PML stability limits; `output_dt_s` sets the snapshot interval (`snapshot_stride = output_dt_s / solver_dt`).
+- **Force direction**: omitted from `config.py` and `config.h5`; passed via `--direction {x,y,z}` at forward runtime.
+- **Uncompressed HDF5**: all HDF5 writers explicitly disable compression for read throughput.
+- **VTK tools**: `gf_model2vtk`, `gf_partition2vtk`, `gf_wavefield2vtk`, and `gf_wavefield2vtk_detail` emit binary unstructured-grid `.vtk` files with GLL sub-cells when coordinates are present.
+
+## Modules & Directory Layout
+
+| Path | Language | Purpose |
+| --- | --- | --- |
+| `preprocess/` | Python + C++17 | GLL geometry, material evaluation, C-PML, SLS parameters, METIS partitioning, recording map, and `gf_preprocess` (`stage1`, `stage2`, `run`) |
+| `forward/` | C++17 / CUDA | Shared CG-SEM runtime (`forward/share/`) and elastic solver (`forward/elastic/`) |
+| `forward/viscoelastic/` | C++17 / CUDA | Three-mechanism SLS viscoelastic element kernel and solver executables |
+| `postprocess/cpp/` | C++17 | Serial (`gf_postprocess`) and MPI (`gf_postprocess_mpi`) tile-based strain Green's function extraction |
+| `greenfun/` | Python | `GreenFunctionLibrary`, `SourceRun`, `GreenQuery`, `TrilinearInterpolator`, and `gf_greenquery` CLI |
+| `tools/` | Python + C++17 | `gmsh_to_hdf5.py` (`gmsh-to-hdf5`) and OpenMP C++ VTK export tools |
+| `tests/` | Python + C++ | pytest and Catch2 test suites |
+| `examples/` | Python + C++ + Bash | Canonical pipelines, large-domain studies, mesh-size cases, and forward benchmarks |
+| `reference_solvers/` | Bash + Python patches | Fetch/build/check scripts and SLS patches for SeisCL and PyFK 0.3.0 |
+| `results/` | Python + CSV + Bash | Retained scripts, configurations, and historical verification data |
+| `scripts/` | Bash | `env.sh`, `build.sh`, `install.sh`, `solver.sh`, `run_all_examples.sh`, memory limiter |
 
 ## Configuration
 
-Python 算例以 `config.py` 为入口，见 [均匀半空间配置](examples/halfspace/config.py)。
-纯 C++ 算例使用 `config_user*.cpp`，参数接口见 [gf_config.h](preprocess/include/gf_config.h)。
+Python workflows load `config.py` from the current working directory; see [examples/halfspace/config.py](examples/halfspace/config.py). Key fields include `polynomial_order`, `output_dt_s`, `total_duration_s`, `cfl_safety`, `n_ranks`, `pml_thickness`, `source_x_m`, `source_y_m`, `source_z_m`, `record_depth_max_m`, `tilex_elements`, `tiley_elements`, `stf_func(t_s)`, and `vp_m_s`, `vs_m_s`, `density_kg_m3` callables.
 
-Key fields: `polynomial_order`, `output_dt_s`, `total_duration_s`, `cfl_safety`,
-`n_ranks`, `pml_thickness`, `source_x_m`/`source_y_m`, `record_depth_max_m`,
-`tilex_elements`, `tiley_elements`, `stf_func(t_s)`, `vp_m_s`/`vs_m_s`/`density_kg_m3` callables.
+Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configuration interface is declared in [preprocess/include/gf_config.h](preprocess/include/gf_config.h).
 
-[正演对照设计](examples/README.md)说明如何选择全空间、半空间和分层算例。
-[专项正演脚本](examples/forward-benchmarks/README.md)支持五个点力算例，周期平面波支持单进程 CPU、MPI 和单卡 CUDA。
+## Examples & Reference Solvers
 
-## Design Highlights
+- **Canonical pipelines**: `examples/halfspace`, `examples/layer`, and `examples/fullspace-cubic`. List or run via `scripts/run_all_examples.sh`:
 
-- **No receivers** — production snapshots contain compact shallow non-PML recording-cell strain;
-  Debug builds retain full-domain dynamic fields for diagnosis
-- **Timestep split** — `solver_dt` (CFL) + `output_dt_s` (snapshot interval)
-- **Source direction** not in config — CLI `--direction {x,y,z}` per run
-- **Elastic + viscoelastic** — SLS attenuation complete; Q→∞ elastic-limit regression is bit-identical
-- **Full variable names** — `solver_dt`, `snapshot_stride`, `vertex_ids` (no abbreviations)
-- **VTK output with GLL sub-cells** — mesh hexahedra supplemented with GLL-derived edge, face, and sub-volume cells for proper ParaView interpolation; cell data broadcast from parent hex to child GLL cells
+  ```bash
+  bash scripts/run_all_examples.sh --dry-run
+  bash scripts/run_all_examples.sh --case halfspace
+  bash scripts/run_all_examples.sh
+  ```
 
-## Testing
+- **Standalone forward entries**: cases under `examples/forward-benchmarks/` (`periodic`, `finite-q-p`, `loh1`, `loh3`, `grazing`, `expanded`) and standard cases provide `forward.sh` (`--check`, `cpu`, `cuda`, reading `GF_BIN_DIR`, default `bin-debug/`).
+
+- **Additional studies**: `examples/layer-shallow-source`, `examples/layer-surface-source-cpp`, `examples/finite-q-propagation`, `examples/halfspace-50x50x25`, `examples/layered-50x50x25`, `examples/fullspace-expanded`, `examples/fullspace-40cube`, and `examples/meshsize/` (`fullspace18` to `fullspace28`).
+
+- **Reference solvers** (SeisCL and PyFK 0.3.0 with three-mechanism SLS patches):
+
+  ```bash
+  bash reference_solvers/fetch.sh
+  bash reference_solvers/build.sh
+  OPENBLAS_NUM_THREADS=1 reference_solvers/.venv/bin/python -B reference_solvers/tests/check.py
+  ```
+
+## Validation Entry Points
 
 ```bash
+# Python tests (note: preprocess partitioning requires pymetis, which is not declared in uv.lock)
 .venv/bin/python -m pytest tests -q
-ctest --test-dir build-debug --output-on-failure    # C++/CUDA (DEBUG build only)
-bash scripts/run_all_examples.sh                    # Three complementary pipelines
+
+# Optional C++ preprocess smoke test
+GF_RUN_CPP_PREPROCESS_SMOKE=1 .venv/bin/python -m pytest tests/preprocess/test_cpp_preprocess_smoke.py -q
+
+# C++/CUDA unit and integration tests (Debug build)
+ctest --test-dir build-debug --output-on-failure --no-tests=error
+
+# Periodic plane-wave check (requires Debug + FP64 + MPI + CUDA)
+bash examples/forward-benchmarks/periodic/forward.sh --smoke
 ```
 
-CTest requires a CUDA-capable GPU for CUDA tests and a working two-process MPI runtime for
-exchange tests; tests are not skipped automatically when the runtime is unavailable.
-
-[测试指南](docs/testing.md)列出参数组合和验收门限。验证结果见
-[专题报告索引](docs/test-reports/README.md)。
-
-## Documentation
-
-| Document | Contents |
-|----------|----------|
-| `docs/design-decisions.md` | Architecture, schemas, rationale |
-| `docs/math.md` | Full mathematical formulation |
-| `docs/testing.md` | Test inventory, validation matrix, thresholds |
-| `preprocess/AGENTS.md` | Preprocess module |
-| `forward/AGENTS.md` | Forward solver (CPU+GPU backend) |
-| `postprocess/AGENTS.md` | Post-process module |
+See [AGENTS.md](AGENTS.md) for engineering conventions, acceptance thresholds, and known validation boundaries.

@@ -141,7 +141,6 @@ if [ "${GF_SKIP_STAGE6:-0}" = "1" ]; then
 else
 python3 "${PROJECT_ROOT}/examples/_shared/analytical_compare.py" greenfun/ --fullspace 2>&1 || {
 	echo "WARNING: analytical comparison returned non-zero"
-	echo "  (see ../../../docs/test-reports/04-numerics/grid-convergence.md for study details)"
 }
 fi
 

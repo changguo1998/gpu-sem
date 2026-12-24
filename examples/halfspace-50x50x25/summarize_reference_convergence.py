@@ -15,6 +15,7 @@ CASE = Path(__file__).resolve().parent
 ROOT = CASE.parents[1]
 CACHE = CASE / "depth_sweep/reference_convergence"
 OUTPUT = ROOT / "docs/test-reports/data"
+OUTPUT.mkdir(parents=True, exist_ok=True)
 END_TIMES = {2000: 3.5, 5000: 4.5, 8000: 5.5, 11000: 6.5, 14000: 7.3}
 
 
