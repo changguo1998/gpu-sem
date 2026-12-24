@@ -3,8 +3,7 @@
 Part of examples/meshsize: five grids (18/20/22/24/28 elements per axis) with
 IDENTICAL physics except the grid. Domain 18 km³, Ricker f0=1 Hz (t0=2 s),
 8 s at dt=0.01, N=4, vp=5000 / vs=3000 / rho=2700, point force source at
-(9375, 9375, 9375) m in every case. All 6 faces PML (~1.0 λp in meters);
-recorded interior is partitioned into 16 tiles.
+(9375, 9375, 9375) m in every case. All 6 faces PML (~1.0 λp in meters).
 
 Mesh: regular hexahedral, 20×20×20 = 8000 elements, 900 m (3.3 elem/λs, 5.6 elem/λp), PML 6 = 5.40 km
 Source: point force at (9375, 9375, 9375) m (identical in all five cases)
@@ -36,9 +35,14 @@ restart_dt_s = 0.5
 # ── I/O ───
 snapshot_precision = "float32"
 storage_limit_gb = 20.0
-record_depth_max_m = 18000.0  # record ALL vertices
-tilex_elements = [2, 2, 2, 2]  # sums to 8 = nx - pml_xmin - pml_xmax
-tiley_elements = [2, 2, 2, 2]  # sums to 8 = ny - pml_ymin - pml_ymax
+
+wavefield_output = {
+    "enabled": True,
+    "fields": ["displacement", "strain"],
+    "dt_s": output_dt_s,
+    "precision": snapshot_precision,
+    "include_pml": False,
+}
 
 # ── Parallelism ───
 n_ranks = 16
@@ -60,6 +64,7 @@ pml_thickness = {
 source_x_m = 9375.0
 source_y_m = 9375.0
 source_z_m = 9375.0
+source_force_vector = [0.6, 0.3, 0.7]
 
 source_force_amplitude_n = 1.0e20
 f0_for_pml_hz = 1.0

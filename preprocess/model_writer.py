@@ -9,104 +9,6 @@ import numpy.typing as npt
 from preprocess.topology_reader import TopologyData
 
 
-def compute_element_tile_index(
-    n_cell: int,
-    nx_elements: int,
-    ny_elements: int,
-    pml_xmin: int,
-    pml_xmax: int,
-    pml_ymin: int,
-    pml_ymax: int,
-    tilex_elements: list[int],
-    tiley_elements: list[int],
-    domain_bounds: dict[str, float] | None = None,
-    record_depth_actual_m: float = 0.0,
-) -> npt.NDArray[np.int64]:
-    """Compute tile index for every element in a structured hex mesh.
-
-    Elements are numbered row-major: x fastest, then y, then z.
-    PML elements at mesh boundaries get tile_index = -1.
-    Non-PML interior elements are partitioned into horizontal tiles
-    following tilex_elements / tiley_elements.
-
-    When domain_bounds and record_depth_actual_m are provided, elements
-    deeper than the recording depth also get tile_index = -1 (their data
-    is not recorded and they don't need tile output).
-
-    Returns:
-        [n_cell] int64 array: tile_index (0..n_tiles-1), with -1 for PML
-        or elements below recording depth.
-    """
-    n_tilex = len(tilex_elements)
-    n_tiley = len(tiley_elements)
-    if n_tilex == 0 or n_tiley == 0:
-        return np.full(n_cell, -1, dtype=np.int64)
-
-    # Cumulative tile boundaries in interior-element space
-    tilex_cumul = [0]
-    for sz in tilex_elements:
-        tilex_cumul.append(tilex_cumul[-1] + sz)
-    tiley_cumul = [0]
-    for sz in tiley_elements:
-        tiley_cumul.append(tiley_cumul[-1] + sz)
-
-    n_interior_x = nx_elements - pml_xmin - pml_xmax
-    n_interior_y = ny_elements - pml_ymin - pml_ymax
-
-    # Compute nz and depth limit for recording-depth clamping
-    nz_elements = n_cell // (nx_elements * ny_elements)
-    depth_clip = False
-    if domain_bounds is not None and record_depth_actual_m > 0.0:
-        zmin_db = domain_bounds.get("zmin", 0.0)
-        zmax_db = domain_bounds.get("zmax", 0.0)
-        dz_m = (zmax_db - zmin_db) / nz_elements if nz_elements > 0 else 0.0
-        depth_limit_z = zmin_db + record_depth_actual_m
-        depth_clip = True
-
-    tile_index = np.full(n_cell, -1, dtype=np.int64)
-
-    for elem_idx in range(n_cell):
-        # Row-major: x fastest, then y, then z
-        i = elem_idx % nx_elements
-        j = (elem_idx // nx_elements) % ny_elements
-        k = elem_idx // (nx_elements * ny_elements)
-
-        # Interior element index (non-PML region)
-        interior_i = i - pml_xmin
-        interior_j = j - pml_ymin
-
-        if interior_i < 0 or interior_i >= n_interior_x:
-            continue  # PML in x
-        if interior_j < 0 or interior_j >= n_interior_y:
-            continue  # PML in y
-
-        # Elements deeper than recording depth get -1 (no tile output needed)
-        if depth_clip and (k + 0.5) * dz_m + zmin_db > depth_limit_z:
-            continue
-
-        # Find tile in x
-        tile_x = -1
-        for tx in range(n_tilex):
-            if tilex_cumul[tx] <= interior_i < tilex_cumul[tx + 1]:
-                tile_x = tx
-                break
-        if tile_x < 0:
-            continue
-
-        # Find tile in y
-        tile_y = -1
-        for ty in range(n_tiley):
-            if tiley_cumul[ty] <= interior_j < tiley_cumul[ty + 1]:
-                tile_y = ty
-                break
-        if tile_y < 0:
-            continue
-
-        tile_index[elem_idx] = tile_y * n_tilex + tile_x
-
-    return tile_index
-
-
 def write_model(
     model_path: str,
     topology: TopologyData,
@@ -114,8 +16,6 @@ def write_model(
     boundary_tag: npt.NDArray[np.int64],
     domain_bounds: dict[str, float],
     partition_result: dict | None = None,
-    recording_map: dict | None = None,
-    tile_config: dict | None = None,
 ) -> None:
     """Extend model.h5 with field data and write partition files.
 
@@ -124,7 +24,6 @@ def write_model(
       /field/cell/mass, /field/cell/vp, /field/cell/vs
       /field/cell/density, /field/cell/lambda, /field/cell/mu
       /field/cell/damping, /field/cell/is_pml
-      /field/cell/tile_index
       /field/surface/boundary_tag
 
     When partition_result is provided, per-rank partition_{r}.h5 files are
@@ -139,11 +38,8 @@ def write_model(
         boundary_tag: Surface boundary tags [n_surface] int64.
         domain_bounds: Dict with xmin, xmax, ymin, ymax, zmin, zmax.
         partition_result: Optional partition output from partition().
-        tile_config: Optional dict with nx_elements, ny_elements,
-                     pml_xmin, pml_xmax, pml_ymin, pml_ymax,
-                     tilex_elements, tiley_elements.
     """
-    _extend_model_h5(model_path, fields, boundary_tag, domain_bounds, tile_config=tile_config)
+    _extend_model_h5(model_path, fields, boundary_tag, domain_bounds)
 
     # Write global_cell2global_node to model.h5 after extending
     if partition_result is not None:
@@ -160,15 +56,7 @@ def write_model(
                 felem.attrs["n_global_node"] = int(n_global_node)
 
     if partition_result is not None:
-        _write_partition_files(
-            model_path,
-            topology,
-            fields,
-            boundary_tag,
-            partition_result,
-            recording_map=recording_map,
-            tile_config=tile_config,
-        )
+        _write_partition_files(model_path, topology, fields, boundary_tag, partition_result)
 
 
 def _extend_model_h5(
@@ -176,7 +64,6 @@ def _extend_model_h5(
     fields: dict[str, npt.NDArray],
     boundary_tag: npt.NDArray[np.int64],
     domain_bounds: dict[str, float],
-    tile_config: dict | None = None,
 ) -> None:
     with h5py.File(model_path, "a") as f:
         fld = f.require_group("field")
@@ -223,24 +110,6 @@ def _extend_model_h5(
         if pml_region is not None:
             _write_dataset(felem, "pml_region", pml_region, dtype="int32")
 
-        # Write tile_index to model.h5 if tile config is available
-        if tile_config is not None:
-            n_cell = int(f["topology"].attrs["n_cell"])
-            tile_idx = compute_element_tile_index(
-                n_cell,
-                tile_config.get("nx_elements", 0),
-                tile_config.get("ny_elements", 0),
-                tile_config.get("pml_xmin", 0),
-                tile_config.get("pml_xmax", 0),
-                tile_config.get("pml_ymin", 0),
-                tile_config.get("pml_ymax", 0),
-                tile_config.get("tilex_elements", []),
-                tile_config.get("tiley_elements", []),
-                domain_bounds=tile_config.get("domain_bounds"),
-                record_depth_actual_m=tile_config.get("record_depth_actual_m", 0.0),
-            )
-            _write_dataset(felem, "tile_index", tile_idx, dtype="int64")
-
         fsurf = fld.require_group("surface")
         if boundary_tag is not None:
             _write_dataset(fsurf, "boundary_tag", boundary_tag, dtype="int64")
@@ -256,8 +125,6 @@ def _write_partition_files(
     fields: dict[str, npt.NDArray],
     boundary_tag: npt.NDArray[np.int64],
     partition_result: dict,
-    recording_map: dict | None = None,
-    tile_config: dict | None = None,
 ) -> None:
     mesh_dir = os.path.dirname(os.path.abspath(model_path))
     parts_dir = os.path.join(mesh_dir, "partitions")
@@ -300,23 +167,6 @@ def _write_partition_files(
         "q_mu",
         "q_kappa",
     ]
-
-    # Precompute global tile_index if tile config provided
-    global_tile_index = None
-    if tile_config is not None:
-        global_tile_index = compute_element_tile_index(
-            topology.n_cell,
-            tile_config.get("nx_elements", 0),
-            tile_config.get("ny_elements", 0),
-            tile_config.get("pml_xmin", 0),
-            tile_config.get("pml_xmax", 0),
-            tile_config.get("pml_ymin", 0),
-            tile_config.get("pml_ymax", 0),
-            tile_config.get("tilex_elements", []),
-            tile_config.get("tiley_elements", []),
-            domain_bounds=tile_config.get("domain_bounds"),
-            record_depth_actual_m=tile_config.get("record_depth_actual_m", 0.0),
-        )
 
     # Remove stale partition_*.h5 files when n_ranks shrinks.
     if os.path.isdir(parts_dir):
@@ -379,15 +229,6 @@ def _write_partition_files(
                 )
                 _write_dataset(felem_grp, "is_pml", local_is_pml, dtype="int8")
 
-            # Write tile_index to partition file
-            if global_tile_index is not None:
-                local_tile = (
-                    global_tile_index[local_zero]
-                    if n_local_cell > 0
-                    else np.array([], dtype=np.int64)
-                )
-                _write_dataset(felem_grp, "tile_index", local_tile, dtype="int64")
-
             # Write local_cell2rank_node and n_rank_node (compact solver ibool)
             local_cell2rank_node_4d = rk.get("local_cell2rank_node")
             if local_cell2rank_node_4d is not None and n_local_cell > 0:
@@ -433,52 +274,6 @@ def _write_partition_files(
                     recv_arr = np.asarray(dof_dict.get("recv_dof", []), dtype=np.int32)
                     _write_dataset(ng, "send_dof", send_arr, dtype="int32")
                     _write_dataset(ng, "recv_dof", recv_arr, dtype="int32")
-            # Write recording map if present (GLL-node format)
-            if recording_map is not None:
-                per_rank_rec = recording_map.get("per_rank_recording", {}).get(r)
-                if per_rank_rec is not None and len(per_rank_rec.get("gll_node_ids", [])) > 0:
-                    rec_grp = f.create_group("recording")
-                    rec_grp.attrs["basis"] = "gll"
-                    rec_grp.attrs["record_depth_max_m"] = recording_map.get(
-                        "record_depth_max_m", recording_map.get("record_depth_actual_m", 0.0)
-                    )
-                    rec_grp.attrs["record_depth_actual_m"] = recording_map.get(
-                        "record_depth_actual_m", 0.0
-                    )
-                    rec_grp.attrs["excludes_pml"] = True
-
-                    _write_dataset(
-                        rec_grp,
-                        "gll_node_ids",
-                        np.array(per_rank_rec["gll_node_ids"], dtype=np.int64),
-                        dtype="int64",
-                    )
-                    _write_dataset(
-                        rec_grp,
-                        "gll_node_coords",
-                        np.array(per_rank_rec["gll_node_coords"], dtype=np.float64),
-                        dtype="float64",
-                    )
-                    _write_dataset(
-                        rec_grp,
-                        "rec_cell_local",
-                        np.array(per_rank_rec["rec_cell_local_index"], dtype=np.int32),
-                        dtype="int32",
-                    )
-                    _write_dataset(
-                        rec_grp,
-                        "rec_cell_global_ids",
-                        np.array(per_rank_rec["rec_cell_global_ids"], dtype=np.int64),
-                        dtype="int64",
-                    )
-                    cell_gll_node_index_flat = np.array(
-                        per_rank_rec["cell_gll_node_index"], dtype=np.int32
-                    ).flatten()
-                    _write_dataset(
-                        rec_grp, "cell_gll_node_index", cell_gll_node_index_flat, dtype="int32"
-                    )
-                    rec_grp.attrs["n_unique_gll"] = len(per_rank_rec["gll_node_ids"])
-                    rec_grp.attrs["n_rec_cell"] = len(per_rank_rec["rec_cell_local_index"])
 
 
 def _write_dataset(

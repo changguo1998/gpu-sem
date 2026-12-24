@@ -104,14 +104,13 @@ endif()
 # -----------------------------------------------------------------------
 add_subdirectory(forward)
 add_subdirectory(tools/cpp)
-add_subdirectory(postprocess/cpp)
 add_subdirectory(preprocess/cpp)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
 
     # Alias target for convenience
-    set(_gf_test_all_deps test_postprocess_tile)
+    set(_gf_test_all_deps)
     if(MPI_FOUND)
         list(
             APPEND
@@ -122,13 +121,11 @@ if(BUILD_TESTING)
             test_sls
             test_sls_finite_q
             test_io
-            test_record_release
+            test_record
+            test_station
             test_restart
             test_assembly
             test_exchange)
-        if(TARGET test_record)
-            list(APPEND _gf_test_all_deps test_record)
-        endif()
     endif()
     if(TARGET test_element_cuda)
         list(APPEND _gf_test_all_deps test_element_cuda)
@@ -154,8 +151,7 @@ install(
 # -----------------------------------------------------------------------
 set(CPACK_PACKAGE_NAME "gf-calculation")
 set(CPACK_PACKAGE_VERSION "1.0.0")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
-    "3D viscoelastic SEM forward solver with Green's function extraction")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "3D elastic and viscoelastic CG-SEM forward solver")
 set(CPACK_PACKAGE_VENDOR "gf-calculation")
 set(CPACK_GENERATOR "TGZ;DEB;RPM")
 include(CPack)

@@ -62,12 +62,9 @@ n_ranks = 4
 pml_thickness = {"xmin": 3, "xmax": 3, "ymin": 3, "ymax": 3, "zmin": 0, "zmax": 3}
 source_x_m = 500.0
 source_y_m = 500.0
-record_depth_max_m = 1000.0
 nx_elements = 16
 ny_elements = 16
 nz_elements = 8
-tilex_elements = [5, 5]
-tiley_elements = [5, 5]
 log_stride = 1
 def stf_func(t): return 1.0
 def vp_m_s(x, y, z): return 3000.0
@@ -91,12 +88,9 @@ n_ranks = 4
 pml_thickness = {"xmin": 3, "xmax": 3, "ymin": 3, "ymax": 3, "zmin": 0, "zmax": 3}
 source_x_m = 500.0
 source_y_m = 500.0
-record_depth_max_m = 1000.0
 nx_elements = 16
 ny_elements = 16
 nz_elements = 8
-tilex_elements = [5, 5]
-tiley_elements = [5, 5]
 log_stride = 1
 def vp_m_s(x, y, z): return 3000.0
 def vs_m_s(x, y, z): return 1500.0
@@ -119,12 +113,9 @@ n_ranks = 4
 pml_thickness = {"xmin": 3, "xmax": 3, "ymin": 3, "ymax": 3, "zmin": 0, "zmax": 3}
 source_x_m = 500.0
 source_y_m = 500.0
-record_depth_max_m = 1000.0
 nx_elements = 16
 ny_elements = 16
 nz_elements = 8
-tilex_elements = [5, 5]
-tiley_elements = [5, 5]
 log_stride = 1
 def stf_func(t): return 1.0
 def vp_m_s(x, y, z): return 3000.0
@@ -148,12 +139,9 @@ n_ranks = 4
 pml_thickness = {"xmin": 3, "xmax": 3, "ymin": 3, "ymax": 3, "zmin": 0, "zmax": 3}
 source_x_m = 500.0
 source_y_m = 500.0
-record_depth_max_m = 1000.0
 nx_elements = 16
 ny_elements = 16
 nz_elements = 8
-tilex_elements = [5, 5]
-tiley_elements = [5, 5]
 log_stride = 1
 def stf_func(t): return 1.0
 def vp_m_s(x, y, z): return 3000.0
@@ -194,12 +182,9 @@ station_output = {
     "dt_s": 0.01,
     "stations": [{"name": "STA1", "x_m": 250.0, "y_m": 250.0, "z_m": 250.0}],
 }
-record_depth_max_m = 1000.0
 nx_elements = 4
 ny_elements = 4
 nz_elements = 4
-tilex_elements = [4]
-tiley_elements = [4]
 log_stride = 1
 def stf_func(t): return 1.0
 def vp_m_s(x, y, z): return 3000.0
@@ -231,12 +216,9 @@ pml_thickness = {"xmin": 0, "xmax": 0, "ymin": 0, "ymax": 0, "zmin": 0, "zmax": 
 source_x_m = 500.0
 source_y_m = 500.0
 source_force_vector = [0.0, 0.0, 0.0]
-record_depth_max_m = 1000.0
 nx_elements = 4
 ny_elements = 4
 nz_elements = 4
-tilex_elements = [4]
-tiley_elements = [4]
 log_stride = 1
 def stf_func(t): return 1.0
 def vp_m_s(x, y, z): return 3000.0

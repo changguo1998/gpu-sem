@@ -25,7 +25,6 @@ def write_config(
     solver_dt: float | None = None,
     snapshot_stride: int | None = None,
     nsteps: int | None = None,
-    recording_map: dict | None = None,
     wavefield_output_cfg: dict | None = None,
     wavefield_stride: int | None = None,
     station_output_cfg: dict | None = None,
@@ -75,7 +74,6 @@ def write_config(
             solver_dt,
             snapshot_stride,
             nsteps,
-            recording_map=recording_map,
             wavefield_output_cfg=wavefield_output_cfg,
         )
         _write_domain(f, domain_bounds)
@@ -96,7 +94,6 @@ def _write_simulation(
     solver_dt: float,
     snapshot_stride: int,
     nsteps: int,
-    recording_map: dict | None = None,
     wavefield_output_cfg: dict | None = None,
 ) -> None:
     grp = f.create_group("simulation")
@@ -118,7 +115,6 @@ def _write_simulation(
         legacy_precision = wavefield_output_cfg["precision"]
     grp.attrs["snapshot_precision"] = str(legacy_precision or "float32")
     grp.attrs["storage_limit_gb"] = float(config_module.storage_limit_gb)
-    grp.attrs["record_depth_max_m"] = float(config_module.record_depth_max_m)
     # Mesh grid dimensions
     grp.attrs["nx_elements"] = int(getattr(config_module, "nx_elements", 0))
     grp.attrs["ny_elements"] = int(getattr(config_module, "ny_elements", 0))
@@ -133,23 +129,6 @@ def _write_simulation(
     grp.attrs["pml_zmax"] = int(pml.get("zmax", 0))
     grp.attrs["log_stride"] = int(getattr(config_module, "log_stride", 1))
     grp.attrs["restart_dt_s"] = float(getattr(config_module, "restart_dt_s", 0.0))
-
-    # Tile sizes (element counts)
-    tilex = getattr(config_module, "tilex_elements", [])
-    tiley = getattr(config_module, "tiley_elements", [])
-
-    if tilex:
-        grp.create_dataset(
-            "tilex_elements", data=np.array(tilex, dtype=np.int64), compression=None
-        )
-    if tiley:
-        grp.create_dataset(
-            "tiley_elements", data=np.array(tiley, dtype=np.int64), compression=None
-        )
-    if recording_map is not None:
-        grp.attrs["record_depth_actual_m"] = recording_map.get(
-            "record_depth_actual_m", float(config_module.record_depth_max_m)
-        )
 
 
 def _write_domain(f: h5py.File, domain_bounds: dict[str, float]) -> None:

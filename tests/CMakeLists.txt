@@ -108,27 +108,3 @@ if(TARGET libgf_elastic_cuda_nompi)
 
     message(STATUS "CUDA element tests enabled")
 endif()
-
-# ---------------------------------------------------------------
-# ---------------------------------------------------------------
-# Postprocess tile schema tests (no MPI, needs HDF5)
-# ---------------------------------------------------------------
-add_executable(test_postprocess_tile test_postprocess_tile.cpp)
-target_include_directories(test_postprocess_tile PRIVATE ${HDF5_INCLUDE_DIRS}
-                                                         ${CMAKE_SOURCE_DIR}/postprocess/cpp)
-target_link_libraries(test_postprocess_tile PRIVATE Catch2::Catch2WithMain ${HDF5_C_LIBRARIES})
-target_compile_features(test_postprocess_tile PRIVATE cxx_std_17)
-
-# Register one stable CTest name so `ctest -R test_postprocess_tile` always runs. If GF_TILE_PATH
-# is not supplied, the executable prints a Catch2 WARN and CTest reports the test as skipped
-# instead of silently matching no tests.
-add_test(NAME test_postprocess_tile COMMAND $<TARGET_FILE:test_postprocess_tile>)
-set_tests_properties(
-    test_postprocess_tile
-    PROPERTIES SKIP_REGULAR_EXPRESSION "GF_TILE_PATH not set" WORKING_DIRECTORY
-               "${CMAKE_SOURCE_DIR}" RESOURCE_LOCK postprocess_record_reader)
-add_test(NAME "postprocess full-domain record selection"
-         COMMAND $<TARGET_FILE:test_postprocess_tile> "[record-reader]")
-set_tests_properties(
-    "postprocess full-domain record selection" PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-                                                          RESOURCE_LOCK postprocess_record_reader)

@@ -1,4 +1,0 @@
-case,tiles,nodes,steps,release_greens_rel_l2,debug_greens_rel_l2,debug_displacement_rel_l2,debug_velocity_rel_l2,debug_acceleration_rel_l2,fp32_release_vs_debug_greens_max_abs,analytical_verdict
-halfspace,16,97104,500,8.05210906e-06,8.0803753e-06,8.19325329e-07,1.29225497e-05,0.000280742264,0.0691299438,PASS
-layer,16,97104,500,3.99448891e-06,4.0933955e-06,7.04911332e-07,5.702889e-06,7.67305538e-05,0.236022949,PASS
-fullspace-cubic,16,42768,160,3.29516369e-06,3.27996368e-06,7.65491528e-07,4.78682764e-06,5.56271725e-05,0.00189208984,PASS

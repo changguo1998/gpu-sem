@@ -23,24 +23,19 @@ export PYTHONPATH="${PROJECT_ROOT}"
 "${PROJECT_ROOT}/.venv/bin/python" -m preprocess
 python3 "${PROJECT_ROOT}/examples/_shared/check_sem_consistency.py" "${CASE_DIR}"
 
-rm -rf wavefields/x wavefields/y wavefields/z
-rm -rf wavefields/tile_indexes
-mkdir -p wavefields/x wavefields/y wavefields/z
-for direction in x y z; do
-    echo "=== CUDA direction=${direction} ==="
-    "${MEMLIMIT}" "${MEMORY_LIMIT_GB}" -- "${BIN}/gf_solver_elastic_cuda" --direction "${direction}"
-done
+rm -rf output
+mkdir -p output
+echo "=== CUDA forward ==="
+"${MEMLIMIT}" "${MEMORY_LIMIT_GB}" -- "${BIN}/gf_solver_elastic_cuda" --output-dir output
 
-rm -rf greenfun
-# Keep the shared memory limit in force for the larger physical interior.
-"${MEMLIMIT}" "${MEMORY_LIMIT_GB}" -- mpirun -n "${POSTPROCESS_RANKS:-4}" \
-    "${BIN}/gf_postprocess_mpi" model.h5 config.h5 \
-    --fx wavefields/x/ --fy wavefields/y/ --fz wavefields/z/ -o greenfun/
-
-tile_count=$(find greenfun -maxdepth 1 -type f -name 'tile_*.h5' | wc -l)
-if [ "${tile_count}" -ne 16 ]; then
-    echo "FAIL: expected 16 tiles, got ${tile_count}"
+[ -f output/wavefield_map_0.h5 ] || {
+    echo "FAIL: output/wavefield_map_0.h5 missing"
+    exit 1
+}
+n_records=$(find output -maxdepth 1 -type f -name 'record_0_*.h5' | wc -l)
+if [ "${n_records}" -lt 1 ]; then
+    echo "FAIL: no record_0_*.h5 files in output/"
     exit 1
 fi
 
-python3 "${PROJECT_ROOT}/examples/_shared/analytical_compare.py" greenfun/ --fullspace
+python3 "${PROJECT_ROOT}/examples/_shared/analytical_compare.py" output/ --fullspace

@@ -116,46 +116,20 @@ def main():
         run([str(PYTHON), "-c", verify_source], destination / "source_check.log", run_environment)
         shutil.copy2(CASE / "config.h5", destination / "config.h5")
 
-        # Produce all three force directions with the diagnostic CUDA solver.
-        for direction in "xyz":
-            (CASE / "wavefields" / direction).mkdir(parents=True)
-            run(
-                [str(ROOT / "bin-debug/gf_solver_elastic_cuda"), "--direction", direction],
-                destination / f"forward_{direction}.log",
-                run_environment,
-            )
-
-        # Keep only the long-axis validation tiles.
-        tile_arguments = [
-            argument
-            for tile_x, tile_y in ((1, 2), (2, 2), (3, 2))
-            for argument in ("--tile-x", str(tile_x), "--tile-y", str(tile_y))
-        ]
+        # Run single 3D force vector forward solve with station output.
+        (CASE / "output").mkdir(parents=True, exist_ok=True)
         run(
-            [
-                str(ROOT / "bin-debug/gf_postprocess"),
-                "model.h5",
-                "config.h5",
-                "--fx",
-                "wavefields/x/",
-                "--fy",
-                "wavefields/y/",
-                "--fz",
-                "wavefields/z/",
-                *tile_arguments,
-                "-o",
-                str(destination / "greenfun"),
-            ],
-            destination / "postprocess.log",
+            [str(ROOT / "bin-debug/gf_solver_elastic_cuda"), "--output-dir", "output"],
+            destination / "forward.log",
             run_environment,
         )
-        tiles = list((destination / "greenfun").glob("tile_*.h5"))
-        if len(tiles) != 3:
-            raise RuntimeError(f"Expected 3 tiles at {depth_m} m, found {len(tiles)}")
-        (destination / "complete.txt").write_text("Three tiles generated.\n")
+        station_file = CASE / "output" / "stations.h5"
+        if not station_file.is_file():
+            raise RuntimeError(f"Expected output/stations.h5 at {depth_m} m")
+        shutil.copy2(station_file, destination / "stations.h5")
+        (destination / "complete.txt").write_text("stations.h5 generated.\n")
 
-        # Remove only the full-domain wavefields after their tiles are archived.
-        shutil.rmtree(CASE / "wavefields")
+        shutil.rmtree(CASE / "output")
         print(
             f"DONE source depth={depth_m} m elapsed={time.monotonic() - case_started:.1f}s",
             flush=True,

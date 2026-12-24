@@ -20,7 +20,7 @@ def extract(work, key):
         cells = partition["field/cell"]
         mass = cells["mass"][:].ravel()
         x, indices = np.unique(cells["coords"][:].reshape(-1, 3)[:, 0], return_inverse=True)
-    with h5py.File(work / "wavefields" / "xy"[component] / f"record_0_{step}.h5") as snapshot:
+    with h5py.File(work / "output" / f"record_0_{step}.h5") as snapshot:
         values = snapshot["displacement"][:].reshape(-1, 3) / settings["periodic_amplitude_m"]
     weights = np.bincount(indices, weights=mass)
     means = np.column_stack(

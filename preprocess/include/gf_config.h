@@ -39,8 +39,7 @@ struct Config {
     int log_stride = 100;
     double restart_dt_s = 0.5;
     int snapshot_precision_bytes = 4;
-    double storage_limit_gb = 10.0, record_depth_max_m = 0.0;
-    std::vector<int> tilex_elements, tiley_elements;
+    double storage_limit_gb = 10.0;
     int n_ranks = 1;
     int pml_xmin = 0, pml_xmax = 0, pml_ymin = 0, pml_ymax = 0;
     int pml_zmin = 0, pml_zmax = 0;
@@ -118,14 +117,14 @@ void apply_cpml_mass_correction(int n_cell, int ngll, const int* pml_regions, do
 // ── METIS partition + global node numbering ──
 void partition_metis(const char* model_path, int n_ranks);
 void compute_global_node_ids(const char* model_path, int ngll);
-double write_partition_files(const char* model_path, const Config& cfg,
-                             const std::vector<int32_t>& element_to_rank);
+void write_partition_files(const char* model_path, const Config& cfg,
+                           const std::vector<int32_t>& element_to_rank);
 
 // ── config.h5 writer ──
 void write_config_h5(const char* config_path, const Config& cfg, double solver_dt,
                      int snapshot_stride, int nsteps, const std::vector<double>& stf_t,
                      const std::vector<double>& stf_values, const SourceResult& src_result,
-                     const double* domain_bounds, int nz_elements, double record_depth_actual_m,
+                     const double* domain_bounds, int nz_elements,
                      const StationLocationResult* station_result = nullptr,
                      int wavefield_stride = -1, int station_stride = 0);
 

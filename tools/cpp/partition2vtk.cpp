@@ -152,15 +152,6 @@ int main(int argc, char** argv) {
                 int64_t gid = rd.local_eids[li];
                 rd.cell_fields["PML_flag"][li] = static_cast<float>(is_pml_global[gid]);
             }
-            if (dataset_exists(fp.id(), "field/cell/tile_index")) {
-                auto tile = read_int64_1d(fp.id(), "field/cell/tile_index");
-                if (static_cast<int64_t>(tile.size()) == rd.n_local) {
-                    auto& tf = rd.cell_fields["Tile_Index"];
-                    tf.resize(rd.n_local);
-                    for (int64_t li = 0; li < rd.n_local; ++li)
-                        tf[li] = static_cast<float>(tile[li]);
-                }
-            }
 
             if (verbose)
                 std::cout << "  [" << path.filename().string() << "] " << rd.n_local

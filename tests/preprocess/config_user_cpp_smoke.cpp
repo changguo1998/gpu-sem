@@ -23,9 +23,6 @@ Config get_config() {
     config.restart_dt_s = 0.0;
     config.snapshot_precision_bytes = 8;
     config.storage_limit_gb = 1.0;
-    config.record_depth_max_m = 2000.0;
-    config.tilex_elements = {2};
-    config.tiley_elements = {2};
     config.n_ranks = 2;
     config.pml_xmin = 1;
     config.pml_xmax = 1;

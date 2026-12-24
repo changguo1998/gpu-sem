@@ -105,7 +105,7 @@ void write_fixed_string_dataset(hid_t location, const char* name,
 void write_config_h5(const char* config_path, const Config& cfg, double solver_dt,
                      int snapshot_stride, int nsteps, const std::vector<double>& stf_t,
                      const std::vector<double>& stf_values, const SourceResult& source_result,
-                     const double* domain_bounds, int nz_elements, double record_depth_actual_m,
+                     const double* domain_bounds, int nz_elements,
                      const StationLocationResult* station_result, int wavefield_stride,
                      int station_stride) {
     const double force_norm = std::sqrt(cfg.source_force_vector[0] * cfg.source_force_vector[0] +
@@ -135,8 +135,6 @@ void write_config_h5(const char* config_path, const Config& cfg, double solver_d
     write_string_attribute(simulation, "snapshot_precision",
                            cfg.snapshot_precision_bytes == 4 ? "float32" : "float64");
     write_double_attribute(simulation, "storage_limit_gb", cfg.storage_limit_gb);
-    write_double_attribute(simulation, "record_depth_max_m", cfg.record_depth_max_m);
-    write_double_attribute(simulation, "record_depth_actual_m", record_depth_actual_m);
     write_int_attribute(simulation, "nx_elements", cfg.nx_elements);
     write_int_attribute(simulation, "ny_elements", cfg.ny_elements);
     write_int_attribute(simulation, "nz_elements", nz_elements);
@@ -154,13 +152,9 @@ void write_config_h5(const char* config_path, const Config& cfg, double solver_d
             ? std::max(1, static_cast<int>(std::llround(cfg.restart_dt_s / solver_dt)))
             : 0;
     write_int_attribute(simulation, "restart_stride", restart_stride);
-    std::vector<int64_t> tilex(cfg.tilex_elements.begin(), cfg.tilex_elements.end());
-    std::vector<int64_t> tiley(cfg.tiley_elements.begin(), cfg.tiley_elements.end());
-    write_dataset(simulation, "tilex_elements", tilex, H5T_NATIVE_INT64, {tilex.size()});
-    write_dataset(simulation, "tiley_elements", tiley, H5T_NATIVE_INT64, {tiley.size()});
     H5Gclose(simulation);
 
-    // Domain bounds are required by postprocess and visualization tools.
+    // Domain bounds are required by visualization and analysis tools.
     hid_t domain = H5Gcreate2(config_file, "domain", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
     const char* bound_names[] = {"xmin", "xmax", "ymin", "ymax", "zmin", "zmax"};
     for (int index = 0; index < 6; ++index)

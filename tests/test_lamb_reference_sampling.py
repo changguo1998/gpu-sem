@@ -122,12 +122,11 @@ def test_cli_rejects_failed_far_point_even_when_11km_passes(tmp_path, monkeypatc
     monkeypatch.setattr(module, "_earliest_pml_return_s", lambda point: 10.0)
     time_s = np.arange(4) * 0.05
     analytical = np.arange(36.0).reshape(4, 3, 3)
-    library = SimpleNamespace(
-        query=lambda receiver, source, quantity: SimpleNamespace(
-            time=time_s, displacement=analytical if receiver[0] == 11000 else -analytical
-        )
-    )
-    monkeypatch.setattr(module, "GreenFunctionLibrary", lambda *args, **kwargs: library)
+
+    def fake_station(_case_dir, receiver, tolerance_m=10.0):
+        return time_s, analytical[:, :, 2] if receiver[0] == 11000 else -analytical[:, :, 2]
+
+    monkeypatch.setattr(module, "load_station_displacement", fake_station)
     monkeypatch.setattr(
         module, "converged_displacement", lambda *args, **kwargs: (analytical, 64, 0.0005)
     )
@@ -137,5 +136,6 @@ def test_cli_rejects_failed_far_point_even_when_11km_passes(tmp_path, monkeypatc
         source.attrs.update(x=0.0, y=0.0, z=1.0)
         source.create_dataset("stf_t", data=time_s, compression=None)
         source.create_dataset("stf_values", data=np.ones(4), compression=None)
+        source.create_dataset("force_vector", data=[0.0, 0.0, 1.0], compression=None)
     assert module.main() == 1
     assert "reference_relative_change" in (tmp_path / "log/lamb_distance_depth.csv").read_text()

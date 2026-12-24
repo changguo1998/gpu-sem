@@ -47,21 +47,8 @@ log_stride = 100  # Progress-report interval in solver steps
 restart_dt_s = 0.5  # Restart checkpoint interval [s] (0 = disable)
 
 # ── I/O ───
-snapshot_precision = "float32"  # "float32" or "float64" for strain snapshots
+snapshot_precision = "float32"  # "float32" or "float64" for outputs
 storage_limit_gb = 10.0  # Warn if estimated output exceeds this
-record_depth_max_m = 2000.0  # Record strain at vertices within this depth of free surface [m]
-tilex_elements = [
-    4,
-    4,
-    4,
-    4,
-]  # Horizontal x tile sizes in elements (nx = sum(tilex) + pml_xmin + pml_xmax)
-tiley_elements = [
-    4,
-    4,
-    4,
-    4,
-]  # Horizontal y tile sizes in elements (ny = sum(tiley) + pml_ymin + pml_ymax)
 # ── Parallelism ───
 n_ranks = 16  # Number of MPI ranks (METIS partition)
 
@@ -82,6 +69,44 @@ pml_thickness = {
 source_x_m = 5278.0
 source_y_m = 5278.0
 source_z_m = 100.0  # Shallow buried source in layer 1 (0-500 m)
+source_force_vector = [0.6, 0.3, 0.7]
+
+wavefield_output = {
+    "enabled": True,
+    "fields": ["displacement", "strain"],
+    "dt_s": output_dt_s,
+    "precision": snapshot_precision,
+    "include_pml": False,
+}
+
+station_output = {
+    "enabled": True,
+    "fields": ["displacement", "velocity", "acceleration", "strain"],
+    "dt_s": output_dt_s,
+    "precision": snapshot_precision,
+    "stations": [
+        {"name": "P01", "x_m": source_x_m + 500.0, "y_m": source_y_m, "z_m": 0.0},
+        {"name": "P02", "x_m": source_x_m + 1000.0, "y_m": source_y_m, "z_m": 0.0},
+        {"name": "P03", "x_m": source_x_m + 1500.0, "y_m": source_y_m, "z_m": 0.0},
+        {"name": "P04", "x_m": source_x_m - 500.0, "y_m": source_y_m, "z_m": 0.0},
+        {"name": "P05", "x_m": source_x_m - 1000.0, "y_m": source_y_m, "z_m": 0.0},
+        {"name": "P06", "x_m": source_x_m - 1500.0, "y_m": source_y_m, "z_m": 0.0},
+        {"name": "P07", "x_m": source_x_m, "y_m": source_y_m + 1000.0, "z_m": 0.0},
+        {"name": "P08", "x_m": source_x_m, "y_m": source_y_m - 1000.0, "z_m": 0.0},
+        {
+            "name": "P09",
+            "x_m": source_x_m + 1000.0 / float(np.sqrt(2.0)),
+            "y_m": source_y_m + 1000.0 / float(np.sqrt(2.0)),
+            "z_m": 0.0,
+        },
+        {
+            "name": "P10",
+            "x_m": source_x_m - 1000.0 / float(np.sqrt(2.0)),
+            "y_m": source_y_m - 1000.0 / float(np.sqrt(2.0)),
+            "z_m": 0.0,
+        },
+    ],
+}
 
 # Source force amplitude [N]. STF returns force in Newtons; multiply the
 # dimensionless Ricker wavelet by this amplitude. Larger amplitude lifts

@@ -87,16 +87,24 @@ def _make_comparison_figure(
     """
     q_label = quantity.capitalize()
     unit = _UNITS.get(quantity, "m")
-    fig, axes = plt.subplots(3, 3, figsize=(14, 10), sharex=True, sharey=False)
+    is_vector = ref.ndim == 2 and sem.ndim == 2
+    if is_vector:
+        fig, axes_row = plt.subplots(1, 3, figsize=(14, 4), sharex=True, sharey=False)
+        axes = np.asarray(axes_row).reshape(1, 3)
+        n_rows = 1
+    else:
+        fig, axes = plt.subplots(3, 3, figsize=(14, 10), sharex=True, sharey=False)
+        n_rows = 3
     title = f"{q_label} Waveforms — Raw" if not normalize else f"{q_label} Waveforms — Normalized"
     fig.suptitle(title, fontsize=14, fontweight="bold")
 
-    for fi, fd in enumerate(_DIRECTIONS):  # rows = force direction
-        for ci, comp in enumerate(_COMP_LABELS):  # columns = displacement component
+    for fi in range(n_rows):
+        fd = _DIRECTIONS[fi]
+        for ci, comp in enumerate(_COMP_LABELS):
             ax = axes[fi, ci]
 
-            ref_series = ref[:, ci, fi]
-            sem_series = sem[:, ci, fi]
+            ref_series = ref[:, ci] if is_vector else ref[:, ci, fi]
+            sem_series = sem[:, ci] if is_vector else sem[:, ci, fi]
 
             if normalize:
                 ref_plt, ref_mx = _normalize(ref_series)
@@ -107,7 +115,6 @@ def _make_comparison_figure(
                 sem_plt = sem_series
                 sem_mx = float(np.max(np.abs(sem_series))) if sem_series.size > 0 else 0.0
 
-            # Reference — dark blue solid
             ax.plot(
                 time,
                 ref_plt,
@@ -116,7 +123,6 @@ def _make_comparison_figure(
                 lw=_LW["reference"],
                 label=_LABELS["reference"],
             )
-            # SEM — red solid
             ax.plot(
                 time,
                 sem_plt,
@@ -126,7 +132,6 @@ def _make_comparison_figure(
                 label=_LABELS["sem"],
             )
 
-            # Annotations
             y_off = 0.0
             if ref_mx > 0:
                 _amplitude_annotation(ax, 0.96 - y_off, "Ref", ref_mx, unit)
@@ -134,9 +139,9 @@ def _make_comparison_figure(
             if sem_mx > 0:
                 _amplitude_annotation(ax, 0.96 - y_off, "SEM", sem_mx, unit)
 
-            ax.set_title(f"F={fd.upper()}, {comp}", fontsize=9)
+            ax.set_title(f"{comp}" if is_vector else f"F={fd.upper()}, {comp}", fontsize=9)
             ax.grid(True, alpha=0.25)
-            if fi == 2:
+            if fi == n_rows - 1:
                 ax.set_xlabel("Time (s)", fontsize=8)
             if ci == 0:
                 ax.set_ylabel(

@@ -23,13 +23,10 @@ def _make_mock_config():
     mod.cfl_safety = 0.5
     mod.snapshot_precision = "float32"
     mod.storage_limit_gb = 100.0
-    mod.record_depth_max_m = 500.0
     mod.nx_elements = 16
     mod.ny_elements = 16
     mod.nz_elements = 8
     mod.pml_thickness = {"xmin": 3, "xmax": 3, "ymin": 3, "ymax": 3, "zmin": 0, "zmax": 3}
-    mod.tilex_elements = [5, 5]
-    mod.tiley_elements = [5, 5]
     return mod
 
 
@@ -68,8 +65,9 @@ class TestConfigWriter:
                 assert sim.attrs["pml_ymax"] == 3
                 assert sim.attrs["pml_zmin"] == 0
                 assert sim.attrs["pml_zmax"] == 3
-                assert list(sim["tilex_elements"][:]) == [5, 5]
-                assert list(sim["tiley_elements"][:]) == [5, 5]
+                assert "record_depth_max_m" not in sim.attrs
+                assert "tilex_elements" not in sim
+                assert "tiley_elements" not in sim
 
     def test_writes_domain_group(self):
         config = _make_mock_config()

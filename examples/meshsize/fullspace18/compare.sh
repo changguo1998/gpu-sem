@@ -64,9 +64,8 @@ echo "=== Stage 3: Forward (elastic, cuda) ==="
 echo ""
 # Hermetic run: discard stale per-step records from any previous run
 # (record_0_<step>.h5 — a shorter duration must not merge with longer ones).
-rm -rf wavefields/x wavefields/y wavefields/z
-rm -rf wavefields/tile_indexes
-mkdir -p wavefields/x wavefields/y wavefields/z
+rm -rf output
+mkdir -p output
 cd "${CASE_DIR}"
 
 # fullspace is the GPU vs CPU comparison case — requires a GPU.
@@ -81,45 +80,34 @@ GFSOLVER="${BIN}/gf_solver_elastic_cuda"
 	exit 1
 }
 
-for DIR in x y z; do
-	mkdir -p wavefields/$DIR
-	echo "  direction=$DIR"
-	"${MEMLIMIT}" -- "${GFSOLVER}" --direction "$DIR" 2>&1 | grep "complete" || {
-		echo "FAIL: solver failed $DIR"
-		exit 1
-	}
-done
-# ── Stage 4: Postprocess ───────────────────────────────────
-echo ""
-echo "=== Stage 4: Postprocess ==="
-echo ""
-cd "${CASE_DIR}"
-rm -rf greenfun # stale tiles from a previous duration must not leak through
-cd "${CASE_DIR}"
-"${MEMLIMIT}" -- mpirun -n "${POSTPROCESS_RANKS:-4}" "${BIN}/gf_postprocess_mpi" model.h5 config.h5 \
-	--fx wavefields/x/ --fy wavefields/y/ --fz wavefields/z/ \
-	-o greenfun/ >/dev/null 2>&1 || {
-	echo "FAIL: postprocess failed"
+"${MEMLIMIT}" -- "${GFSOLVER}" --output-dir output 2>&1 | grep "complete" || {
+	echo "FAIL: solver failed"
 	exit 1
 }
 
-# ── Stage 5: Basic verification ────────────────────────────
+# ── Stage 4: Basic verification ────────────────────────────
 echo ""
-echo "=== Stage 5: Basic verification ==="
-n_tiles=$(ls greenfun/tile_*.h5 2>/dev/null | wc -l)
-[ "$n_tiles" -ge "4" ] || {
-	echo "FAIL: n_tiles=$n_tiles < 4"
+echo "=== Stage 4: Basic verification ==="
+[ -f output/wavefield_map_0.h5 ] || {
+	echo "FAIL: output/wavefield_map_0.h5 missing"
 	exit 1
 }
-echo "  tiles: $n_tiles (expected >=4)"
+n_records=$(find output -maxdepth 1 -type f -name 'record_0_*.h5' | wc -l)
+[ "$n_records" -ge "1" ] || {
+	echo "FAIL: no record_0_*.h5 files in output/"
+	exit 1
+}
+echo "  records: $n_records"
 
 python3 -c "
-import h5py, numpy as np, glob
-tiles = sorted(glob.glob('greenfun/tile_*.h5'))
+import glob, h5py, numpy as np
+records = sorted(glob.glob('output/record_0_*.h5'))
 max_disp = 0.0
-for t in tiles:
-    with h5py.File(t, 'r') as f:
-        d = np.asarray(f['/field/displacement_tensor'])
+for rec in records:
+    with h5py.File(rec, 'r') as f:
+        d = np.asarray(f['displacement'])
+        if not np.all(np.isfinite(d)):
+            raise SystemExit(f'{rec}: non-finite displacement')
         m = float(np.max(np.abs(d)))
         if m > max_disp: max_disp = m
 print(f'max_displacement: {max_disp:.6g}')
@@ -131,15 +119,15 @@ print('  displacement OK — PASSED')
 	exit 1
 }
 
-# ── Stage 6: Analytical comparison (full-space Stokes) ─────
+# ── Stage 5: Analytical comparison (full-space Stokes) ─────
 echo ""
-echo "=== Stage 6: Analytical comparison (Stokes full-space) ==="
+echo "=== Stage 5: Analytical comparison (Stokes full-space) ==="
 cd "${CASE_DIR}"
 
 if [ "${GF_SKIP_STAGE6:-0}" = "1" ]; then
 	echo "  (skipped — GF_SKIP_STAGE6=1)"
 else
-python3 "${PROJECT_ROOT}/examples/_shared/analytical_compare.py" greenfun/ --fullspace 2>&1 || {
+python3 "${PROJECT_ROOT}/examples/_shared/analytical_compare.py" output/ --fullspace 2>&1 || {
 	echo "WARNING: analytical comparison returned non-zero"
 }
 fi

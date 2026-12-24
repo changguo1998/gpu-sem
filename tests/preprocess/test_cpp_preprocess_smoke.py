@@ -197,7 +197,8 @@ def test_cpp_run_writes_solver_ready_partitions(tmp_path: Path, bottom_width: fl
                     atol=0.0,
                 )
         assert _global_exchange_nodes(partitions[0], 1) == _global_exchange_nodes(partitions[1], 0)
-        assert sum("recording" in partition for partition in partitions) > 0
+        assert all("recording" not in partition for partition in partitions)
+        assert all("field/cell/tile_index" not in partition for partition in partitions)
     finally:
         model.close()
         for partition in partitions:

@@ -24,9 +24,6 @@ Config get_config() {
     config.restart_dt_s = 0.0;
     config.snapshot_precision_bytes = 4;
     config.storage_limit_gb = 320.0;
-    config.record_depth_max_m = 2000.0;
-    config.tilex_elements = {10, 10, 4, 5, 11};
-    config.tiley_elements = {10, 8, 5, 7, 10};
     config.n_ranks = 16;
     config.pml_xmin = 5;
     config.pml_xmax = 5;
@@ -37,8 +34,21 @@ Config get_config() {
     config.source_y_m = 25500.0;
     const char* source_depth = std::getenv("GF_SOURCE_DEPTH_M");
     config.source_z_m = source_depth == nullptr ? 100.0 : std::strtod(source_depth, nullptr);
+    config.source_force_vector = {0.0, 0.0, 1.0};
     config.source_force_amplitude_n = 1.0e20;
     config.f0_for_pml_hz = 1.0;
+    config.wavefield_output.enabled = false;
+    config.station_output.enabled = true;
+    config.station_output.fields = {"displacement"};
+    config.station_output.dt_s = config.output_dt_s;
+    config.station_output.precision = "float32";
+    config.station_output.stations = {
+        {"OFF_2000M", config.source_x_m + 2000.0, config.source_y_m, 0.0, false},
+        {"OFF_5000M", config.source_x_m + 5000.0, config.source_y_m, 0.0, false},
+        {"OFF_8000M", config.source_x_m + 8000.0, config.source_y_m, 0.0, false},
+        {"OFF_11000M", config.source_x_m + 11000.0, config.source_y_m, 0.0, false},
+        {"OFF_14000M", config.source_x_m + 14000.0, config.source_y_m, 0.0, false},
+    };
     return config;
 }
 

@@ -426,7 +426,6 @@ def step_lame_and_cfl(
                 "n_ranks": int(config.n_ranks),
                 "snapshot_precision": np.bytes_(legacy_precision.encode()),
                 "storage_limit_gb": float(getattr(config, "storage_limit_gb", 100.0)),
-                "record_depth_max_m": float(config.record_depth_max_m),
                 "nx_elements": int(config.nx_elements),
                 "ny_elements": int(config.ny_elements),
                 "NGLL": N + 1,
@@ -789,35 +788,7 @@ def main() -> None:
     partition_result = partition(topology, n_gll, n_ranks, model_path=model_path)
     _profile_record(profile, "partition", stage_start)
 
-    # ── Step 9: Recording map ──
-    stage_start = time.perf_counter()
-    logger.info("Building recording map...")
-    try:
-        from preprocess.recording_map import build_recording_map
-
-        rd_max = float(config.record_depth_max_m)
-        element_to_rank = partition_result.get("element_to_rank") if partition_result else None
-        per_rank = partition_result.get("per_rank") if partition_result else None
-        global_cell2global_node = (
-            partition_result.get("global_cell2global_node") if partition_result else None
-        )
-        rec_map = build_recording_map(
-            topology,
-            domain_bounds,
-            is_pml,
-            rd_max,
-            global_cell2global_node=global_cell2global_node,
-            gll_node_coords=coords,
-            element_to_rank=element_to_rank,
-            per_rank=per_rank,
-        )
-        logger.info(f"  record_depth_actual_m={rec_map['record_depth_actual_m']}")
-    except ImportError:
-        rec_map = None
-        logger.info("  recording_map.py not available — skipping")
-    _profile_record(profile, "recording_map", stage_start)
-
-    # ── Step 10: Write outputs ──
+    # ── Step 9: Write outputs ──
     stage_start = time.perf_counter()
     fields = {
         "coords": coords,
@@ -840,35 +811,11 @@ def main() -> None:
     write_attenuation_if_configured(model_path, config, n_cell, n_gll, logger, fields)
     _profile_record(profile, "attenuation", stage_start)
 
-    stage_start = time.perf_counter()
-    tile_config = {
-        "nx_elements": int(config.nx_elements),
-        "ny_elements": int(config.ny_elements),
-        "pml_xmin": int(config.pml_thickness.get("xmin", 0)),
-        "pml_xmax": int(config.pml_thickness.get("xmax", 0)),
-        "pml_ymin": int(config.pml_thickness.get("ymin", 0)),
-        "pml_ymax": int(config.pml_thickness.get("ymax", 0)),
-        "tilex_elements": list(config.tilex_elements),
-        "tiley_elements": list(config.tiley_elements),
-        "domain_bounds": domain_bounds,
-        "record_depth_actual_m": rec_map.get("record_depth_actual_m", 0.0) if rec_map else 0.0,
-    }
-    _profile_record(profile, "tile_config", stage_start)
-
     logger.info(f"Writing model to: {model_path}")
     stage_start = time.perf_counter()
     from preprocess.model_writer import write_model
 
-    write_model(
-        model_path,
-        topology,
-        fields,
-        boundary_tag,
-        domain_bounds,
-        partition_result,
-        recording_map=rec_map,
-        tile_config=tile_config,
-    )
+    write_model(model_path, topology, fields, boundary_tag, domain_bounds, partition_result)
     model_write_s = time.perf_counter() - stage_start
     logger.info(f"  model write: {model_write_s:.2f}s")
     _profile_record(profile, "model_write", stage_start)
@@ -889,7 +836,6 @@ def main() -> None:
         solver_dt=solver_dt,
         snapshot_stride=snapshot_stride,
         nsteps=nsteps,
-        recording_map=rec_map,
         wavefield_output_cfg=wavefield_output_cfg,
         wavefield_stride=wavefield_stride,
         station_output_cfg=station_output_cfg,

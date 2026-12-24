@@ -85,8 +85,6 @@ def _make_config(
 ) -> str:
     if pml is None:
         pml = {"xmin": 0, "xmax": 0, "ymin": 0, "ymax": 0, "zmin": 0, "zmax": 0}
-    ix = nx - pml["xmin"] - pml["xmax"]
-    iy = ny - pml["ymin"] - pml["ymax"]
     if layered_z is None:
         mat_code = """
 def vp_m_s(x, y, z): return 4000.0
@@ -111,9 +109,6 @@ cfl_safety = 0.35
 log_stride = 100
 restart_dt_s = 0.0
 storage_limit_gb = 2.0
-record_depth_max_m = 4000.0
-tilex_elements = [{ix}]
-tiley_elements = [{iy}]
 n_ranks = {n_ranks}
 pml_thickness = {pml!r}
 source_x_m = 1750.0

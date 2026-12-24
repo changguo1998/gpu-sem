@@ -42,9 +42,9 @@ def run(axis, count):
         for key in ("density", "mass", "mu", "lambda"):
             field[key][right] = 1.5 * field[key][right]
         x = field["coords"][..., 0].ravel()
-    Path(f"wavefields/{axis}").mkdir(parents=True)
-    Path("log").mkdir()
-    subprocess.run([root / "bin/gf_solver_elastic_cuda", "--direction", axis], check=True)
+    Path("output").mkdir(parents=True, exist_ok=True)
+    Path("log").mkdir(exist_ok=True)
+    subprocess.run([root / "bin/gf_solver_elastic_cuda", "--output-dir", "output"], check=True)
 
     # Subtract the initial interface displacement from each travelling wave.
     distance = x - args.length / 2
@@ -53,7 +53,7 @@ def run(axis, count):
     rows = []
     for step in range(stride, intervals + 1, stride):
         travel = step * args.dt * speed
-        with h5py.File(f"wavefields/{axis}/record_0_{step}.h5") as file:
+        with h5py.File(f"output/record_0_{step}.h5") as file:
             values = file["displacement"][0].reshape(-1, 3)[:, "xy".index(axis)]
         for sign in (-1, 1):
             mask = (sign * distance > 0) & (sign * distance < travel)

@@ -2,7 +2,7 @@
 # ===========================================================================
 # scripts/with_mem_limit.sh — run a command under a host RAM cap
 # ===========================================================================
-# Prevents runaway memory (e.g. postprocess full-replication OOM) from
+# Prevents runaway host RAM usage (e.g. large-domain solver/MPI runs) from
 # freezing/rebooting the machine. The whole process tree (mpirun + ranks)
 # shares ONE cgroup limit; on overflow the kernel OOM-kills only the scope.
 #

@@ -1,4 +1,4 @@
-/// Verify that every Green-function field is finite and nonzero.
+/// Verify that Stage 2 wavefield and station outputs are finite and nonzero.
 
 #include <hdf5.h>
 
@@ -26,7 +26,7 @@ bool verify_dataset(hid_t file, const char* path) {
         H5Dread(dataset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()) >= 0;
     H5Sclose(dataspace);
     H5Dclose(dataset);
-    if (!read_ok)
+    if (!read_ok || value_count == 0)
         return false;
     bool has_nonzero_value = false;
     for (double value : values) {
@@ -40,48 +40,57 @@ bool verify_dataset(hid_t file, const char* path) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::filesystem::path output_directory = argc > 1 ? argv[1] : "greenfun";
-    const char* required_paths[] = {"field/greens_tensor"};
-    const char* debug_paths[] = {"field/displacement_tensor", "field/velocity_tensor",
-                                 "field/acceleration_tensor"};
-    int tile_count = 0;
-    int debug_checked_count = 0;
+    std::filesystem::path output_directory = argc > 1 ? argv[1] : "output";
+    std::filesystem::path map_path = output_directory / "wavefield_map_0.h5";
+    std::filesystem::path stations_path = output_directory / "stations.h5";
+    if (!std::filesystem::is_regular_file(map_path)) {
+        std::cerr << "Missing wavefield map: " << map_path << '\n';
+        return 1;
+    }
+    if (!std::filesystem::is_regular_file(stations_path)) {
+        std::cerr << "Missing station output: " << stations_path << '\n';
+        return 1;
+    }
+
+    int record_count = 0;
+    bool any_nonzero_disp = false;
+    bool any_nonzero_strain = false;
     for (const auto& entry : std::filesystem::directory_iterator(output_directory)) {
-        if (!entry.is_regular_file() || entry.path().filename().string().rfind("tile_", 0) != 0)
+        std::string name = entry.path().filename().string();
+        if (!entry.is_regular_file() || name.rfind("record_0_", 0) != 0)
             continue;
         hid_t file = H5Fopen(entry.path().c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
         if (file < 0) {
             std::cerr << "Failed to open " << entry.path() << '\n';
             return 1;
         }
-        for (const char* dataset_path : required_paths) {
-            if (!verify_dataset(file, dataset_path)) {
-                std::cerr << entry.path() << ':' << dataset_path
-                          << " is missing, non-finite, or entirely zero\n";
-                H5Fclose(file);
-                return 1;
-            }
-        }
-        for (const char* dataset_path : debug_paths) {
-            if (H5Lexists(file, dataset_path, H5P_DEFAULT) > 0) {
-                if (!verify_dataset(file, dataset_path)) {
-                    std::cerr << entry.path() << ':' << dataset_path
-                              << " is non-finite or entirely zero\n";
-                    H5Fclose(file);
-                    return 1;
-                }
-                ++debug_checked_count;
-            }
-        }
+        any_nonzero_disp = any_nonzero_disp || verify_dataset(file, "displacement");
+        any_nonzero_strain = any_nonzero_strain || verify_dataset(file, "strain");
         H5Fclose(file);
-        ++tile_count;
+        ++record_count;
     }
-    if (tile_count != 16) {
-        std::cerr << "Expected 16 tiles, got " << tile_count << '\n';
+    if (record_count == 0 || !any_nonzero_disp || !any_nonzero_strain) {
+        std::cerr << "Invalid wavefield records in " << output_directory
+                  << " (count=" << record_count << ", disp=" << any_nonzero_disp
+                  << ", strain=" << any_nonzero_strain << ")\n";
         return 1;
     }
-    std::cout << "Verified 16 tiles: field/greens_tensor finite and nonzero"
-              << (debug_checked_count > 0 ? " (plus Debug dynamic tensors)" : " (Release schema)")
-              << '\n';
+
+    hid_t stations = H5Fopen(stations_path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
+    if (stations < 0) {
+        std::cerr << "Failed to open " << stations_path << '\n';
+        return 1;
+    }
+    bool stations_ok =
+        verify_dataset(stations, "displacement") && verify_dataset(stations, "strain");
+    H5Fclose(stations);
+    if (!stations_ok) {
+        std::cerr << "Invalid station output in " << stations_path << '\n';
+        return 1;
+    }
+
+    std::cout
+        << "Verified " << record_count
+        << " wavefield record(s) and stations.h5: displacement & strain finite and nonzero\n";
     return 0;
 }

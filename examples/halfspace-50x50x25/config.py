@@ -29,13 +29,6 @@ restart_dt_s = 0.0
 
 snapshot_precision = "float32"
 storage_limit_gb = 320.0
-record_depth_max_m = 2000.0
-
-# Interior bounds are x/y=[5, 45] km. Tiles x1-x3/y2 cover x=[15, 34] km
-# and y=[23, 28] km, including the selected 2-14 km validation offsets.
-tilex_elements = [10, 10, 4, 5, 11]
-tiley_elements = [10, 8, 5, 7, 10]
-postprocess_tiles = [(1, 2), (2, 2), (3, 2)]
 
 validation_offsets_m = [2000.0, 5000.0, 8000.0, 11000.0, 14000.0]
 # The Johnson reference used here is valid for surface receivers. Interior
@@ -54,6 +47,24 @@ source_y_m = 25500.0
 # Match the C++ convention: a negative depth selects strict free-surface mode.
 source_depth_m = float(os.environ.get("GF_SOURCE_DEPTH_M", "1000.0"))
 source_z_m = None if source_depth_m < 0.0 else source_depth_m
+source_force_vector = [0.0, 0.0, 1.0]
+
+wavefield_output = {"enabled": False}
+station_output = {
+    "enabled": True,
+    "fields": ["displacement"],
+    "dt_s": output_dt_s,
+    "precision": snapshot_precision,
+    "stations": [
+        {
+            "name": f"OFF_{int(offset_m)}M",
+            "x_m": source_x_m + offset_m,
+            "y_m": source_y_m,
+            "z_m": 0.0,
+        }
+        for offset_m in validation_offsets_m
+    ],
+}
 
 source_force_amplitude_n = 1.0e20
 f0_for_pml_hz = 1.0

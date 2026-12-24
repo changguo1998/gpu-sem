@@ -10,16 +10,16 @@ if [ ! -x "${PYFK_PYTHON}" ]; then
 	exit 1
 fi
 
-"${PYFK_PYTHON}" "${PROJECT_ROOT}/examples/layer/reference.py" "${CASE_DIR}/greenfun" \
+"${PYFK_PYTHON}" "${PROJECT_ROOT}/examples/layer/reference.py" "${CASE_DIR}" \
 	--source 5778 5278 0 \
 	--receiver 5278 5278 0 \
 	--source-depth-m 1 \
 	--output "${CASE_DIR}/layer_surface_reference.npz"
 
 "${PROJECT_ROOT}/.venv/bin/python" "${PROJECT_ROOT}/examples/layer/compare.py" \
-	"${CASE_DIR}/greenfun" \
+	"${CASE_DIR}/output" \
 	--source 5778 5278 0 \
 	--receiver 5278 5278 0 \
 	--reference "${CASE_DIR}/layer_surface_reference.npz" \
 	--output "${CASE_DIR}/layer_surface_comparison.npz" \
-	--fit-scale --rebuild-index
+	--fit-scale

@@ -14,7 +14,11 @@ sys.path.insert(0, str(CASE))
 
 import config  # noqa: E402
 
-from greenfun.library import GreenFunctionLibrary  # noqa: E402
+from examples._shared.sem_output import (  # noqa: E402
+    find_station_index,
+    load_station_output,
+    project_green_tensor,
+)
 
 # Reuse the PyFK implementation while supplying this case's layered model.
 LAYERED_REFERENCE = ROOT / "examples/layer-shallow-source"
@@ -54,23 +58,35 @@ def load_archive(depth_m):
     archive = CASE / "depth_sweep" / f"depth_{depth_m:04d}m"
     if not (archive / "complete.txt").is_file():
         raise FileNotFoundError(f"Incomplete source-depth run: {archive}")
-    library = GreenFunctionLibrary(archive / "greenfun")
+    station_data = load_station_output(archive / "stations.h5")
     with h5py.File(archive / "config.h5", "r") as stream:
         source_attributes = stream["source"].attrs
         source_xyz = np.array(
             [source_attributes["x"], source_attributes["y"], source_attributes["z"]],
             dtype=np.float64,
         )
+        force_vector = (
+            np.asarray(stream["source/force_vector"], dtype=np.float64).reshape(3)
+            if "source/force_vector" in stream
+            else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        )
         source_time_s = np.asarray(stream["source/stf_t"], dtype=np.float64)
         source_values = np.asarray(stream["source/stf_values"], dtype=np.float64)
         simulation = stream["simulation"].attrs
         output_dt_s = float(simulation["output_dt_s"])
-    tile_path = next((archive / "greenfun").glob("tile_*.h5"))
-    with h5py.File(tile_path, "r") as stream:
-        time_s = np.asarray(stream["time/t"], dtype=np.float64)
+    time_s = np.asarray(station_data["time_s"], dtype=np.float64)
     if not np.isclose(source_xyz[2], depth_m):
         raise ValueError(f"Archived source depth {source_xyz[2]} != {depth_m}")
-    return archive, library, source_xyz, time_s, source_time_s, source_values, output_dt_s
+    return (
+        archive,
+        station_data,
+        source_xyz,
+        force_vector,
+        time_s,
+        source_time_s,
+        source_values,
+        output_dt_s,
+    )
 
 
 def main():
@@ -78,10 +94,19 @@ def main():
     surface = archives[0]
     rows = []
     for depth_m, archive_data in archives.items():
-        _, library, source_xyz, time_s, source_time_s, source_values, output_dt_s = archive_data
-        surface_library = surface[1]
+        (
+            _,
+            station_data,
+            source_xyz,
+            force_vector,
+            time_s,
+            source_time_s,
+            source_values,
+            output_dt_s,
+        ) = archive_data
+        surface_station_data = surface[1]
         surface_source = surface[2]
-        if not np.array_equal(time_s, surface[3]):
+        if not np.array_equal(time_s, surface[4]):
             raise ValueError("Source-depth cases use different output time grids")
 
         for offset_m, end_time_s in zip(
@@ -89,21 +114,16 @@ def main():
         ):
             receiver_xyz = source_xyz + [offset_m, 0.0, -source_xyz[2]]
             surface_receiver_xyz = surface_source + [offset_m, 0.0, 0.0]
-            result = library.query(receiver_xyz, source_xyz, quantity="displacement")
-            baseline = surface_library.query(
-                surface_receiver_xyz, surface_source, quantity="displacement"
+            result_idx = find_station_index(station_data, receiver_xyz, tolerance_m=10.0)
+            baseline_idx = find_station_index(
+                surface_station_data, surface_receiver_xyz, tolerance_m=10.0
             )
-            if result.displacement is None or baseline.displacement is None:
-                raise ValueError("Missing displacement in archived Green function")
-            if (
-                not np.isfinite(result.displacement).all()
-                or not np.isfinite(baseline.displacement).all()
-            ):
+            result_disp = np.asarray(station_data["displacement"][:, result_idx, :])
+            baseline_disp = np.asarray(surface_station_data["displacement"][:, baseline_idx, :])
+            if not np.isfinite(result_disp).all() or not np.isfinite(baseline_disp).all():
                 raise ValueError("Nonfinite SEM displacement")
 
-            corr, scale, raw, fitted = metrics(
-                baseline.displacement, result.displacement, time_s, end_time_s
-            )
+            corr, scale, raw, fitted = metrics(baseline_disp, result_disp, time_s, end_time_s)
             rows.append(
                 dict(
                     comparison="against_surface_sem",
@@ -131,7 +151,7 @@ def main():
                 force_amplitude=config.FORCE_AMPLITUDE,
             )
             source_on_output_grid = np.interp(time_s, source_time_s, source_values)
-            reference_displacement = np.zeros_like(reference_step)
+            reference_tensor = np.zeros_like(reference_step)
             for output_axis in range(3):
                 for force_axis in range(3):
                     convolution = (
@@ -142,9 +162,10 @@ def main():
                         )
                         * output_dt_s
                     )
-                    reference_displacement[:, output_axis, force_axis] = convolution[: len(time_s)]
+                    reference_tensor[:, output_axis, force_axis] = convolution[: len(time_s)]
+            reference_displacement = project_green_tensor(reference_tensor, force_vector)
             ref_corr, ref_scale, ref_raw, ref_fitted = metrics(
-                reference_displacement, result.displacement, time_s, end_time_s
+                reference_displacement, result_disp, time_s, end_time_s
             )
             rows.append(
                 dict(
@@ -167,7 +188,7 @@ def main():
 
         print(f"depth={depth_m}m comparison with surface SEM complete", flush=True)
 
-    output_path = ROOT / "docs/test-reports/data/layered-50x50x25-source-depth.csv"
+    output_path = CASE / "depth_sweep/layered-50x50x25-source-depth.csv"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))

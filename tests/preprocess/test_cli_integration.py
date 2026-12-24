@@ -45,7 +45,6 @@ def test_python_config_remains_authoritative_with_cpp_accelerator(tmp_path, monk
             cfl_safety = 0.5
             snapshot_precision = "float32"
             storage_limit_gb = 1.0
-            record_depth_max_m = 1.0
             n_ranks = 1
             nx_elements = 1
             ny_elements = 1
@@ -54,8 +53,6 @@ def test_python_config_remains_authoritative_with_cpp_accelerator(tmp_path, monk
                 "xmin": 0, "xmax": 0, "ymin": 0,
                 "ymax": 0, "zmin": 0, "zmax": 0,
             }
-            tilex_elements = [1]
-            tiley_elements = [1]
             log_stride = 1
             source_x_m = 0.3
             source_y_m = 0.4
@@ -101,6 +98,12 @@ def test_python_config_remains_authoritative_with_cpp_accelerator(tmp_path, monk
         assert source.attrs["z"] == 0.0
         assert np.sum(weights) == 1.0
         assert np.array_equal(stf_values, 7.0 + stf_time)
+
+    with h5py.File(tmp_path / "model.h5", "r") as model_file:
+        assert "tile_index" not in model_file["field/cell"]
+    with h5py.File(tmp_path / "partitions/partition_0.h5", "r") as part_file:
+        assert "recording" not in part_file
+        assert "tile_index" not in part_file["field/cell"]
 
     preprocess_log = (tmp_path / "log/preprocess.log").read_text()
     assert "unified run" not in preprocess_log

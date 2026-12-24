@@ -1,7 +1,7 @@
 [project]
 name = "gf-calculation"
 version = "0.1.0"
-description = "3D viscoelastic SEM forward solver + post-hoc Green's function extraction"
+description = "3D elastic and viscoelastic CG-SEM forward solver"
 requires-python = ">=3.13"
 dependencies = ["numpy>=1.24", "h5py>=3.9", "meshio>=5.0", "scipy>=1.11"]
 
@@ -54,7 +54,6 @@ ignore = ["E501"]
 "preprocess/preflight.py" = ["N803"]
 "preprocess/source_locator.py" = ["N803", "N806"]
 "examples/_shared/analytical_green.py" = ["N806"]
-"examples/_shared/analytical_pyfk_compare.py" = ["N806"]
 
 [build-system]
 requires = ["setuptools>=64"]
@@ -62,10 +61,9 @@ build-backend = "setuptools.build_meta"
 
 [project.scripts]
 gmsh-to-hdf5 = "tools.gmsh_to_hdf5:main"
-gf_greenquery = "greenfun.query:main"
 
 [tool.setuptools.packages.find]
-include = ["tools*", "greenfun*"]
+include = ["tools*"]
 
 [tool.mdformat]
 wrap = 99

@@ -21,12 +21,9 @@ def config_dict():
         "pml_thickness": {"xmin": 3, "xmax": 3, "ymin": 3, "ymax": 3, "zmin": 0, "zmax": 3},
         "source_x_m": 500.0,
         "source_y_m": 500.0,
-        "record_depth_max_m": 500.0,
         "nx_elements": 16,
         "ny_elements": 16,
         "nz_elements": 8,
-        "tilex_elements": [5, 5],
-        "tiley_elements": [5, 5],
         "log_stride": 1,
     }
 

@@ -1,10 +1,9 @@
 .build/
 config.h5
-greenfun/
 log/
 layer_surface_comparison.npz
 layer_surface_reference.npz
 model.h5
+output/
 partitions/
 restart_*.h5
-wavefields/

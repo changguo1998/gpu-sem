@@ -15,12 +15,16 @@ CASE = Path(__file__).resolve().parent
 ROOT = CASE.parents[1]
 sys.path.insert(0, str(ROOT))
 
+from examples._shared.sem_output import (  # noqa: E402
+    find_station_index,
+    load_station_output,
+    project_green_tensor,
+)
 from examples.halfspace import reference  # noqa: E402
 from examples.halfspace.reference_sampling import (  # noqa: E402
     integrate_batched,
     sampled_displacement,
 )
-from greenfun.library import GreenFunctionLibrary  # noqa: E402
 
 SCALAR_INTEGRATE = reference._integrate_segments
 
@@ -105,19 +109,24 @@ def main():
     end_times = {2000: 3.5, 5000: 4.5, 8000: 5.5, 11000: 6.5, 14000: 7.3}
     for depth_m in args.depths:
         saved = CASE / "depth_sweep" / f"depth_{depth_m:04d}m"
-        library = GreenFunctionLibrary(saved / "greenfun")
+        station_data = load_station_output(saved / "stations.h5")
         with h5py.File(saved / "config.h5") as config_file:
             source = config_file["source"].attrs
             source_xyz = np.array([source["x"], source["y"], source["z"]])
+            force_vector = (
+                np.asarray(config_file["source/force_vector"], dtype=np.float64).reshape(3)
+                if "source/force_vector" in config_file
+                else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+            )
             stf_time = config_file["source/stf_t"][...]
             stf_values = config_file["source/stf_values"][...]
         if source_xyz[2] != depth_m:
             raise ValueError("Saved source depth mismatch")
         for offset_m in args.offsets:
             receiver = source_xyz + [offset_m, 0.0, -depth_m]
-            result = library.query(receiver, source_xyz, quantity="displacement")
-            time_s = np.asarray(result.time)
-            sem = np.asarray(result.displacement)
+            idx = find_station_index(station_data, receiver, tolerance_m=10.0)
+            time_s = np.asarray(station_data["time_s"], dtype=np.float64)
+            sem = np.asarray(station_data["displacement"][:, idx, :], dtype=np.float64)
             if not np.isclose(time_s[0], 0.0):
                 raise ValueError("Expected zero-based output times")
             # Include the saved CLI resolution when validating newer, refined runs.
@@ -151,18 +160,21 @@ def main():
                     with np.load(cache) as data:
                         analytical = data["analytical"]
                 else:
-                    analytical = sampled_displacement(
-                        5000.0,
-                        3000.0,
-                        2700.0,
-                        source_xyz,
-                        receiver,
-                        time_s,
-                        stf_time,
-                        stf_values,
-                        refinement,
-                        n_quad_pts=points,
-                        n_seg=segments,
+                    analytical = project_green_tensor(
+                        sampled_displacement(
+                            5000.0,
+                            3000.0,
+                            2700.0,
+                            source_xyz,
+                            receiver,
+                            time_s,
+                            stf_time,
+                            stf_values,
+                            refinement,
+                            n_quad_pts=points,
+                            n_seg=segments,
+                        ),
+                        force_vector,
                     )
                     if not np.isfinite(analytical).all():
                         raise ValueError(f"Nonfinite reference: {cache}")

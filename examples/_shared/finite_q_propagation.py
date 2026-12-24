@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import argparse
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import h5py
 import numpy as np
+
+from examples._shared.sem_output import load_wavefield_at_points
 
 AMPLITUDE_RELATIVE_ERROR_LIMIT = 0.12
 PHASE_ERROR_LIMIT_RAD = 0.11
@@ -215,126 +216,11 @@ def evaluate_sls_waveform_gate(relative_l2: float, scale: float, correlation: fl
 def load_receiver_signals(
     record_dir: str | Path, *, receiver_xyz_m: np.ndarray, component: int, solver_dt_s: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Load displacement at physical coordinates from public record HDF5 files."""
-    record_paths = sorted(Path(record_dir).glob("record_*_*.h5"))
-    if not record_paths:
-        raise FileNotFoundError(f"no record files found in {record_dir}")
-
-    path_by_step: dict[int, list[Path]] = {}
-    for record_path in record_paths:
-        match = re.fullmatch(r"record_\d+_(\d+)\.h5", record_path.name)
-        if match is None:
-            continue
-        path_by_step.setdefault(int(match.group(1)), []).append(record_path)
-    if not path_by_step:
-        raise ValueError(f"no valid record_<rank>_<step>.h5 files in {record_dir}")
-
-    def rank_from_path(record_path: Path) -> int:
-        match = re.fullmatch(r"record_(\d+)_\d+\.h5", record_path.name)
-        if match is None:
-            raise ValueError(f"invalid record filename: {record_path.name}")
-        return int(match.group(1))
-
-    def load_recording_layout(record_path: Path) -> tuple[np.ndarray, np.ndarray]:
-        rank = rank_from_path(record_path)
-        with h5py.File(record_path, "r") as record:
-            partition_start = int(record.attrs.get("source_partition_start", rank))
-            partition_count = int(record.attrs.get("source_partition_count", 1))
-            cell_scope = record.attrs.get("cell_scope", "recording_cells")
-            if isinstance(cell_scope, bytes):
-                cell_scope = cell_scope.decode()
-
-        partition_dir = record_path.parents[2] / "partitions"
-        if cell_scope == "all_local_cells":
-            cell_coordinates = []
-            for partition_index in range(partition_start, partition_start + partition_count):
-                partition_path = partition_dir / f"partition_{partition_index}.h5"
-                with h5py.File(partition_path, "r") as partition:
-                    cell_coordinates.append(
-                        np.asarray(partition["field/cell/coords"], dtype=np.float64)
-                    )
-            merged_cell_coordinates = np.concatenate(cell_coordinates, axis=0)
-            flat_coordinates = merged_cell_coordinates.reshape(-1, 3)
-            cell_indexes = np.arange(flat_coordinates.shape[0], dtype=np.int64).reshape(
-                merged_cell_coordinates.shape[:-1]
-            )
-            return flat_coordinates, cell_indexes
-
-        global_to_merged: dict[int, int] = {}
-        merged_coordinates: list[np.ndarray] = []
-        merged_cell_indexes: list[np.ndarray] = []
-        for partition_index in range(partition_start, partition_start + partition_count):
-            partition_path = partition_dir / f"partition_{partition_index}.h5"
-            with h5py.File(partition_path, "r") as partition:
-                if "recording" not in partition:
-                    continue
-                recording = partition["recording"]
-                node_ids = np.asarray(recording["gll_node_ids"], dtype=np.int64)
-                node_coordinates = np.asarray(recording["gll_node_coords"], dtype=np.float64)
-                cell_indexes = np.asarray(recording["cell_gll_node_index"], dtype=np.int64)
-
-            partition_to_merged = np.empty(node_ids.size, dtype=np.int64)
-            for node_index, node_id in enumerate(node_ids):
-                merged_index = global_to_merged.get(int(node_id))
-                if merged_index is None:
-                    merged_index = len(merged_coordinates)
-                    global_to_merged[int(node_id)] = merged_index
-                    merged_coordinates.append(node_coordinates[node_index])
-                partition_to_merged[node_index] = merged_index
-            merged_cell_indexes.append(partition_to_merged[cell_indexes])
-
-        if not merged_coordinates or not merged_cell_indexes:
-            raise ValueError(f"no recording map found for {record_path}")
-        return np.asarray(merged_coordinates), np.concatenate(merged_cell_indexes, axis=0)
-
-    layout_by_rank: dict[int, tuple[np.ndarray, np.ndarray]] = {}
-    for record_path in record_paths:
-        rank = rank_from_path(record_path)
-        if rank in layout_by_rank:
-            continue
-        layout_by_rank[rank] = load_recording_layout(record_path)
-
-    first_step = min(path_by_step)
-    available_coordinates = []
-    for record_path in path_by_step[first_step]:
-        coordinates, _ = layout_by_rank[rank_from_path(record_path)]
-        available_coordinates.append(coordinates)
-    all_coordinates = np.concatenate(available_coordinates)
-
-    requested_coordinates = np.asarray(receiver_xyz_m, dtype=np.float64)
-    actual_coordinates = []
-    for requested_coordinate in requested_coordinates:
-        distances = np.linalg.norm(all_coordinates - requested_coordinate, axis=1)
-        nearest_index = int(np.argmin(distances))
-        if distances[nearest_index] > 1.0e-6:
-            raise ValueError(
-                f"receiver {requested_coordinate.tolist()} is not a recorded GLL node; "
-                f"nearest distance={distances[nearest_index]:.6g} m"
-            )
-        actual_coordinates.append(all_coordinates[nearest_index])
-
-    steps = sorted(path_by_step)
-    signals = np.zeros((len(actual_coordinates), len(steps)), dtype=np.float64)
-    for step_position, step in enumerate(steps):
-        value_sums = np.zeros(len(actual_coordinates), dtype=np.float64)
-        value_counts = np.zeros(len(actual_coordinates), dtype=np.int64)
-        for record_path in path_by_step[step]:
-            coordinates, cell_node_index = layout_by_rank[rank_from_path(record_path)]
-            with h5py.File(record_path, "r") as record:
-                flat_coordinates = coordinates[cell_node_index.reshape(-1)]
-                displacement = np.asarray(record["displacement"][0], dtype=np.float64).reshape(
-                    -1, 3
-                )
-            for receiver_index, actual_coordinate in enumerate(actual_coordinates):
-                matches = np.all(
-                    np.isclose(flat_coordinates, actual_coordinate, atol=1.0e-6), axis=1
-                )
-                value_sums[receiver_index] += float(np.sum(displacement[matches, component]))
-                value_counts[receiver_index] += int(np.count_nonzero(matches))
-        if np.any(value_counts == 0):
-            raise ValueError(f"step {step}: receiver missing from record files")
-        signals[:, step_position] = value_sums / value_counts
-
+    """Load displacement at physical coordinates from wavefield_map + record HDF5 files."""
+    steps, _actual_coords, values = load_wavefield_at_points(
+        record_dir, receiver_xyz_m, field="displacement"
+    )
+    signals = np.asarray(values[:, :, component], dtype=np.float64).T
     return np.asarray(steps, dtype=np.float64) * solver_dt_s, signals
 
 
@@ -406,14 +292,12 @@ def validate_case(case_dir: str | Path) -> list[FrequencyResult]:
     is_bulk_elastic = np.allclose(tau_epsilon_kappa_s, tau_sigma_s, rtol=1.0e-12, atol=1.0e-12)
     if is_bulk_elastic and not is_shear_elastic:
         mode = "shear"
-        direction = "y"
         component = 1
         propagation_speed_m_s = shear_speed_m_s
         amplitude_limit = AMPLITUDE_RELATIVE_ERROR_LIMIT
         phase_limit_rad = PHASE_ERROR_LIMIT_RAD
     elif is_shear_elastic and not is_bulk_elastic:
         mode = "longitudinal"
-        direction = "x"
         component = 0
         propagation_speed_m_s = pressure_speed_m_s
         amplitude_limit = LONGITUDINAL_AMPLITUDE_RELATIVE_ERROR_LIMIT
@@ -430,13 +314,13 @@ def validate_case(case_dir: str | Path) -> list[FrequencyResult]:
         [distances_m, np.zeros((2, 2), dtype=np.float64)]
     )
     elastic_time_s, elastic_signals = load_receiver_signals(
-        case_path / "elastic_wavefields" / direction,
+        case_path / "elastic_output",
         receiver_xyz_m=receiver_xyz_m,
         component=component,
         solver_dt_s=solver_dt_s,
     )
     viscoelastic_time_s, viscoelastic_signals = load_receiver_signals(
-        case_path / "viscoelastic_wavefields" / direction,
+        case_path / "viscoelastic_output",
         receiver_xyz_m=receiver_xyz_m,
         component=component,
         solver_dt_s=solver_dt_s,

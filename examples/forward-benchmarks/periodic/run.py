@@ -70,10 +70,6 @@ def write_config(args, intervals, stride):
             ny_elements=args.elements,
             nz_elements=args.elements,
         )
-        for axis in "xy":
-            simulation.create_dataset(
-                f"tile{axis}_elements", data=[args.elements], compression=None
-            )
         output_grp = config.create_group("output")
         wf_grp = output_grp.create_group("wavefield")
         wf_grp.attrs.update(

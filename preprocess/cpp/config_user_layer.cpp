@@ -27,9 +27,6 @@ Config get_config() {
     c.restart_dt_s = 0.5;
     c.snapshot_precision_bytes = 4;
     c.storage_limit_gb = 10.0;
-    c.record_depth_max_m = 2000.0;
-    c.tilex_elements = {4, 4, 4, 4};
-    c.tiley_elements = {4, 4, 4, 4};
     c.n_ranks = 16;
     c.pml_xmin = 3;
     c.pml_xmax = 3;
@@ -40,8 +37,14 @@ Config get_config() {
     c.source_x_m = 5278.0;
     c.source_y_m = 5278.0;
     c.source_z_m = 278.0;
+    c.source_force_vector = {0.6, 0.3, 0.7};
     c.source_force_amplitude_n = 1.0e20;
     c.f0_for_pml_hz = 1.0;
+    c.wavefield_output.enabled = true;
+    c.wavefield_output.fields = {"displacement", "strain"};
+    c.wavefield_output.dt_s = c.output_dt_s;
+    c.wavefield_output.precision = "float32";
+    c.wavefield_output.include_pml = false;
     return c;
 }
 

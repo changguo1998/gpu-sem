@@ -41,15 +41,14 @@ import numpy.typing as npt
 from numpy.polynomial.legendre import leggauss
 
 # ---------------------------------------------------------------------------
-# Make the project root importable so that ``greenfun`` can be found
-# without setting PYTHONPATH externally.
+# Make the project root importable without setting PYTHONPATH externally.
 # ---------------------------------------------------------------------------
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _PROJECT_ROOT = (_SCRIPT_DIR / "../..").resolve()
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from greenfun.index_cache import load_or_rebuild_index  # noqa: E402
+from examples._shared.sem_output import project_green_tensor, read_source_info  # noqa: E402
 
 # ===================================================================
 #  Lamb Green's function — core computation
@@ -310,33 +309,29 @@ def _as_vector(values: list[float], name: str) -> npt.NDArray[np.float64]:
     return vector
 
 
-def _infer_work_dir(library_root: Path) -> Path:
-    root = library_root.resolve()
-    for candidate in (root.parent, root):
+def _infer_work_dir(case_dir: Path) -> Path:
+    root = case_dir.resolve()
+    for candidate in (root, root.parent):
         if (candidate / "config.h5").exists() and (candidate / "model.h5").exists():
             return candidate
     raise FileNotFoundError(
-        "Could not infer work directory.  Expected config.h5 and model.h5 "
-        f"next to or inside {library_root}."
+        "Could not infer work directory. Expected config.h5 and model.h5 "
+        f"inside or next to {case_dir}."
     )
 
 
-def _match_saved_receiver(
-    library_root: Path, receiver_xyz_m: npt.NDArray[np.float64], tolerance_m: float
-) -> npt.NDArray[np.float64]:
-    index = load_or_rebuild_index(library_root)
-    if not index.sources:
-        raise ValueError(f"No saved SEM source coordinates found in {library_root}")
-    saved = np.asarray([e.source_xyz_m for e in index.sources], dtype=np.float64)
-    distances = np.linalg.norm(saved - receiver_xyz_m[None, :], axis=1)
-    nearest_idx = int(np.argmin(distances))
-    nearest_dist = float(distances[nearest_idx])
-    if nearest_dist > tolerance_m:
+def _match_saved_source(
+    work_dir: Path, receiver_xyz_m: npt.NDArray[np.float64], tolerance_m: float
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    source_info = read_source_info(work_dir / "config.h5")
+    saved_source = source_info["source_xyz_m"]
+    distance = float(np.linalg.norm(saved_source - receiver_xyz_m))
+    if distance > tolerance_m:
         raise ValueError(
-            f"receiver_xyz {receiver_xyz_m} is {nearest_dist:.3f} m from nearest "
-            f"SEM source coordinate {saved[nearest_idx]}; tolerance is {tolerance_m:.3f} m"
+            f"receiver_xyz {receiver_xyz_m} is {distance:.3f} m from "
+            f"SEM source coordinate {saved_source}; tolerance is {tolerance_m:.3f} m"
         )
-    return saved[nearest_idx].copy()
+    return saved_source.copy(), source_info["force_vector"].copy()
 
 
 def _read_settings(work_dir: Path, relative_tolerance: float) -> dict:
@@ -383,7 +378,7 @@ def _read_settings(work_dir: Path, relative_tolerance: float) -> dict:
 
 
 def compute_reference_result(
-    library_root: Path,
+    case_dir: Path,
     source_xyz_m: npt.NDArray[np.float64],
     receiver_xyz_m: npt.NDArray[np.float64],
     quantity: str,
@@ -396,9 +391,10 @@ def compute_reference_result(
     if quantity != "displacement":
         raise ValueError("Lamb reference currently supports quantity='displacement' only")
 
-    library_root = library_root.resolve()
-    work_dir = _infer_work_dir(library_root)
-    sem_source_xyz_m = _match_saved_receiver(library_root, receiver_xyz_m, receiver_tolerance_m)
+    work_dir = _infer_work_dir(case_dir)
+    sem_source_xyz_m, force_vector = _match_saved_source(
+        work_dir, receiver_xyz_m, receiver_tolerance_m
+    )
     settings = _read_settings(work_dir, model_relative_tolerance)
 
     # Place the analytic source below the free surface.
@@ -416,7 +412,10 @@ def compute_reference_result(
         n_seg=n_seg,
     )
 
-    displacement = convolve_with_stf(g_step, settings["source_values"], settings["output_dt_s"])
+    displacement_tensor = convolve_with_stf(
+        g_step, settings["source_values"], settings["output_dt_s"]
+    )
+    displacement = project_green_tensor(displacement_tensor, force_vector)
 
     return {
         "time": np.asarray(settings["output_time_s"], dtype=np.float64),
@@ -424,6 +423,8 @@ def compute_reference_result(
         "receiver_xyz_m": receiver_xyz_m.astype(np.float64),
         "sem_source_xyz_m": sem_source_xyz_m.astype(np.float64),
         "analytic_source_xyz_m": analytic_source_xyz.astype(np.float64),
+        "force_vector": force_vector.astype(np.float64),
+        "displacement_tensor": displacement_tensor.astype(np.float64),
         "displacement": displacement.astype(np.float64),
         "vp_m_s": np.array(settings["vp_m_s"], dtype=np.float64),
         "vs_m_s": np.array(settings["vs_m_s"], dtype=np.float64),
@@ -435,7 +436,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="Generate analytic Lamb half-space reference waveform for SEM comparison."
     )
-    p.add_argument("library_root", type=Path, help="Path to greenfun library root")
+    p.add_argument("case_dir", type=Path, help="Path to SEM case directory containing config.h5")
     p.add_argument("--source", type=float, nargs=3, required=True, metavar=("X", "Y", "Z"))
     p.add_argument("--receiver", type=float, nargs=3, required=True, metavar=("X", "Y", "Z"))
     p.add_argument("--quantity", choices=_QUANTITIES, default="displacement")
@@ -470,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
     source_xyz_m = _as_vector(args.source, "source")
     receiver_xyz_m = _as_vector(args.receiver, "receiver")
     result = compute_reference_result(
-        args.library_root,
+        args.case_dir,
         source_xyz_m,
         receiver_xyz_m,
         args.quantity,

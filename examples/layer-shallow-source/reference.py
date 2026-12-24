@@ -32,7 +32,7 @@ _PROJECT_ROOT = (_SCRIPT_DIR / "../..").resolve()
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from greenfun.index_cache import load_or_rebuild_index  # noqa: E402
+from examples._shared.sem_output import project_green_tensor, read_source_info  # noqa: E402
 
 # Layered model parameters
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -206,23 +206,30 @@ def _ricker(time: npt.NDArray[np.float64], freq: float, delay: float) -> npt.NDA
     return (1.0 - 2.0 * x**2) * np.exp(-(x**2))
 
 
-def _match_saved_receiver(
-    library_root: Path, receiver_xyz_m: npt.NDArray[np.float64], tolerance_m: float
-) -> npt.NDArray[np.float64]:
-    """Find the nearest saved SEM source coordinate to *receiver_xyz_m*."""
-    index = load_or_rebuild_index(library_root)
-    if not index.sources:
-        raise ValueError(f"No saved SEM source coordinates found in {library_root}")
-    saved = np.asarray([e.source_xyz_m for e in index.sources], dtype=np.float64)
-    distances = np.linalg.norm(saved - receiver_xyz_m[None, :], axis=1)
-    nearest_idx = int(np.argmin(distances))
-    nearest_dist = float(distances[nearest_idx])
-    if nearest_dist > tolerance_m:
+def _infer_work_dir(case_dir: Path) -> Path:
+    root = case_dir.resolve()
+    for candidate in (root, root.parent):
+        if (candidate / "config.h5").exists() and (candidate / "model.h5").exists():
+            return candidate
+    raise FileNotFoundError(
+        "Could not infer work directory. Expected config.h5 and model.h5 "
+        f"inside or next to {case_dir}."
+    )
+
+
+def _match_saved_source(
+    work_dir: Path, receiver_xyz_m: npt.NDArray[np.float64], tolerance_m: float
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Read SEM source coordinate and force vector from config.h5."""
+    source_info = read_source_info(work_dir / "config.h5")
+    saved_source = source_info["source_xyz_m"]
+    distance = float(np.linalg.norm(saved_source - receiver_xyz_m))
+    if distance > tolerance_m:
         raise ValueError(
-            f"receiver_xyz {receiver_xyz_m} is {nearest_dist:.3f} m from nearest "
-            f"SEM source coordinate {saved[nearest_idx]}; tolerance is {tolerance_m:.3f} m"
+            f"receiver_xyz {receiver_xyz_m} is {distance:.3f} m from "
+            f"SEM source coordinate {saved_source}; tolerance is {tolerance_m:.3f} m"
         )
-    return saved[nearest_idx].copy()
+    return saved_source.copy(), source_info["force_vector"].copy()
 
 
 def _read_time_and_stf(
@@ -248,9 +255,7 @@ def build_parser() -> argparse.ArgumentParser:
         " observation point, --receiver selects the SEM source run."
     )
     p.add_argument(
-        "library_root",
-        type=Path,
-        help="Green function library root (contains source index / greenfun)",
+        "case_dir", type=Path, help="SEM case directory containing config.h5 and model.h5"
     )
     p.add_argument(
         "--source",
@@ -315,24 +320,17 @@ def _resolve_pyfk_source_xyz(
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    library_root = args.library_root.resolve()
+    work_dir = _infer_work_dir(args.case_dir)
     source_xyz_m = np.asarray(args.source, dtype=np.float64)
     receiver_xyz_m = np.asarray(args.receiver, dtype=np.float64)
 
     # Match the SEM source run and read the output time grid.
-    sem_source_xyz_m = _match_saved_receiver(
-        library_root, receiver_xyz_m, args.receiver_tolerance_m
+    sem_source_xyz_m, force_vector = _match_saved_source(
+        work_dir, receiver_xyz_m, args.receiver_tolerance_m
     )
-    time, output_dt_s, source_values = _read_time_and_stf(library_root.parent)
+    time, output_dt_s, source_values = _read_time_and_stf(work_dir)
 
-    # Place the PyFK source at the matched SEM source location (depth override optional).
     pyfk_source_xyz = _resolve_pyfk_source_xyz(sem_source_xyz_m, args.source_depth_m)
-
-    # Convention: --source = observation point (PyFK receiver),
-    #             SEM source = PyFK source (force location).
-    # PyFK returns the step response (impulse Green tensor).  The SEM stores
-    # displacement convolved with the source time function, so we must apply
-    # the same STF to the PyFK result for a fair comparison.
     greens_step = compute_green_tensor(
         source_xyz_m=pyfk_source_xyz,
         receiver_xyz_m=source_xyz_m,
@@ -346,15 +344,18 @@ def main(argv: list[str] | None = None) -> int:
         for j in range(3):
             full = np.convolve(greens_step[:, i, j], source_values, mode="full") * output_dt_s
             greens_fn[:, i, j] = full[:nt]
+    displacement = project_green_tensor(greens_fn, force_vector)
 
     output: dict[str, npt.NDArray[np.float64]] = {
         "time": time,
         "source_xyz_m": source_xyz_m,
         "receiver_xyz_m": receiver_xyz_m,
         "sem_source_xyz_m": sem_source_xyz_m,
+        "force_vector": force_vector,
         "source_time_function": source_values,
         "step_response": greens_step,
-        "displacement": greens_fn,
+        "displacement_tensor": greens_fn,
+        "displacement": displacement,
     }
 
     if args.ricker_freq is not None:
@@ -365,7 +366,8 @@ def main(argv: list[str] | None = None) -> int:
                 full = np.convolve(greens_fn[:, i, j], wavelet, mode="full") * output_dt_s
                 synth[:, i, j] = full[:nt]
         output["ricker_wavelet"] = wavelet
-        output["synthetic_displacement"] = synth
+        output["synthetic_displacement_tensor"] = synth
+        output["synthetic_displacement"] = project_green_tensor(synth, force_vector)
         print(f"Ricker wavelet: f={args.ricker_freq} Hz, delay={args.ricker_delay} s")
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -375,8 +377,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"receiver (match) : {receiver_xyz_m}")
     print(f"sem_source       : {sem_source_xyz_m}")
     print(f"pyfk_source      : {pyfk_source_xyz}")
+    print(f"force_vector     : {force_vector}")
     print(f"time             : {time.shape}")
-    print(f"displacement     : {greens_fn.shape}")
+    print(f"displacement     : {displacement.shape}")
     return 0
 
 

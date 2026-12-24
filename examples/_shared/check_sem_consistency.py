@@ -86,20 +86,51 @@ def main() -> int:
         stf_time = np.asarray(f["source/stf_t"], dtype=np.float64)
         stf_values = np.asarray(f["source/stf_values"], dtype=np.float64)
         src = {k: _attr_float(f, "source", k) for k in ("x", "y", "z")}
+        has_force_vector = "source/force_vector" in f
+        artifact_force = (
+            np.asarray(f["source/force_vector"], dtype=np.float64).reshape(3)
+            if has_force_vector
+            else None
+        )
         sim = {
             k: _attr_float(f, "simulation", k)
             for k in ("output_dt_s", "solver_dt", "snapshot_stride")
         }
+        if "output/wavefield" in f and int(f["output/wavefield"].attrs.get("enabled", 0)):
+            wf_attrs = f["output/wavefield"].attrs
+            if "dt_s" in wf_attrs:
+                sim["output_dt_s"] = _to_float(
+                    np.asarray(wf_attrs["dt_s"]), "output.wavefield.dt_s"
+                )
+            if "stride" in wf_attrs:
+                sim["snapshot_stride"] = _to_float(
+                    np.asarray(wf_attrs["stride"]), "output.wavefield.stride"
+                )
 
     nsteps_stored = len(stf_values)
 
-    # Source location
+    # Source location and force vector
     results.append(_rtol_match("source.x_m", config.source_x_m, src["x"]))
     results.append(_rtol_match("source.y_m", config.source_y_m, src["y"]))
     results.append(_rtol_match("source.z_m", config.source_z_m, src["z"]))
+    if artifact_force is not None:
+        expected_force = np.asarray(
+            getattr(config, "source_force_vector", [0.0, 0.0, 1.0]), dtype=np.float64
+        ).reshape(3)
+        ok = bool(np.allclose(expected_force, artifact_force, rtol=RTOL, atol=1e-12))
+        results.append(ok)
+        print(
+            f"  [{'PASS' if ok else 'FAIL'}] source.force_vector: "
+            f"config={expected_force.tolist()}, artifact={artifact_force.tolist()}"
+        )
 
     # Time stepping
-    results.append(_rtol_match("output_dt_s", config.output_dt_s, sim["output_dt_s"]))
+    wf_cfg = getattr(config, "wavefield_output", None)
+    if isinstance(wf_cfg, dict) and wf_cfg.get("enabled", False) and "dt_s" in wf_cfg:
+        expected_output_dt = wf_cfg["dt_s"]
+    else:
+        expected_output_dt = config.output_dt_s
+    results.append(_rtol_match("output_dt_s", expected_output_dt, sim["output_dt_s"]))
     try:
         expected_nsteps = math.ceil(config.total_duration_s / sim["solver_dt"])
     except ZeroDivisionError as exc:

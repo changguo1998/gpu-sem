@@ -63,23 +63,25 @@ def test_transfer_error_rejects_amplitude_or_phase_regression():
     assert not phase_result.passed
 
 
-def test_load_receiver_signals_reads_public_record_schema(tmp_path):
-    record_dir = tmp_path / "wavefields" / "y"
+def test_load_receiver_signals_reads_wavefield_map_schema(tmp_path):
+    record_dir = tmp_path / "elastic_output"
     record_dir.mkdir(parents=True)
     coordinates = np.array([[1500.0, 500.0, 500.0], [3000.0, 500.0, 500.0]])
-    cell_node_index = np.array([[0, 1]], dtype=np.int64)
     partition_dir = tmp_path / "partitions"
     partition_dir.mkdir()
     with h5py.File(partition_dir / "partition_0.h5", "w") as partition:
-        recording = partition.create_group("recording")
-        recording.create_dataset("gll_node_ids", data=np.array([10, 11]), compression=None)
-        recording.create_dataset("gll_node_coords", data=coordinates, compression=None)
-        recording.create_dataset("cell_gll_node_index", data=cell_node_index, compression=None)
+        partition.create_group("field/cell").create_dataset(
+            "coords", data=coordinates.reshape(1, 1, 1, 2, 3), compression=None
+        )
+    with h5py.File(record_dir / "wavefield_map_0.h5", "w") as wmap:
+        wmap.attrs.update(n_output_cell=1, source_partition_start=0, source_partition_count=1)
+        wmap.create_dataset(
+            "output_cell_local", data=np.array([0], dtype=np.int32), compression=None
+        )
 
     for step, values in ((0, [1.0, 2.0]), (5, [3.0, 4.0])):
         with h5py.File(record_dir / f"record_0_{step}.h5", "w") as record:
-            record.attrs["source_partition_start"] = 0
-            record.attrs["source_partition_count"] = 1
+            record.attrs["time_s"] = step * 0.008
             displacement = np.zeros((1, 1, 2, 3))
             displacement[0, 0, :, 1] = values
             record.create_dataset("displacement", data=displacement, compression=None)
@@ -92,27 +94,34 @@ def test_load_receiver_signals_reads_public_record_schema(tmp_path):
     np.testing.assert_allclose(signals, [[1.0, 3.0], [2.0, 4.0]])
 
 
-def test_load_receiver_signals_reads_debug_all_cell_schema(tmp_path):
-    record_dir = tmp_path / "wavefields" / "y"
+def test_load_receiver_signals_reads_merged_multi_partition_map(tmp_path):
+    record_dir = tmp_path / "viscoelastic_output"
     record_dir.mkdir(parents=True)
-    coordinates = np.array([[1500.0, 500.0, 500.0], [3000.0, 500.0, 500.0]])
+    coords_p0 = np.array([[1000.0, 500.0, 500.0], [1500.0, 500.0, 500.0]])
+    coords_p1 = np.array([[3000.0, 500.0, 500.0], [3500.0, 500.0, 500.0]])
     partition_dir = tmp_path / "partitions"
     partition_dir.mkdir()
-    with h5py.File(partition_dir / "partition_0.h5", "w") as partition:
-        cell = partition.create_group("field/cell")
-        cell.create_dataset("coords", data=coordinates.reshape(1, 1, 1, 2, 3), compression=None)
+    for rank, coords in ((0, coords_p0), (1, coords_p1)):
+        with h5py.File(partition_dir / f"partition_{rank}.h5", "w") as partition:
+            partition.create_group("field/cell").create_dataset(
+                "coords", data=coords.reshape(1, 1, 1, 2, 3), compression=None
+            )
+    with h5py.File(record_dir / "wavefield_map_0.h5", "w") as wmap:
+        wmap.attrs.update(n_output_cell=2, source_partition_start=0, source_partition_count=2)
+        wmap.create_dataset(
+            "output_cell_local", data=np.array([0, 1], dtype=np.int32), compression=None
+        )
 
-    for step, values in ((0, [1.0, 2.0]), (5, [3.0, 4.0])):
+    for step, vals in ((0, [[0.0, 1.0], [2.0, 0.0]]), (5, [[0.0, 3.0], [4.0, 0.0]])):
         with h5py.File(record_dir / f"record_0_{step}.h5", "w") as record:
-            record.attrs["source_partition_start"] = 0
-            record.attrs["source_partition_count"] = 1
-            record.attrs["cell_scope"] = "all_local_cells"
-            displacement = np.zeros((1, 1, 2, 3))
-            displacement[0, 0, :, 1] = values
+            record.attrs["time_s"] = step * 0.008
+            displacement = np.zeros((1, 2, 2, 3))
+            displacement[0, :, :, 1] = vals
             record.create_dataset("displacement", data=displacement, compression=None)
 
+    targets = np.array([[1500.0, 500.0, 500.0], [3000.0, 500.0, 500.0]])
     times_s, signals = load_receiver_signals(
-        record_dir, receiver_xyz_m=coordinates, component=1, solver_dt_s=0.008
+        record_dir, receiver_xyz_m=targets, component=1, solver_dt_s=0.008
     )
 
     np.testing.assert_allclose(times_s, [0.0, 0.04])

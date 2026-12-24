@@ -188,14 +188,6 @@ int main(int argc, char** argv) {
     for (int64_t i = 0; i < n_cell; ++i)
         cell_fields["PML_flag"][i] = (float)is_pml[i];
 
-    // Try to read tile_index from model.h5 (optional)
-    if (dataset_exists(fm.id(), "field/cell/tile_index")) {
-        cell_fields["Tile_Index"].assign(n_cell, -1.0f);
-        auto tile_raw = read_int64_1d(fm.id(), "field/cell/tile_index");
-        for (size_t i = 0; i < tile_raw.size() && i < (size_t)n_cell; ++i)
-            cell_fields["Tile_Index"][i] = (float)tile_raw[i];
-    }
-
     // ── Point fields & GLL detail ────────────────────────────────
     std::map<std::string, std::vector<float>> point_fields;
     std::vector<float> vertex_coords_out = vtx_coords;

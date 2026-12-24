@@ -11,6 +11,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 EXAMPLE_DIR="${SCRIPT_DIR}"
+PROJECT_BIN="${GF_BIN_DIR:-${PROJECT_DIR}/bin}"
 
 # Source project env (Python venv + Spack MPI/Eigen/HDF5)
 source "${PROJECT_DIR}/scripts/env.sh"
@@ -29,15 +30,15 @@ MPIRUN="${MPIRUN:-mpirun}"
 #   SOLVER="${PROJECT_DIR}/bin/gf_solver_viscoelastic_cuda" # visco CUDA (GPU buggy, see AGENTS.md)
 #   SOLVER="${PROJECT_DIR}/bin/gf_solver_viscoelastic_mpi"  # visco CPU+MPI (default)
 # This example selects gf_solver_elastic_mpi in forward.sh (valid on Q→∞).
-SOLVER="${SOLVER:-${PROJECT_DIR}/bin/gf_solver_viscoelastic_mpi}"
+SOLVER="${SOLVER:-${PROJECT_BIN}/gf_solver_elastic_mpi}"
 if [ ! -x "${SOLVER}" ]; then
     echo "ERROR: solver not found at ${SOLVER}"
     echo "       Build with: cd ${PROJECT_DIR}/build && cmake --build . --target gf_solver_viscoelastic_mpi"
     return 1 2>/dev/null || exit 1
 fi
 
-# Make C++ tool binaries (gf_model2vtk, gf_postprocess, ...) available by name
-export PATH="${PROJECT_DIR}/bin:${PATH}"
+# Make C++ tool binaries (gf_model2vtk, gf_wavefield2vtk, ...) available by name
+export PATH="${PROJECT_BIN}:${PATH}"
 
-export PROJECT_DIR EXAMPLE_DIR N_RANKS MPIRUN SOLVER
+export PROJECT_DIR PROJECT_BIN EXAMPLE_DIR N_RANKS MPIRUN SOLVER
 echo "Environment ready: N_RANKS=${N_RANKS}, MPIRUN=${MPIRUN}, SOLVER=${SOLVER}"

@@ -63,9 +63,6 @@ restart_dt_s = {CHECKPOINT_TIME_S:.12f}
 
 snapshot_precision = "float64"
 storage_limit_gb = 10.0
-record_depth_max_m = 6000.0
-tilex_elements = [2]
-tiley_elements = [2]
 n_ranks = 2
 
 pml_thickness = {{

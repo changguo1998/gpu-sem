@@ -42,9 +42,6 @@ restart_dt_s = 0.5
 # ── I/O ───
 snapshot_precision = "float32"
 storage_limit_gb = 20.0
-record_depth_max_m = 18000.0  # record ALL vertices
-tilex_elements = [2, 2, 2, 2]  # sums to 8 = nx - pml_xmin - pml_xmax
-tiley_elements = [2, 2, 2, 2]  # sums to 8 = ny - pml_ymin - pml_ymax
 
 # ── Parallelism ───
 n_ranks = 16
@@ -67,6 +64,15 @@ pml_thickness = {
 source_x_m = 9500.0
 source_y_m = 9500.0
 source_z_m = 9500.0
+source_force_vector = [0.6, 0.3, 0.7]
+
+wavefield_output = {
+    "enabled": True,
+    "fields": ["displacement", "strain"],
+    "dt_s": output_dt_s,
+    "precision": snapshot_precision,
+    "include_pml": False,
+}
 
 source_force_amplitude_n = 1.0e20
 f0_for_pml_hz = 1.0

@@ -35,7 +35,6 @@ from tools.gmsh_to_hdf5 import extract_topology, write_topology
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SLS_DIR = Path(__file__).resolve().parent
-ARCHIVE_DIR = PROJECT_ROOT / "results" / "forward-baseline"
 REFERENCE_PYTHON = PROJECT_ROOT / "reference_solvers" / ".venv" / "bin" / "python"
 DEFAULT_SOLVER_CUDA = PROJECT_ROOT / "bin-debug" / "gf_solver_viscoelastic_cuda"
 DEFAULT_SOLVER_MPI = PROJECT_ROOT / "bin-debug" / "gf_solver_viscoelastic_mpi"
@@ -141,16 +140,21 @@ cfl_safety = {cfl_safety!r}
 log_stride = 100
 restart_dt_s = 0.0
 storage_limit_gb = 400.0
-record_depth_max_m = {lz_m!r}
 n_ranks = {n_ranks}
 source_x_m = {source_xyz_m[0]!r}
 source_y_m = {source_xyz_m[1]!r}
 source_z_m = {source_xyz_m[2]!r}
+source_force_vector = [1.0, 0.0, 0.0]
 source_force_amplitude_n = 1.0e18
 f0_for_pml_hz = 1.0
 snapshot_precision = "float32"
-tilex_elements = [{nx_elements - 2 * pml_layers}]
-tiley_elements = [{ny_elements - 2 * pml_layers}]
+wavefield_output = {{
+    "enabled": True,
+    "fields": ["displacement"],
+    "dt_s": {output_dt_s!r},
+    "precision": "float32",
+    "include_pml": True,
+}}
 pml_thickness = dict(
     xmin={pml_layers}, xmax={pml_layers},
     ymin={pml_layers}, ymax={pml_layers},
@@ -173,7 +177,6 @@ attenuation_reference_frequency_hz = 1.0
 def _extract_traces(
     work_dir: Path,
     *,
-    direction: str,
     n_ranks: int,
     target_offsets_m: np.ndarray,
     expected_frames: int,
@@ -234,7 +237,7 @@ def _extract_traces(
             continue
         cell_ids, inverse = np.unique(local // 125, return_inverse=True)
         for frame_index, step in enumerate(steps):
-            rec_path = work_dir / "wavefields" / direction / f"record_{rank_index}_{step}.h5"
+            rec_path = work_dir / "output" / f"record_{rank_index}_{step}.h5"
             with h5py.File(rec_path, "r") as record:
                 displacement[frame_index, mask] = np.asarray(
                     record["displacement"][0, cell_ids, :, :], dtype=np.float64
@@ -267,7 +270,7 @@ def _run_fullspace_case(spec: dict[str, object], cache_dir: Path) -> dict[str, n
     with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{name}_") as work_str:
         work_dir = Path(work_str)
         (work_dir / "log").mkdir(parents=True)
-        (work_dir / "wavefields" / "x").mkdir(parents=True)
+        (work_dir / "output").mkdir(parents=True)
         nx_elements = int(spec["nx"])
         ny_elements = int(spec["ny"])
         nz_elements = int(spec["nz"])
@@ -315,13 +318,12 @@ def _run_fullspace_case(spec: dict[str, object], cache_dir: Path) -> dict[str, n
             text=True,
         )
         if use_mpi:
-            cmd = ["mpirun", "-n", str(n_ranks), str(DEFAULT_SOLVER_MPI), "--direction", "x"]
+            cmd = ["mpirun", "-n", str(n_ranks), str(DEFAULT_SOLVER_MPI), "--output-dir", "output"]
         else:
-            cmd = [str(DEFAULT_SOLVER_CUDA), "--direction", "x"]
+            cmd = [str(DEFAULT_SOLVER_CUDA), "--output-dir", "output"]
         subprocess.run(cmd, cwd=work_dir, check=True, capture_output=True, text=True)
         data = _extract_traces(
             work_dir,
-            direction="x",
             n_ranks=n_ranks,
             target_offsets_m=np.asarray(spec["offsets"], dtype=np.float64),
             expected_frames=120,
@@ -432,16 +434,21 @@ log_stride = 100
 restart_dt_s = 0.0
 snapshot_precision = "float32"
 storage_limit_gb = 200.0
-record_depth_max_m = 2000.0
-tilex_elements = [{nx_new - 10}]
-tiley_elements = [{ny_new - 10}]
 n_ranks = 16
 pml_thickness = {{"xmin": 5, "xmax": 5, "ymin": 5, "ymax": 5, "zmin": 0, "zmax": 5}}
 source_x_m = {new_source[0]!r}
 source_y_m = {new_source[1]!r}
 source_z_m = {new_source[2]!r}
+source_force_vector = [0.0, 0.0, 1.0]
 source_force_amplitude_n = 1.0e20
 f0_for_pml_hz = 1.0
+wavefield_output = {{
+    "enabled": True,
+    "fields": ["displacement"],
+    "dt_s": 0.01,
+    "precision": "float32",
+    "include_pml": True,
+}}
 def stf_func(t_s):
     phase = np.pi * 1.0 * (t_s - 1.0)
     return source_force_amplitude_n * (1.0 - 2.0 * phase**2) * np.exp(-(phase**2))
@@ -461,7 +468,7 @@ attenuation_reference_frequency_hz = 1.0
     with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{name}_") as work_str:
         work_dir = Path(work_str)
         (work_dir / "log").mkdir(parents=True)
-        (work_dir / "wavefields" / "z").mkdir(parents=True)
+        (work_dir / "output").mkdir(parents=True)
         (work_dir / "config.py").write_text(config_text.lstrip(), encoding="utf-8")
         _write_rectilinear_topology(work_dir / "model.h5", x_coords, y_coords, z_coords)
         env = os.environ.copy()
@@ -483,19 +490,14 @@ attenuation_reference_frequency_hz = 1.0
             text=True,
         )
         subprocess.run(
-            [str(DEFAULT_SOLVER_CUDA), "--direction", "z"],
+            [str(DEFAULT_SOLVER_CUDA), "--output-dir", "output"],
             cwd=work_dir,
             check=True,
             capture_output=True,
             text=True,
         )
         data = _extract_traces(
-            work_dir,
-            direction="z",
-            n_ranks=16,
-            target_offsets_m=orig_offsets,
-            expected_frames=250,
-            use_mpi=False,
+            work_dir, n_ranks=16, target_offsets_m=orig_offsets, expected_frames=250, use_mpi=False
         )
     cache_dir.mkdir(parents=True, exist_ok=True)
     np.savez(cache_path, **data)

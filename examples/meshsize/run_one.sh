@@ -1,19 +1,17 @@
 #!/bin/bash
-# run_one.sh <grid> <ranks> <cap_gb> — run ONE meshsize case in the foreground.
-# compare.sh (with POSTPROCESS_RANKS / GF_MEM_LIMIT_GB), peak RSS sampler,
+# run_one.sh <grid> <cap_gb> — run ONE meshsize case in the foreground.
+# compare.sh (with GF_SKIP_STAGE6=1 / GF_MEM_LIMIT_GB), peak RSS sampler,
 # then the fixed-receiver analytical comparison. Logs go to results/.
-# Usage: bash run_one.sh 18 12 64
+# Usage: bash run_one.sh 18 64
 set -u
 g="$1"
-RANKS="$2"
-CAP_GB="$3"
+CAP_GB="${2:-64}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$HERE/fullspace$g"
 
-echo "======== fullspace$g pipeline (ranks=$RANKS cap=${CAP_GB}G) ========"
-rm -f wavefields/x/record_*.h5 wavefields/y/record_*.h5 wavefields/z/record_*.h5 2>/dev/null
-rm -rf wavefields/tile_indexes
-POSTPROCESS_RANKS=$RANKS GF_SKIP_STAGE6=1 GF_MEM_LIMIT_GB=$CAP_GB bash compare.sh \
+echo "======== fullspace$g pipeline (cap=${CAP_GB}G) ========"
+rm -rf output
+GF_SKIP_STAGE6=1 GF_MEM_LIMIT_GB=$CAP_GB bash compare.sh \
 	>../results/compare.$g.log 2>&1 &
 CPID=$!
 
@@ -53,16 +51,15 @@ PYEOF
 wait "$CPID"
 RC=$?
 
-# Tile-coverage guard: refuse stage6 on a partial tile set (postprocess OOM).
-N_TILES=$(ls "$HERE/fullspace$g/greenfun"/tile_*.h5 2>/dev/null | wc -l)
-if [ "$N_TILES" -ne 16 ]; then
-	echo "ABORT: only $N_TILES/16 tiles written for grid $g — refusing stage6 (postprocess likely OOM-capped)"
+n_records=$(find "$HERE/fullspace$g/output" -maxdepth 1 -type f -name 'record_0_*.h5' 2>/dev/null | wc -l)
+if [ "$n_records" -lt 1 ]; then
+	echo "ABORT: no record_0_*.h5 written for grid $g — refusing analytical compare"
 	exit 1
 fi
 
 cd "$HERE"
 "$HERE/../../.venv/bin/python" "$HERE/../../examples/_shared/analytical_compare.py" \
-	"fullspace$g/greenfun/" --fullspace --fixed-receivers "$HERE/receivers_fixed.npy" \
+	"fullspace$g/output/" --fullspace --fixed-receivers "$HERE/receivers_fixed.npy" \
 	>"$HERE/results/stage6_fixed.$g.log" 2>&1
 RC2=$?
 

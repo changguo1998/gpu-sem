@@ -27,14 +27,6 @@
 namespace gf {
 namespace {
 
-struct RecordingData {
-    std::vector<int64_t> global_cell_ids;
-    std::vector<int32_t> local_cell_indices;
-    std::vector<int64_t> gll_node_ids;
-    std::vector<double> gll_node_coords;
-    std::vector<int32_t> cell_gll_node_index;
-};
-
 struct RankPartition {
     std::vector<int64_t> local_cell_ids;
     std::vector<int64_t> ghost_cell_ids;
@@ -43,7 +35,6 @@ struct RankPartition {
     std::vector<int32_t> local_cell2global_node;
     int n_rank_node = 0;
     std::map<int, std::vector<int32_t>> exchange_dofs;
-    RecordingData recording;
 };
 
 void fail(const std::string& message) {
@@ -70,27 +61,6 @@ void write_int_attribute(hid_t location, const char* name, int value) {
     hid_t attribute = H5Acreate2(location, name, H5T_NATIVE_INT, space, H5P_DEFAULT, H5P_DEFAULT);
     H5Awrite(attribute, H5T_NATIVE_INT, &value);
     H5Aclose(attribute);
-    H5Sclose(space);
-}
-
-void write_double_attribute(hid_t location, const char* name, double value) {
-    hid_t space = H5Screate(H5S_SCALAR);
-    hid_t attribute =
-        H5Acreate2(location, name, H5T_NATIVE_DOUBLE, space, H5P_DEFAULT, H5P_DEFAULT);
-    H5Awrite(attribute, H5T_NATIVE_DOUBLE, &value);
-    H5Aclose(attribute);
-    H5Sclose(space);
-}
-
-void write_string_attribute(hid_t location, const char* name, const char* value) {
-    hid_t space = H5Screate(H5S_SCALAR);
-    hid_t type = H5Tcopy(H5T_C_S1);
-    H5Tset_size(type, std::strlen(value) + 1);
-    H5Tset_strpad(type, H5T_STR_NULLTERM);
-    hid_t attribute = H5Acreate2(location, name, type, space, H5P_DEFAULT, H5P_DEFAULT);
-    H5Awrite(attribute, type, value);
-    H5Aclose(attribute);
-    H5Tclose(type);
     H5Sclose(space);
 }
 
@@ -285,126 +255,6 @@ void build_rank_nodes(std::vector<RankPartition>& ranks, const std::vector<int32
     }
 }
 
-double snap_record_depth(const std::vector<double>& coordinates, int n_cell, int nodes_per_cell,
-                         double zmin, double zmax, double requested_depth) {
-    if (requested_depth <= 0.0)
-        return 0.0;
-    std::vector<double> face_levels;
-    face_levels.reserve(n_cell * 2);
-    for (int cell = 0; cell < n_cell; ++cell) {
-        double cell_zmin = std::numeric_limits<double>::max();
-        double cell_zmax = std::numeric_limits<double>::lowest();
-        for (int node = 0; node < nodes_per_cell; ++node) {
-            double z = coordinates[(cell * nodes_per_cell + node) * 3 + 2];
-            cell_zmin = std::min(cell_zmin, z);
-            cell_zmax = std::max(cell_zmax, z);
-        }
-        if (cell_zmin >= zmin && cell_zmin <= zmax)
-            face_levels.push_back(cell_zmin);
-        if (cell_zmax >= zmin && cell_zmax <= zmax)
-            face_levels.push_back(cell_zmax);
-    }
-    std::sort(face_levels.begin(), face_levels.end());
-    face_levels.erase(std::unique(face_levels.begin(), face_levels.end()), face_levels.end());
-    double target_z = zmin + requested_depth;
-    auto level = std::lower_bound(face_levels.begin(), face_levels.end(), target_z);
-    return level == face_levels.end() ? zmax - zmin : *level - zmin;
-}
-
-/// Build per-rank recording maps from non-PML cells above the snapped depth.
-void build_recording_maps(std::vector<RankPartition>& ranks,
-                          const std::vector<int32_t>& global_nodes,
-                          const std::vector<double>& coordinates,
-                          const std::vector<int64_t>& is_pml, int nodes_per_cell, double zmin,
-                          double actual_depth) {
-    if (actual_depth <= 0.0)
-        return;
-    double target_z = zmin + actual_depth;
-    for (auto& rank : ranks) {
-        std::set<int64_t> unique_node_ids;
-        for (size_t local_cell = 0; local_cell < rank.local_cell_ids.size(); ++local_cell) {
-            int64_t global_cell = rank.local_cell_ids[local_cell];
-            if (is_pml[global_cell] != 0)
-                continue;
-            double centroid_z = 0.0;
-            for (int node = 0; node < nodes_per_cell; ++node)
-                centroid_z += coordinates[(global_cell * nodes_per_cell + node) * 3 + 2];
-            centroid_z /= nodes_per_cell;
-            if (centroid_z <= target_z + 1.0e-12) {
-                rank.recording.global_cell_ids.push_back(global_cell);
-                rank.recording.local_cell_indices.push_back(static_cast<int32_t>(local_cell));
-                const int32_t* cell_nodes = global_nodes.data() + global_cell * nodes_per_cell;
-                unique_node_ids.insert(cell_nodes, cell_nodes + nodes_per_cell);
-            }
-        }
-
-        rank.recording.gll_node_ids.assign(unique_node_ids.begin(), unique_node_ids.end());
-        std::unordered_map<int64_t, int32_t> node_to_recording_index;
-        for (size_t index = 0; index < rank.recording.gll_node_ids.size(); ++index)
-            node_to_recording_index[rank.recording.gll_node_ids[index]] =
-                static_cast<int32_t>(index);
-        rank.recording.gll_node_coords.assign(rank.recording.gll_node_ids.size() * 3,
-                                              std::numeric_limits<double>::quiet_NaN());
-
-        for (int64_t global_cell : rank.recording.global_cell_ids) {
-            const int32_t* cell_nodes = global_nodes.data() + global_cell * nodes_per_cell;
-            for (int node = 0; node < nodes_per_cell; ++node) {
-                int32_t recording_index = node_to_recording_index[cell_nodes[node]];
-                rank.recording.cell_gll_node_index.push_back(recording_index);
-                double* destination = rank.recording.gll_node_coords.data() + recording_index * 3;
-                if (std::isnan(destination[0])) {
-                    const double* source =
-                        coordinates.data() + (global_cell * nodes_per_cell + node) * 3;
-                    std::copy(source, source + 3, destination);
-                }
-            }
-        }
-    }
-}
-
-std::vector<int64_t> compute_tile_index(const Config& cfg, int n_cell, double zmin, double zmax,
-                                        double actual_depth) {
-    std::vector<int64_t> tile_index(n_cell, -1);
-    if (cfg.tilex_elements.empty() || cfg.tiley_elements.empty() || cfg.nx_elements <= 0 ||
-        cfg.ny_elements <= 0)
-        return tile_index;
-    int xy_elements = cfg.nx_elements * cfg.ny_elements;
-    if (n_cell % xy_elements != 0)
-        fail("n_cell is not divisible by nx_elements * ny_elements");
-    int nz_elements = n_cell / xy_elements;
-    double element_depth = (zmax - zmin) / nz_elements;
-
-    std::vector<int> tilex_boundaries(1, 0), tiley_boundaries(1, 0);
-    for (int width : cfg.tilex_elements)
-        tilex_boundaries.push_back(tilex_boundaries.back() + width);
-    for (int width : cfg.tiley_elements)
-        tiley_boundaries.push_back(tiley_boundaries.back() + width);
-
-    for (int cell = 0; cell < n_cell; ++cell) {
-        int x = cell % cfg.nx_elements;
-        int y = (cell / cfg.nx_elements) % cfg.ny_elements;
-        int z = cell / xy_elements;
-        int interior_x = x - cfg.pml_xmin;
-        int interior_y = y - cfg.pml_ymin;
-        if (interior_x < 0 || interior_y < 0 ||
-            interior_x >= cfg.nx_elements - cfg.pml_xmin - cfg.pml_xmax ||
-            interior_y >= cfg.ny_elements - cfg.pml_ymin - cfg.pml_ymax)
-            continue;
-        if (actual_depth > 0.0 && zmin + (z + 0.5) * element_depth > zmin + actual_depth)
-            continue;
-        auto tile_x =
-            std::upper_bound(tilex_boundaries.begin(), tilex_boundaries.end(), interior_x);
-        auto tile_y =
-            std::upper_bound(tiley_boundaries.begin(), tiley_boundaries.end(), interior_y);
-        int x_index = static_cast<int>(tile_x - tilex_boundaries.begin()) - 1;
-        int y_index = static_cast<int>(tile_y - tiley_boundaries.begin()) - 1;
-        if (x_index >= 0 && x_index < static_cast<int>(cfg.tilex_elements.size()) &&
-            y_index >= 0 && y_index < static_cast<int>(cfg.tiley_elements.size()))
-            tile_index[cell] = y_index * cfg.tilex_elements.size() + x_index;
-    }
-    return tile_index;
-}
-
 void expose_field_cell_group(hid_t model_file) {
     delete_link_if_present(model_file, "field/cell");
     if (H5Lcreate_hard(model_file, "/field/element", model_file, "/field/cell", H5P_DEFAULT,
@@ -412,34 +262,9 @@ void expose_field_cell_group(hid_t model_file) {
         fail("cannot create /field/cell hard link");
 }
 
-void write_recording_group(hid_t partition_file, const RecordingData& recording,
-                           double requested_depth, double actual_depth) {
-    if (recording.gll_node_ids.empty())
-        return;
-    hid_t group = create_group(partition_file, "recording");
-    write_string_attribute(group, "basis", "gll");
-    write_double_attribute(group, "record_depth_max_m", requested_depth);
-    write_double_attribute(group, "record_depth_actual_m", actual_depth);
-    write_int_attribute(group, "excludes_pml", 1);
-    write_int_attribute(group, "n_unique_gll", static_cast<int>(recording.gll_node_ids.size()));
-    write_int_attribute(group, "n_rec_cell", static_cast<int>(recording.global_cell_ids.size()));
-    write_vector(group, "gll_node_ids", recording.gll_node_ids, H5T_NATIVE_INT64,
-                 {recording.gll_node_ids.size()});
-    write_vector(group, "gll_node_coords", recording.gll_node_coords, H5T_NATIVE_DOUBLE,
-                 {recording.gll_node_ids.size(), 3});
-    write_vector(group, "rec_cell_local", recording.local_cell_indices, H5T_NATIVE_INT32,
-                 {recording.local_cell_indices.size()});
-    write_vector(group, "rec_cell_global_ids", recording.global_cell_ids, H5T_NATIVE_INT64,
-                 {recording.global_cell_ids.size()});
-    write_vector(group, "cell_gll_node_index", recording.cell_gll_node_index, H5T_NATIVE_INT32,
-                 {recording.cell_gll_node_index.size()});
-    H5Gclose(group);
-}
-
 void write_one_partition(hid_t model_file, const std::filesystem::path& path,
                          const RankPartition& rank, const std::vector<int32_t>& element_to_rank,
-                         const std::vector<int64_t>& tile_index, int n_ranks, int ngll,
-                         double requested_depth, double actual_depth) {
+                         int n_ranks, int ngll) {
     hid_t partition_file = H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
     if (partition_file < 0)
         fail("cannot create partition file: " + path.string());
@@ -474,11 +299,6 @@ void write_one_partition(hid_t model_file, const std::filesystem::path& path,
                               rank.local_cell_ids, false);
     }
 
-    std::vector<int64_t> local_tiles;
-    local_tiles.reserve(rank.local_cell_ids.size());
-    for (int64_t cell : rank.local_cell_ids)
-        local_tiles.push_back(tile_index[cell]);
-    write_vector(field_cell, "tile_index", local_tiles, H5T_NATIVE_INT64, {local_tiles.size()});
     write_vector(field_cell, "local_cell2rank_node", rank.local_cell2rank_node, H5T_NATIVE_INT32,
                  {rank.local_cell_ids.size(), static_cast<hsize_t>(ngll),
                   static_cast<hsize_t>(ngll), static_cast<hsize_t>(ngll)});
@@ -520,15 +340,13 @@ void write_one_partition(hid_t model_file, const std::filesystem::path& path,
         H5Gclose(exchange_group);
     }
     H5Gclose(partition_group);
-
-    write_recording_group(partition_file, rank.recording, requested_depth, actual_depth);
     H5Fclose(partition_file);
 }
 
 }  // namespace
 
-double write_partition_files(const char* model_path, const Config& cfg,
-                             const std::vector<int32_t>& element_to_rank) {
+void write_partition_files(const char* model_path, const Config& cfg,
+                           const std::vector<int32_t>& element_to_rank) {
     GF_PREPROCESS_DEBUG_LOG("=== Writing solver partitions ===\n");
     hid_t model_file = h5::open_or_fail(model_path, H5F_ACC_RDWR);
     std::vector<hsize_t> coordinate_dimensions = h5::get_dims(model_file, "field/element/coords");
@@ -545,35 +363,12 @@ double write_partition_files(const char* model_path, const Config& cfg,
     std::vector<int64_t> cell_to_surface = h5::read_int64(model_file, "topology/cell_to_surface");
     std::vector<hsize_t> surface_dimensions = h5::get_dims(model_file, "topology/cell_to_surface");
     std::vector<int32_t> global_nodes = read_global_node_ids(model_file);
-    std::vector<double> coordinates = h5::read_double(model_file, "field/element/coords");
-    std::vector<int64_t> is_pml = h5::read_int64(model_file, "field/element/is_pml");
-
-    double zmin = 0.0, zmax = 0.0;
-    hid_t domain_group = H5Gopen2(model_file, "domain", H5P_DEFAULT);
-    if (domain_group < 0)
-        fail("model.h5 is missing /domain");
-    for (const auto& [name, destination] :
-         std::array<std::pair<const char*, double*>, 2>{{{"zmin", &zmin}, {"zmax", &zmax}}}) {
-        hid_t attribute = H5Aopen(domain_group, name, H5P_DEFAULT);
-        if (attribute < 0)
-            fail(std::string("missing /domain attribute: ") + name);
-        H5Aread(attribute, H5T_NATIVE_DOUBLE, destination);
-        H5Aclose(attribute);
-    }
-    H5Gclose(domain_group);
 
     std::vector<RankPartition> ranks =
         build_rank_elements(cell_to_surface, n_cell, static_cast<int>(surface_dimensions[1]),
                             element_to_rank, cfg.n_ranks);
     build_rank_nodes(ranks, global_nodes, n_cell, nodes_per_cell, element_to_rank);
-    double actual_depth =
-        snap_record_depth(coordinates, n_cell, nodes_per_cell, zmin, zmax, cfg.record_depth_max_m);
-    build_recording_maps(ranks, global_nodes, coordinates, is_pml, nodes_per_cell, zmin,
-                         actual_depth);
-    std::vector<int64_t> tile_index = compute_tile_index(cfg, n_cell, zmin, zmax, actual_depth);
 
-    h5::write_int64(model_file, "field/element/tile_index", tile_index,
-                    {static_cast<hsize_t>(n_cell)});
     h5::write_int32(model_file, "field/element/global_cell2global_node", global_nodes,
                     {static_cast<hsize_t>(n_cell), static_cast<hsize_t>(ngll),
                      static_cast<hsize_t>(ngll), static_cast<hsize_t>(ngll)});
@@ -602,15 +397,13 @@ double write_partition_files(const char* model_path, const Config& cfg,
             fail("METIS produced an empty rank " + std::to_string(rank));
         std::filesystem::path partition_path =
             partition_directory / ("partition_" + std::to_string(rank) + ".h5");
-        write_one_partition(model_file, partition_path, ranks[rank], element_to_rank, tile_index,
-                            cfg.n_ranks, ngll, cfg.record_depth_max_m, actual_depth);
-        GF_PREPROCESS_DEBUG_LOG("  rank %d: %zu cells, %d nodes, %zu recording cells\n", rank,
-                                ranks[rank].local_cell_ids.size(), ranks[rank].n_rank_node,
-                                ranks[rank].recording.global_cell_ids.size());
+        write_one_partition(model_file, partition_path, ranks[rank], element_to_rank, cfg.n_ranks,
+                            ngll);
+        GF_PREPROCESS_DEBUG_LOG("  rank %d: %zu cells, %d nodes\n", rank,
+                                ranks[rank].local_cell_ids.size(), ranks[rank].n_rank_node);
     }
 
     H5Fclose(model_file);
-    return actual_depth;
 }
 
 }  // namespace gf

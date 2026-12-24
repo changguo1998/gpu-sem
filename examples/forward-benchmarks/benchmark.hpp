@@ -33,9 +33,6 @@ inline Config box(const char* title, int nx, int ny, int nz, double spacing_m, b
     config.pml_ymin = config.pml_ymax = 5;
     config.pml_zmin = free_top ? 0 : 5;
     config.pml_zmax = 5;
-    config.tilex_elements = {nx - 10};
-    config.tiley_elements = {ny - 10};
-    config.record_depth_max_m = config.lz_m;
     config.source_force_amplitude_n = amplitude_n;
     config.f0_for_pml_hz = 1.0;
     config.total_duration_s = 6.0;
@@ -43,6 +40,11 @@ inline Config box(const char* title, int nx, int ny, int nz, double spacing_m, b
     config.restart_dt_s = 0.0;
     config.storage_limit_gb = 320.0;
     config.n_ranks = 8;
+    config.wavefield_output.enabled = true;
+    config.wavefield_output.fields = {"displacement", "velocity"};
+    config.wavefield_output.dt_s = config.output_dt_s;
+    config.wavefield_output.precision = "float32";
+    config.wavefield_output.include_pml = false;
     return config;
 }
 

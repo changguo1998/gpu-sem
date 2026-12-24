@@ -132,22 +132,6 @@ struct RankData {
         std::vector<int> recv_dof_indices;  // local DOF indices to receive into (ghost DOFs)
     };
     std::vector<ExchangePattern> exchange_patterns;
-
-    // Recording map (from /recording/ in partition file)
-    // Maps recording-region GLL nodes to cells for full-wavefield extraction.
-    // Strain is element-local (per-cell); displacement/velocity/acceleration
-    // are global DOF (deduplicated by gll_node_ids).
-    struct RecordingMap {
-        bool has_recording = false;  // true if /recording/ group exists
-        // GLL node data (global, deduplicated across cells)
-        std::vector<int64_t> gll_node_ids;      // [n_unique_gll] global GLL node IDs
-        std::vector<gf::Real> gll_node_coords;  // [n_unique_gll * 3] physical coordinates
-        // Cell data (element-local strain extraction + GLL interpolation)
-        std::vector<int32_t> rec_cell_local;       // [n_rec_cell] local cell index
-        std::vector<int32_t> cell_gll_node_index;  // [n_rec_cell * n_node] index into gll_node_ids
-        std::vector<int64_t> rec_cell_global;      // [n_rec_cell] global cell index in model.h5
-    };
-    RecordingMap recording;
 };
 
 // --- Time stepping ---
@@ -178,13 +162,9 @@ struct ConfigData {
     double ymin = 0.0, ymax = 0.0;
     double zmin = 0.0, zmax = 0.0;
 
-    // Recording / restart
-    double record_depth_max_m = 0.0;
-    double record_depth_actual_m = 0.0;
+    // Mesh / PML / restart
     int nx_elements = 0, ny_elements = 0, nz_elements = 0;
     int pml_xmin = 0, pml_xmax = 0, pml_ymin = 0, pml_ymax = 0, pml_zmin = 0, pml_zmax = 0;
-    std::vector<int> tilex_elements;
-    std::vector<int> tiley_elements;
     int log_stride = 1;         // Progress-report interval (steps)
     double restart_dt_s = 0.0;  // 0 = no restart
     int restart_stride = 0;     // 0 = no restart

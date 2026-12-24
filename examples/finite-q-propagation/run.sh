@@ -22,26 +22,27 @@ if [ "${BACKEND}" != "cpu" ] && [ "${BACKEND}" != "cuda" ]; then
 fi
 
 cd "${CASE_DIR}"
-rm -rf model.h5 config.h5 partitions log wavefields elastic_wavefields viscoelastic_wavefields
+rm -rf model.h5 config.h5 partitions log output elastic_output viscoelastic_output
 PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" mesh_gen.py
 PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" -m preprocess
 
 run_solver() {
 	local physics="$1"
+	local out_dir="$2"
+	rm -rf "${out_dir}"
+	mkdir -p "${out_dir}"
 	if [ "${BACKEND}" = "cuda" ]; then
-		"${BIN_DIR}/gf_solver_${physics}_cuda" --direction y
+		"${BIN_DIR}/gf_solver_${physics}_cuda" --output-dir "${out_dir}"
 	else
-		mpirun -n 2 "${BIN_DIR}/gf_solver_${physics}_mpi" --direction y
+		mpirun -n 2 "${BIN_DIR}/gf_solver_${physics}_mpi" --output-dir "${out_dir}"
 	fi
 }
 
 echo "=== Elastic baseline (${BACKEND}) ==="
-run_solver elastic
-mv wavefields elastic_wavefields
+run_solver elastic elastic_output
 
 echo "=== Finite-Q SLS (${BACKEND}) ==="
-run_solver viscoelastic
-mv wavefields viscoelastic_wavefields
+run_solver viscoelastic viscoelastic_output
 
 echo "=== Analytical attenuation and dispersion ==="
 "${PROJECT_ROOT}/.venv/bin/python" \

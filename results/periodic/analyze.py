@@ -85,7 +85,7 @@ def analyze(root, log):
     errors, modes, energies = [], [], []
     for step in range(0, settings["nsteps"], settings["snapshot_stride"]):
         time = step * interval
-        path = root / "wavefields" / "xy"[component] / f"record_0_{step}.h5"
+        path = root / "output" / f"record_0_{step}.h5"
         with h5py.File(path) as snapshot:
             metrics, coefficient, leakage, kinetic, potential = frame(
                 snapshot,

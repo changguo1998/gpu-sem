@@ -18,18 +18,18 @@ if [ ! -x "${PYFK_PYTHON}" ]; then
 	exit 1
 fi
 
-# ── Stage L1: SEM pipeline — mesh → preprocess → forward → postprocess ───
+# ── Stage L1: SEM pipeline — mesh → preprocess → forward ───
 echo ""
-echo "=== Stage L1: SEM Green's functions ==="
+echo "=== Stage L1: SEM forward simulation ==="
 cd "${WORK_DIR}"
-source "${SCRIPT_DIR}/postprocess.sh"
+source "${SCRIPT_DIR}/forward.sh"
 
 # ── Stage L2: PyFK layered reference ───
 echo ""
 echo "=== Stage L2: PyFK layered reference ==="
 cd "${WORK_DIR}"
 "${PYFK_PYTHON}" "${WORK_DIR}/reference.py" \
-	"${WORK_DIR}/greenfun" \
+	"${WORK_DIR}" \
 	--source 5778 5278 0 \
 	--receiver 5278 5278 278 \
 	--output "${WORK_DIR}/layer_reference.npz"
@@ -39,7 +39,7 @@ echo ""
 echo "=== Stage L3: Compare with SEM ==="
 cd "${WORK_DIR}"
 "${MEMLIMIT}" 60 -- python "${SCRIPT_DIR}/compare.py" \
-	"${WORK_DIR}/greenfun" \
+	"${WORK_DIR}/output" \
 	--source 5778 5278 0 \
 	--receiver 5278 5278 278 \
 	--reference "${WORK_DIR}/layer_reference.npz" \

@@ -686,8 +686,6 @@ def _build_mesh_and_write_inputs(
             ny_elements=ny_elements,
             nz_elements=nz_elements,
         )
-        simulation.create_dataset("tilex_elements", data=[nx_elements], compression=None)
-        simulation.create_dataset("tiley_elements", data=[ny_elements], compression=None)
         output_grp = config_file.create_group("output")
         wf_grp = output_grp.create_group("wavefield")
         wf_grp.attrs.update(

@@ -23,9 +23,6 @@ Config get_config() {
     config.restart_dt_s = 0.5;
     config.snapshot_precision_bytes = 4;
     config.storage_limit_gb = 10.0;
-    config.record_depth_max_m = 2000.0;
-    config.tilex_elements = {4, 4, 4, 4};
-    config.tiley_elements = {4, 4, 4, 4};
     config.n_ranks = 16;
     config.pml_xmin = 3;
     config.pml_xmax = 3;
@@ -36,8 +33,19 @@ Config get_config() {
     config.source_x_m = 5278.0;
     config.source_y_m = 5278.0;
     config.source_z_m = -1.0;  // Negative selects the z-min free surface.
+    config.source_force_vector = {0.6, 0.3, 0.7};
     config.source_force_amplitude_n = 1.0e20;
     config.f0_for_pml_hz = 1.0;
+    config.wavefield_output.enabled = true;
+    config.wavefield_output.fields = {"displacement", "strain"};
+    config.wavefield_output.dt_s = config.output_dt_s;
+    config.wavefield_output.precision = "float32";
+    config.wavefield_output.include_pml = false;
+    config.station_output.enabled = true;
+    config.station_output.fields = {"displacement", "strain"};
+    config.station_output.dt_s = 0.01;
+    config.station_output.precision = "float32";
+    config.station_output.stations = {{"SURF_500M", 5778.0, 5278.0, 0.0, false}};
     return config;
 }
 

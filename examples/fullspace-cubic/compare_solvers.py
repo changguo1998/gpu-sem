@@ -8,8 +8,8 @@ NOTE: the CUDA (nompi) and MPI runs use DIFFERENT global node numberings
 (field/cell vs partition numbering in model.h5), so alignment must use
 physical coordinates, not gll_node_ids.
 
-CUDA run:   wavefields/x/record_0_{step}.h5                (single rank)
-MPI run:    tmp/mpi_run/wavefields/x/record_{r}_{step}.h5  (16 ranks)
+CUDA run:   output/record_0_{step}.h5                (single rank)
+MPI run:    tmp/mpi_run/output/record_{r}_{step}.h5  (16 ranks)
 
 Usage:
     python3 compare_solvers.py [step ...]        # default: snapshots at 4 and 7 s
@@ -25,66 +25,45 @@ import h5py
 import numpy as np
 
 CASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CUDA_DIR = os.path.join(CASE_DIR, "wavefields", "x")
-MPI_DIR = os.path.join(CASE_DIR, "tmp", "mpi_run", "wavefields", "x")
+CUDA_DIR = os.path.join(CASE_DIR, "output")
+MPI_DIR = os.path.join(CASE_DIR, "tmp", "mpi_run", "output")
 
 N_STRAIN_COMPONENTS = 6
 
 
-def _read_record(record_path: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Read (strain, cell_gll_node_index, gll_node_coords) from one record file."""
+def _read_record(record_path: str) -> tuple[np.ndarray, np.ndarray]:
+    """Read (strain, flat_coords) from one record file using wavefield_map_{rank}.h5."""
     basename = os.path.basename(record_path)
     rank = int(basename.split("_")[1])
+    output_dir = os.path.dirname(record_path)
+    case_dir = os.path.dirname(output_dir)
+    map_path = os.path.join(output_dir, f"wavefield_map_{rank}.h5")
     with h5py.File(record_path, "r") as record_file:
-        strain_obj = record_file["strain"]
-        assert isinstance(strain_obj, h5py.Dataset)
-        strain = np.asarray(strain_obj[0], dtype=np.float64)  # (n_rec_cell, 125, 6)
-        partition_start = int(record_file.attrs.get("source_partition_start", rank))
-        partition_count = int(record_file.attrs.get("source_partition_count", 1))
+        strain = np.asarray(record_file["strain"][0], dtype=np.float64)
+    with h5py.File(map_path, "r") as map_file:
+        output_cell_local = np.asarray(map_file["output_cell_local"], dtype=np.int64)
+        partition_start = int(map_file.attrs["source_partition_start"])
+        partition_count = int(map_file.attrs["source_partition_count"])
 
-    case_dir = os.path.dirname(os.path.dirname(os.path.dirname(record_path)))
-    global_to_merged: dict[int, int] = {}
-    merged_coordinates: list[np.ndarray] = []
-    merged_cell_indexes: list[np.ndarray] = []
+    coord_chunks = []
     for partition_index in range(partition_start, partition_start + partition_count):
         partition_path = os.path.join(case_dir, "partitions", f"partition_{partition_index}.h5")
         with h5py.File(partition_path, "r") as partition:
-            if "recording" not in partition:
-                continue
-            recording = partition["recording"]
-            node_ids = np.asarray(recording["gll_node_ids"], dtype=np.int64)
-            coordinates = np.asarray(recording["gll_node_coords"], dtype=np.float64)
-            cell_indexes = np.asarray(recording["cell_gll_node_index"], dtype=np.int64)
-
-        partition_to_merged = np.empty(node_ids.size, dtype=np.int64)
-        for node_index, node_id in enumerate(node_ids):
-            merged_index = global_to_merged.get(int(node_id))
-            if merged_index is None:
-                merged_index = len(merged_coordinates)
-                global_to_merged[int(node_id)] = merged_index
-                merged_coordinates.append(coordinates[node_index])
-            partition_to_merged[node_index] = merged_index
-        merged_cell_indexes.append(partition_to_merged[cell_indexes.reshape(-1)])
-
-    node_coords = np.asarray(merged_coordinates, dtype=np.float64)
-    cell_gll_index = np.concatenate(merged_cell_indexes).reshape(strain.shape[:2])
-    return strain, cell_gll_index, node_coords
+            coord_chunks.append(np.asarray(partition["field/cell/coords"], dtype=np.float64))
+    merged_coords = np.concatenate(coord_chunks, axis=0)
+    flat_coords = merged_coords[output_cell_local].reshape(-1, 3)
+    return strain, flat_coords
 
 
 def load_strain_by_node_coords(pattern: str) -> dict[tuple, np.ndarray]:
-    """Load record files and map rounded GLL node coordinates -> strain vector.
-
-    Nodes shared across ranks (element interfaces) appear in multiple
-    files; duplicated values are averaged (they should be identical).
-    Coordinates are rounded to 1 mm to make them hash-stable.
-    """
+    """Load record files and map rounded GLL node coordinates -> strain vector."""
     strain_sum: dict[tuple, np.ndarray] = {}
     strain_count: dict[tuple, int] = {}
     for record_path in sorted(glob.glob(pattern)):
-        strain, cell_gll_index, node_coords = _read_record(record_path)
+        strain, flat_coords = _read_record(record_path)
         flat_strain = strain.reshape(-1, N_STRAIN_COMPONENTS)
-        flat_coords = np.round(node_coords[cell_gll_index.reshape(-1)], 3)
-        for xyz, node_strain in zip(flat_coords, flat_strain):
+        rounded_coords = np.round(flat_coords, 3)
+        for xyz, node_strain in zip(rounded_coords, flat_strain):
             key = (xyz[0], xyz[1], xyz[2])
             if key in strain_sum:
                 strain_sum[key] += node_strain

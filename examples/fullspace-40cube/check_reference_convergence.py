@@ -8,7 +8,6 @@ import csv
 import os
 import sys
 
-import h5py
 import numpy as np
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
@@ -19,7 +18,7 @@ from analytical_compare import (  # noqa: E402
     find_artifacts,
     interior_bounds_from_config,
     load_sem_parameters,
-    load_sem_tiles,
+    load_sem_wavefield,
 )
 from analytical_green import stokes_displacement_green_tensor  # noqa: E402
 from stokes_reference import (  # noqa: E402
@@ -57,27 +56,10 @@ def _select_receivers(
     return candidate_order[selected_positions]
 
 
-def _load_output_times(greenfun_dir: str, n_steps: int, dt_s: float) -> np.ndarray:
-    tile_paths = sorted(
-        os.path.join(greenfun_dir, name)
-        for name in os.listdir(greenfun_dir)
-        if name.startswith("tile_") and name.endswith(".h5")
-    )
-    if not tile_paths:
-        raise FileNotFoundError(f"no tile_*.h5 files in {greenfun_dir}")
-    with h5py.File(tile_paths[0], "r") as tile_file:
-        times = np.asarray(tile_file["/time/t"], dtype=np.float64)
-    if len(times) != n_steps:
-        raise ValueError(f"tile time count {len(times)} != displacement frame count {n_steps}")
-    if not np.allclose(times, np.arange(n_steps) * dt_s, rtol=1e-9, atol=1e-12):
-        raise ValueError("tile time grid is inconsistent with its recorded timestep")
-    return times
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "greenfun_dir", nargs="?", default=os.path.join(os.path.dirname(__file__), "greenfun")
+        "output_dir", nargs="?", default=os.path.join(os.path.dirname(__file__), "output")
     )
     parser.add_argument(
         "--output",
@@ -85,13 +67,13 @@ def main() -> int:
         help="CSV path for convergence metrics",
     )
     args = parser.parse_args()
-    greenfun_dir = os.path.abspath(args.greenfun_dir)
+    output_dir = os.path.abspath(args.output_dir)
 
     try:
-        sem = load_sem_tiles(greenfun_dir)
-        config_path, model_path = find_artifacts(greenfun_dir, None, None)
+        sem = load_sem_wavefield(output_dir)
+        config_path, model_path = find_artifacts(output_dir, None, None)
         parameters = load_sem_parameters(config_path, model_path, sem["n_steps"])
-        output_time = _load_output_times(greenfun_dir, sem["n_steps"], sem["dt_s"])
+        output_time = np.asarray(sem["time_s"], dtype=np.float64)
         dominant_frequency_hz = _dominant_frequency(
             parameters["stf_values"], parameters["solver_dt_s"]
         )

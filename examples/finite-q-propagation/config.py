@@ -26,9 +26,6 @@ restart_dt_s = 0.0
 
 snapshot_precision = "float32"
 storage_limit_gb = 200.0
-record_depth_max_m = 11000.0
-tilex_elements = [8, 8]
-tiley_elements = [6, 6]
 n_ranks = 2
 
 pml_thickness = {"xmin": 5, "xmax": 5, "ymin": 5, "ymax": 5, "zmin": 5, "zmax": 5}
@@ -36,8 +33,17 @@ pml_thickness = {"xmin": 5, "xmax": 5, "ymin": 5, "ymax": 5, "zmin": 5, "zmax": 
 source_x_m = 9500.0
 source_y_m = 11000.0
 source_z_m = 11000.0
+source_force_vector = [0.0, 1.0, 0.0]
 source_force_amplitude_n = 1.0e18
 f0_for_pml_hz = 1.0
+
+wavefield_output = {
+    "enabled": True,
+    "fields": ["displacement"],
+    "dt_s": output_dt_s,
+    "precision": snapshot_precision,
+    "include_pml": False,
+}
 
 q_mu = 20.0
 q_kappa = 1.0e9

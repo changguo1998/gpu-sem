@@ -9,7 +9,9 @@ constexpr Material material(double depth_m) {
 }  // namespace gf::benchmark
 
 gf::Config gf::get_config() {
-    return benchmark::layered("loh1_point_force");
+    Config config = benchmark::layered("loh1_point_force");
+    config.source_force_vector = {0.0, 0.0, 1.0};
+    return config;
 }
 
 #include "../point_force.hpp"

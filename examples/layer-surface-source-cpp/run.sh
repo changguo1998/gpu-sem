@@ -14,7 +14,6 @@ elif [[ $# -gt 0 ]]; then
     exit 2
 fi
 MEMORY_LIMIT_GB="${GF_MEM_LIMIT_GB:-60}"
-POSTPROCESS_RANKS="${POSTPROCESS_RANKS:-4}"
 MEMLIMIT="${PROJECT_ROOT}/scripts/with_mem_limit.sh"
 
 export PATH="${PROJECT_ROOT}/bin:${PATH}"
@@ -62,9 +61,9 @@ cmake --build "${BUILD_DIR}/preprocess" --target gf_preprocess -j"$(nproc)"
 
 if [[ ${1:-} != --forward-only ]]; then
     cd "${CASE_DIR}"
-    rm -rf config.h5 model.h5 partitions wavefields greenfun log restart_*.h5
+    rm -rf config.h5 model.h5 partitions output log restart_*.h5
 fi
-mkdir -p log wavefields/x wavefields/y wavefields/z
+mkdir -p log output
 
 echo "=== Generate layer-aligned topology in C++ ==="
 "${BUILD_DIR}/mesh_gen" model.h5
@@ -75,25 +74,11 @@ echo "=== Run complete C++ preprocessing ==="
     --pml-xmin 3 --pml-xmax 3 --pml-ymin 3 --pml-ymax 3 \
     --pml-zmin 0 --pml-zmax 3
 
-echo "=== Run CUDA elastic solver for three force directions ==="
-for direction in x y z; do
-    echo "--- direction=${direction} ---"
-    "${MEMLIMIT}" "${MEMORY_LIMIT_GB}" -- \
-        "${GF_BIN_DIR:-${PROJECT_ROOT}/bin}/gf_solver_elastic_cuda" --direction "${direction}"
-done
+echo "=== Run CUDA elastic solver (single 3D force vector) ==="
+"${MEMLIMIT}" "${MEMORY_LIMIT_GB}" -- \
+    "${GF_BIN_DIR:-${PROJECT_ROOT}/bin}/gf_solver_elastic_cuda" --output-dir output
 if [[ ${1:-} == --forward-only ]]; then exit 0; fi
 
-echo "=== Run C++ MPI postprocessor ==="
-"${MEMLIMIT}" "${MEMORY_LIMIT_GB}" -- "${MPIEXEC_EXECUTABLE}" -n "${POSTPROCESS_RANKS}" \
-    "${PROJECT_ROOT}/bin/gf_postprocess_mpi" model.h5 config.h5 \
-    --fx wavefields/x/ --fy wavefields/y/ --fz wavefields/z/ -o greenfun/
+"${BUILD_DIR}/verify_output" output
 
-tile_count=$(find greenfun -maxdepth 1 -type f -name 'tile_*.h5' | wc -l)
-if [ "${tile_count}" -ne 16 ]; then
-    echo "ERROR: expected 16 Green-function tiles, got ${tile_count}" >&2
-    exit 1
-fi
-
-"${BUILD_DIR}/verify_output" greenfun
-
-echo "PASS: pure C++ surface-source pipeline generated ${tile_count} Green-function tiles"
+echo "PASS: pure C++ surface-source pipeline completed"

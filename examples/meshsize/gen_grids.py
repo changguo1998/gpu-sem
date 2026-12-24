@@ -65,16 +65,13 @@ SEED = 0
 
 def render_config(n: int, g: dict) -> str:
     src = SOURCE_M
-    tiles = ", ".join(str(t) for t in g["tiles"])
-    interior = n - 2 * g["pml"]
     p = g["pml"]
     return f'''"""Mesh-size study case: fullspace{n} — homogeneous elastic full-space.
 
 Part of examples/meshsize: five grids (18/20/22/24/28 elements per axis) with
 IDENTICAL physics except the grid. Domain 18 km³, Ricker f0=1 Hz (t0=2 s),
 8 s at dt=0.01, N=4, vp=5000 / vs=3000 / rho=2700, point force source at
-(9375, 9375, 9375) m in every case. All 6 faces PML (~1.0 λp in meters);
-recorded interior is partitioned into 16 tiles.
+(9375, 9375, 9375) m in every case. All 6 faces PML (~1.0 λp in meters).
 
 Mesh: regular hexahedral, {g["desc"]}
 Source: point force at (9375, 9375, 9375) m (identical in all five cases)
@@ -106,9 +103,14 @@ restart_dt_s = 0.5
 # ── I/O ───
 snapshot_precision = "float32"
 storage_limit_gb = 20.0
-record_depth_max_m = 18000.0  # record ALL vertices
-tilex_elements = [{tiles}]  # sums to {interior} = nx - pml_xmin - pml_xmax
-tiley_elements = [{tiles}]  # sums to {interior} = ny - pml_ymin - pml_ymax
+
+wavefield_output = {{
+    "enabled": True,
+    "fields": ["displacement", "strain"],
+    "dt_s": output_dt_s,
+    "precision": snapshot_precision,
+    "include_pml": False,
+}}
 
 # ── Parallelism ───
 n_ranks = 16
@@ -130,6 +132,7 @@ pml_thickness = {{
 source_x_m = {src}
 source_y_m = {src}
 source_z_m = {src}
+source_force_vector = [0.6, 0.3, 0.7]
 
 source_force_amplitude_n = 1.0e20
 f0_for_pml_hz = 1.0
@@ -171,7 +174,6 @@ n_sls = 3
 
 def render_cpp(n: int, g: dict) -> str:
     src = SOURCE_M
-    tiles = ", ".join(str(t) for t in g["tiles"])
     p = g["pml"]
     return f"""/// config_user_fullspace{n}.cpp — meshsize study case fullspace{n}
 ///
@@ -201,9 +203,6 @@ Config get_config() {{
     c.restart_dt_s = 0.5;
     c.snapshot_precision_bytes = 4;
     c.storage_limit_gb = 20.0;
-    c.record_depth_max_m = 18000.0;
-    c.tilex_elements = {{{tiles}}};
-    c.tiley_elements = {{{tiles}}};
     c.n_ranks = 16;  // default only — the CLI overrides from config.py:n_ranks
     c.pml_xmin = {p};
     c.pml_xmax = {p};
@@ -214,8 +213,14 @@ Config get_config() {{
     c.source_x_m = {src};
     c.source_y_m = {src};
     c.source_z_m = {src};
+    c.source_force_vector = {{0.6, 0.3, 0.7}};
     c.source_force_amplitude_n = 1.0e20;
     c.f0_for_pml_hz = 1.0;
+    c.wavefield_output.enabled = true;
+    c.wavefield_output.fields = {{"displacement", "strain"}};
+    c.wavefield_output.dt_s = c.output_dt_s;
+    c.wavefield_output.precision = "float32";
+    c.wavefield_output.include_pml = false;
     return c;
 }}
 

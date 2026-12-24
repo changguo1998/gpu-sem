@@ -12,7 +12,7 @@
  *   /field/element/{coords,jacobian,vp,vs,density}
  *   /field/surface/boundary_tag
  *   /config/{cfl_safety,output_dt_s,total_duration_s,n_ranks,
- *            snapshot_precision,storage_limit_gb,record_depth_max_m,
+ *            snapshot_precision,storage_limit_gb,
  *            nx_elements,ny_elements,NGLL}
  *
  * Writes to model.h5:
@@ -201,7 +201,7 @@ int stage2_main(int argc, char** argv) {
     hid_t cfg_gid = H5Gopen2(fid, "config", H5P_DEFAULT);
     double cfl_safety = 0.5, output_dt_s = 1.0, wavefield_dt_s = 0.0, station_dt_s = 0.0;
     double total_duration_s = 5.0;
-    double storage_limit_gb = 50.0, record_depth_max_m = 5000.0;
+    double storage_limit_gb = 50.0;
     int64_t n_ranks = 1, nx_elements = 16, ny_elements = 16, ngll = 5;
     int64_t pml_xmin = 0, pml_xmax = 0, pml_ymin = 0, pml_ymax = 0, pml_zmin = 0, pml_zmax = 0;
     char snapshot_precision[16] = "float32";
@@ -213,7 +213,6 @@ int stage2_main(int argc, char** argv) {
         read_attr_double(cfg_gid, "station_dt_s", station_dt_s);
     read_attr_double(cfg_gid, "total_duration_s", total_duration_s);
     read_attr_double(cfg_gid, "storage_limit_gb", storage_limit_gb);
-    read_attr_double(cfg_gid, "record_depth_max_m", record_depth_max_m);
     read_attr_int64(cfg_gid, "n_ranks", n_ranks);
     read_attr_int64(cfg_gid, "nx_elements", nx_elements);
     read_attr_int64(cfg_gid, "ny_elements", ny_elements);

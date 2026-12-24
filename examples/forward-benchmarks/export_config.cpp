@@ -44,7 +44,6 @@ int main() {
     FIELD(log_stride);
     FIELD(restart_dt_s);
     FIELD(storage_limit_gb);
-    FIELD(record_depth_max_m);
     FIELD(n_ranks);
     FIELD(source_x_m);
     FIELD(source_y_m);
@@ -55,8 +54,15 @@ int main() {
     std::cout << "lx, ly, lz = " << config.lx_m << ", " << config.ly_m << ", " << config.lz_m
               << "\nnz_elements = round(lz * nx_elements / lx)\nsnapshot_precision = 'float"
               << 8 * config.snapshot_precision_bytes << "'\n"
-              << "tilex_elements = [" << config.tilex_elements.at(0) << "]\n"
-              << "tiley_elements = [" << config.tiley_elements.at(0) << "]\n"
+              << "source_force_vector = [" << config.source_force_vector[0] << ", "
+              << config.source_force_vector[1] << ", " << config.source_force_vector[2] << "]\n"
+              << "wavefield_output = {'enabled': "
+              << (config.wavefield_output.enabled ? "True" : "False")
+              << ", 'fields': ['displacement', 'velocity'], 'dt_s': "
+              << config.wavefield_output.dt_s << ", 'precision': '"
+              << config.wavefield_output.precision
+              << "', 'include_pml': " << (config.wavefield_output.include_pml ? "True" : "False")
+              << "}\n"
               << "pml_thickness = dict(xmin=" << config.pml_xmin << ", xmax=" << config.pml_xmax
               << ", ymin=" << config.pml_ymin << ", ymax=" << config.pml_ymax
               << ", zmin=" << config.pml_zmin << ", zmax=" << config.pml_zmax << ")\n"

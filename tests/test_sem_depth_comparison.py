@@ -40,16 +40,12 @@ def test_depth_comparison_preserves_amplitude_and_checks_contract(tmp_path, monk
         contract = {"order": 5 if mismatch and depth else 4}
         return np.array([0.0, 0.0, depth]), contract, time_s, np.ones(4)
 
-    def library(directory):
-        factor = 1 if directory.parent.name == "depth_0000m" else 2
-        return SimpleNamespace(
-            query=lambda *args, **kwargs: SimpleNamespace(
-                time=time_s, displacement=factor * displacement
-            )
-        )
+    def fake_station(directory, _receiver, tolerance_m=10.0):
+        factor = 1 if directory.name == "depth_0000m" else 2
+        return time_s, factor * displacement
 
     monkeypatch.setattr(module, "read_config", read_config)
-    monkeypatch.setattr(module, "GreenFunctionLibrary", library)
+    monkeypatch.setattr(module, "load_station_displacement", fake_station)
     output = tmp_path / "comparison.csv"
     monkeypatch.setattr(sys, "argv", [str(path), "--depths", "1", "--output", str(output)])
     if mismatch:

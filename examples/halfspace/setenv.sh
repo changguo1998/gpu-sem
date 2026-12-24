@@ -38,7 +38,7 @@ if [ ! -x "${SOLVER}" ]; then
     return 1 2>/dev/null || exit 1
 fi
 
-# Make C++ tool binaries (gf_model2vtk, gf_postprocess, ...) available by name
+# Make C++ tool binaries (gf_model2vtk, gf_wavefield2vtk, ...) available by name
 export PATH="${PROJECT_BIN}:${PATH}"
 
 export PROJECT_DIR PROJECT_BIN EXAMPLE_DIR N_RANKS MPIRUN SOLVER

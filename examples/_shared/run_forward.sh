@@ -18,23 +18,10 @@ esac
 export PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
 name=$(basename "$case_dir")
-directions=(x y z)
 physics=(elastic)
 case "$name" in
-    finite-q-p)
-        directions=(x)
-        physics+=(viscoelastic)
-        ;;
-    finite-q-propagation)
-        directions=(y)
-        physics+=(viscoelastic)
-        ;;
-    loh1) directions=(z) ;;
-    loh3)
-        directions=(z)
-        physics=(viscoelastic)
-        ;;
-    grazing | expanded) directions=(y z) ;;
+    finite-q-p | finite-q-propagation) physics+=(viscoelastic) ;;
+    loh3) physics=(viscoelastic) ;;
 esac
 
 if [[ $backend == --check ]]; then
@@ -78,18 +65,15 @@ for mode in "${physics[@]}"; do
     mkdir "$work/$mode"
     cd "$work/$mode"
     prepare_config
-    echo "$name $mode ranks=$ranks directions=${directions[*]}"
+    echo "$name $mode ranks=$ranks"
     if [[ $backend == --check ]]; then continue; fi
     "$python" -c 'import config, runpy, sys; runpy.run_path(sys.argv[1], run_name="__main__")' "$mesh"
     "$python" -m preprocess
-    mkdir -p log
-    for direction in "${directions[@]}"; do
-        mkdir -p "wavefields/$direction"
-        if [[ $backend == cpu ]]; then
-            mpirun -n "$ranks" "$solver" --direction "$direction"
-        else
-            "$solver" --direction "$direction"
-        fi
-        compgen -G "wavefields/$direction/record_*.h5" > /dev/null || exit 1
-    done
+    mkdir -p log output
+    if [[ $backend == cpu ]]; then
+        mpirun -n "$ranks" "$solver" --output-dir output
+    else
+        "$solver" --output-dir output
+    fi
+    compgen -G "output/record_*.h5" > /dev/null || exit 1
 done

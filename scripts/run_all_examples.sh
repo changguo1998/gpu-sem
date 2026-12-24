@@ -10,7 +10,7 @@
 #
 # Each compare.sh runs:
 #   mesh → preprocess (GLL+material+PML+SLS attenuation) → forward →
-#   postprocess (Green's function extraction) → verify vs reference
+#   verify vs reference
 #
 # The solver is chosen by the user inside examples/*/forward.sh (commented-out,
 # switchable) — no test-case naming for GPU/CPU or solver anymore.

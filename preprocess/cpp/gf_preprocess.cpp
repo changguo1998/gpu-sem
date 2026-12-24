@@ -194,7 +194,6 @@ static int run_main(int argc, char** argv) {
         write_dbl("station_dt_s", st_dt);
         write_dbl("total_duration_s", stage2_cfg.total_duration_s);
         write_dbl("storage_limit_gb", stage2_cfg.storage_limit_gb);
-        write_dbl("record_depth_max_m", stage2_cfg.record_depth_max_m);
         write_i64("n_ranks", stage2_cfg.n_ranks);
         write_i64("nx_elements", stage2_cfg.nx_elements);
         write_i64("ny_elements", stage2_cfg.ny_elements);
@@ -505,14 +504,13 @@ static int run_main(int argc, char** argv) {
 
     H5Fclose(model_fid);
 
-    double record_depth_actual_m = gf::write_partition_files(model_path, cfg, element_to_rank);
+    gf::write_partition_files(model_path, cfg, element_to_rank);
     int nz_elements = n_cell / std::max(cfg.nx_elements * cfg.ny_elements, 1);
     std::filesystem::path config_path =
         std::filesystem::path(model_path).parent_path() / "config.h5";
     gf::write_config_h5(config_path.c_str(), cfg, solver_dt, snapshot_stride, nsteps, stf_times,
-                        stf_values, source_result, domain_bounds, nz_elements,
-                        record_depth_actual_m, station_result_ptr, wavefield_stride,
-                        station_stride);
+                        stf_values, source_result, domain_bounds, nz_elements, station_result_ptr,
+                        wavefield_stride, station_stride);
 
     GF_PREPROCESS_DEBUG_LOG("=== Preprocess complete ===\n");
     return 0;
@@ -568,7 +566,7 @@ static void usage() {
             "  partition  Run METIS k-way partition on model.h5 topology.\n"
             "             gf_preprocess partition <model.h5> --n-ranks N\n"
             "  run        Full pipeline: stage1 → material → stage2 → C-PML → source\n"
-            "             → STF → METIS → partitions + recording map → config.h5\n"
+            "             → STF → METIS → partitions → config.h5\n"
             "             gf_preprocess run <model.h5> --N N --cfl-safety val ...\n"
             "\n"
             "C++ configuration:\n"

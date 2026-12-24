@@ -20,13 +20,29 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import config  # noqa: E402
 
+from examples._shared.sem_output import (  # noqa: E402
+    find_station_index,
+    load_station_output,
+    project_green_tensor,
+)
 from examples.halfspace.reference_sampling import (  # noqa: E402
     converged_displacement,
     sampled_displacement,
 )
-from greenfun.library import GreenFunctionLibrary  # noqa: E402
 
 FORCE_DIRECTION_INDEX = {"x": 0, "y": 1, "z": 2}
+
+
+def load_station_displacement(
+    case_dir: Path, receiver_xyz_m: np.ndarray, tolerance_m: float = 10.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """Load (time_s, displacement) for the station matching receiver_xyz_m."""
+    station_data = load_station_output(case_dir / "output")
+    index = find_station_index(station_data, receiver_xyz_m, tolerance_m=tolerance_m)
+    return (
+        np.asarray(station_data["time_s"], dtype=np.float64),
+        np.asarray(station_data["displacement"][:, index, :], dtype=np.float64),
+    )
 
 
 def _metrics(
@@ -101,8 +117,6 @@ def main() -> int:
     if not np.isfinite(args.reference_tolerance) or args.reference_tolerance <= 0.0:
         parser.error("--reference-tolerance must be positive and finite")
 
-    library_root = CASE_DIR / "greenfun"
-    library = GreenFunctionLibrary(library_root, rebuild_index=True)
     source_depth_m = 0.0 if config.source_z_m is None else config.source_z_m
     sem_source_xyz_m = np.array(
         [config.source_x_m, config.source_y_m, source_depth_m], dtype=np.float64
@@ -118,6 +132,12 @@ def main() -> int:
                 f"preprocessed source {preprocessed_source_xyz_m} does not match "
                 f"config.py {sem_source_xyz_m}"
             )
+        if "source/force_vector" in config_file:
+            force_vector = np.asarray(
+                config_file["source/force_vector"], dtype=np.float64
+            ).reshape(3)
+        else:
+            force_vector = np.array([0.0, 0.0, 1.0], dtype=np.float64)
         stf_time_s = np.asarray(config_file["source/stf_t"], dtype=np.float64)
         stf_values = np.asarray(config_file["source/stf_values"], dtype=np.float64)
 
@@ -128,11 +148,7 @@ def main() -> int:
             query_xyz_m = np.array(
                 [config.source_x_m + offset_m, config.source_y_m, depth_m], dtype=np.float64
             )
-            sem_result = library.query(query_xyz_m, sem_source_xyz_m, quantity="displacement")
-            if sem_result.displacement is None:
-                raise ValueError(f"missing displacement at {query_xyz_m}")
-
-            time_s = np.asarray(sem_result.time, dtype=np.float64)
+            time_s, sem_displacement = load_station_displacement(CASE_DIR, query_xyz_m)
             if query_xyz_m[2] != 0.0:
                 raise ValueError("Johnson reference requires a surface receiver")
             reference_source_xyz_m = sem_source_xyz_m.copy()
@@ -162,8 +178,10 @@ def main() -> int:
                     tolerance=args.reference_tolerance,
                 )
             )
-            sem_displacement = np.asarray(sem_result.displacement)
-            if args.force_direction != "all":
+            sem_displacement = np.asarray(sem_displacement)
+            if sem_displacement.ndim == 2 and reference_displacement.ndim == 3:
+                reference_displacement = project_green_tensor(reference_displacement, force_vector)
+            elif args.force_direction != "all":
                 force_direction_index = FORCE_DIRECTION_INDEX[args.force_direction]
                 reference_displacement = reference_displacement[:, :, force_direction_index]
                 sem_displacement = sem_displacement[:, :, force_direction_index]

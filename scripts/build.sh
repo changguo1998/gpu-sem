@@ -11,7 +11,7 @@
 #   scripts/build.sh --backend cuda            # CPU + CUDA
 #   scripts/build.sh --debug                   # diagnostic build + tests
 #   scripts/build.sh --clean                   # clean selected build
-#   scripts/build.sh --target gf_postprocess   # single target
+#   scripts/build.sh --target gf_solver_elastic_mpi  # single target
 #
 # Options:
 #   --backend cpu|cuda    Device backend (default: auto-detect)
@@ -65,7 +65,7 @@ Examples:
   $0 --backend cuda                      # CPU + CUDA
   $0 --debug                              # diagnostic build + tests
   $0 --clean                             # clean rebuild
-  $0 --target gf_postprocess             # single target
+  $0 --target gf_solver_elastic_mpi      # single target
 EOF
 	exit "$code"
 }

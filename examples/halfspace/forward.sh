@@ -57,50 +57,35 @@ SOLVER="${PROJECT_BIN}/gf_solver_viscoelastic_mpi"
 # SOLVER="${PROJECT_DIR}/build/forward/viscoelastic/gf_solver_viscoelastic_mpi"
 # ──────────────────────────────────────────────────────
 
-# ── Forward solver (3 directions) ───
+# ── Forward solver (single 3D force vector run) ───
 echo ""
 echo "=== Stage 3: Forward solver ==="
-for DIR in x y z; do
-	echo ""
-	echo "--- direction=${DIR} ---"
-	mkdir -p "${WORK_DIR}/wavefields/${DIR}"
-	cd "${WORK_DIR}"
-
-	# Single-GPU CUDA solvers (*_cuda, not *_mpi_cuda) run standalone (no MPI)
-	if [[ ${SOLVER} == *_cuda && ${SOLVER} != *_mpi_cuda ]]; then
-		echo "  solver: $(basename "${SOLVER}") (CUDA, no MPI)"
-		"${SOLVER}" --direction "${DIR}"
-	else
-		echo "  solver: $(basename "${SOLVER}") (${N_RANKS} ranks)"
-		"${MEMLIMIT}" -- ${MPIRUN:-mpirun} -n ${N_RANKS:-1} "${SOLVER}" --direction "${DIR}"
-	fi
-
-	cd "${SCRIPT_DIR}"
-done
-
-echo ""
-echo "--- wavefield2vtk (cell-corner strain) ---"
+mkdir -p "${WORK_DIR}/output"
 cd "${WORK_DIR}"
 
-# Prefer C++ gf_wavefield2vtk with parallel dispatch; fall back to Python
+# Single-GPU CUDA solvers (*_cuda, not *_mpi_cuda) run standalone (no MPI)
+if [[ ${SOLVER} == *_cuda && ${SOLVER} != *_mpi_cuda ]]; then
+	echo "  solver: $(basename "${SOLVER}") (CUDA, no MPI)"
+	"${SOLVER}" --output-dir output
+else
+	echo "  solver: $(basename "${SOLVER}") (${N_RANKS} ranks)"
+	"${MEMLIMIT}" -- ${MPIRUN:-mpirun} -n ${N_RANKS:-1} "${SOLVER}" --output-dir output
+fi
+
+echo ""
+echo "--- wavefield2vtk ---"
 GF_WVTK="${PROJECT_BIN}/gf_wavefield2vtk"
 if [ -x "${GF_WVTK}" ]; then
-	# Derive n_snapshots from config.py
-	N_SNAPSHOTS=$(python -c "import sys; sys.path.insert(0, '${SCRIPT_DIR}'); import config; print(int(config.total_duration_s / config.output_dt_s))")
-	N_PARALLEL="${OMP_NUM_THREADS:-16}"
-	echo "  C++ gf_wavefield2vtk + parallel (-j${N_PARALLEL}, ${N_SNAPSHOTS} snapshots)"
-	seq 0 $((N_SNAPSHOTS - 1)) | parallel -j"${N_PARALLEL}" OMP_NUM_THREADS=1 "${GF_WVTK}" --snap {}
-else
-	echo "  Python wavefield2vtk (sequential)"
-	wavefield2vtk
+	LAST_STEP=$(ls output/record_*_*.h5 2>/dev/null | sed -E 's/.*record_[0-9]+_([0-9]+)\.h5/\1/' | sort -n | tail -n 1)
+	if [ -n "${LAST_STEP}" ]; then
+		echo "  C++ gf_wavefield2vtk (step=${LAST_STEP})"
+		"${GF_WVTK}" --model model.h5 --input-dir output --vtk-dir vtk --step "${LAST_STEP}"
+	fi
 fi
 cd "${SCRIPT_DIR}"
 echo ""
 echo "=== Forward outputs ==="
-for DIR in x y z; do
-	echo "wavefields/${DIR}/:"
-	showdir "${WORK_DIR}/wavefields/${DIR}/"
-done
+showdir "${WORK_DIR}/output/"
 echo ""
 echo "Log files:"
 showdir "${WORK_DIR}/log/"
