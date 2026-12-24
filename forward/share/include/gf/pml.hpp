@@ -202,20 +202,6 @@ inline GF_HOST_DEVICE StrainCoefficients load_strain_coefficients(const gf::Real
 
 namespace gf {
 
-/// Apply legacy PML damping to the velocity field (backward compatibility).
-///
-/// For each DOF, the velocity is damped by a precomputed damping profile:
-///   v[i] -= damping_profile[node] * v[i]
-///
-/// Used when C-PML data is not available (old partition files).
-///
-/// @param[in] damping_profile  per-GLL-node damping values [n_elem * NGLL^3]
-/// @param[in] u                displacement field [n_dof]
-/// @param[in,out] v            velocity field [n_dof], modified in place
-/// @param[in] n_dof            total DOF count (= n_elem * NGLL^3 * 3)
-void apply_pml_damping(const std::vector<gf::Real>& damping_profile,
-                       const std::vector<gf::Real>& u, std::vector<gf::Real>& v, int n_dof);
-
 // ---------------------------------------------------------------------------
 // C-PML functions (recursive convolution, Wang et al. 2006)
 // ---------------------------------------------------------------------------

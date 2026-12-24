@@ -8,6 +8,8 @@
  * and updates SLS memory variables inline.
  */
 
+#include <stdexcept>
+
 #include "gf/attenuation.hpp"
 #include "gf/cuda_check.hpp"
 #include "gf/cuda_device_manager.hpp"
@@ -44,10 +46,10 @@ __global__ void element_residual_kernel(
     if (i >= NGLL || j >= NGLL || k >= NGLL)
         return;
 
-    int n_node = NGLL * NGLL * NGLL;
-    int elem_offset = e * n_node;
-    int n = idx(i, j, k, NGLL);
-    int global_node = elem_offset + n;
+    const size_t n_node = static_cast<size_t>(NGLL) * NGLL * NGLL;
+    const size_t elem_offset = static_cast<size_t>(e) * n_node;
+    const int n = idx(i, j, k, NGLL);
+    const size_t global_node = elem_offset + static_cast<size_t>(n);
 
     gf::Real lambda = lambda_[global_node];
     gf::Real mu = mu_[global_node];
@@ -86,72 +88,9 @@ __global__ void element_residual_kernel(
 
         // === Step B: update and subtract deviatoric and bulk memory ===
         if (has_attenuation && rmemory_sls != nullptr) {
-            const gf::Real dev_xx = eps[0][0] - eps_kk / 3.0f;
-            const gf::Real dev_yy = eps[1][1] - eps_kk / 3.0f;
-            const gf::Real current_strain[SLS::VOIGT_COMPONENTS] = {
-                dev_xx, dev_yy, eps_kk, eps[0][1], eps[0][2], eps[1][2]};
-
-            const gf::Real kappa = lambda + 2.0f * mu / 3.0f;
-            for (int mechanism = 0; mechanism < SLS::N_SLS; ++mechanism) {
-                const gf::Real decay = sls_decay[SLS::coef_offset(global_node, mechanism)];
-                const gf::Real mu_previous =
-                    sls_forcing_mu[SLS::forcing_offset(global_node, mechanism, 0)];
-                const gf::Real mu_current =
-                    sls_forcing_mu[SLS::forcing_offset(global_node, mechanism, 1)];
-                const gf::Real kappa_previous =
-                    sls_forcing_kappa[SLS::forcing_offset(global_node, mechanism, 0)];
-                const gf::Real kappa_current =
-                    sls_forcing_kappa[SLS::forcing_offset(global_node, mechanism, 1)];
-
-                for (int component = SLS::DEVIATORIC_XX; component <= SLS::DEVIATORIC_YY;
-                     ++component) {
-                    const size_t memory_offset =
-                        SLS::sls_memory_offset(global_node, mechanism, component);
-                    const gf::Real previous =
-                        strain_old[SLS::strain_offset(global_node, component)];
-                    rmemory_sls[memory_offset] =
-                        decay * rmemory_sls[memory_offset] +
-                        2.0f * mu *
-                            (mu_previous * previous + mu_current * current_strain[component]);
-                }
-                for (int component = SLS::XY; component <= SLS::YZ; ++component) {
-                    const size_t memory_offset =
-                        SLS::sls_memory_offset(global_node, mechanism, component);
-                    const gf::Real previous =
-                        strain_old[SLS::strain_offset(global_node, component)];
-                    rmemory_sls[memory_offset] =
-                        decay * rmemory_sls[memory_offset] +
-                        2.0f * mu *
-                            (mu_previous * previous + mu_current * current_strain[component]);
-                }
-                const size_t bulk_offset =
-                    SLS::sls_memory_offset(global_node, mechanism, SLS::TRACE);
-                const gf::Real previous_trace =
-                    strain_old[SLS::strain_offset(global_node, SLS::TRACE)];
-                rmemory_sls[bulk_offset] =
-                    decay * rmemory_sls[bulk_offset] +
-                    kappa * (kappa_previous * previous_trace + kappa_current * eps_kk);
-            }
-
-            // Use memory at the same time level as the elastic stress.
-            gf::Real memory_sum[SLS::VOIGT_COMPONENTS] = {};
-            for (int mechanism = 0; mechanism < SLS::N_SLS; ++mechanism) {
-                for (int component = 0; component < SLS::VOIGT_COMPONENTS; ++component) {
-                    memory_sum[component] +=
-                        rmemory_sls[SLS::sls_memory_offset(global_node, mechanism, component)];
-                }
-            }
-            sigma[0][0] -= memory_sum[SLS::DEVIATORIC_XX] + memory_sum[SLS::TRACE];
-            sigma[1][1] -= memory_sum[SLS::DEVIATORIC_YY] + memory_sum[SLS::TRACE];
-            sigma[2][2] += memory_sum[SLS::DEVIATORIC_XX] + memory_sum[SLS::DEVIATORIC_YY] -
-                           memory_sum[SLS::TRACE];
-            sigma[0][1] -= memory_sum[SLS::XY];
-            sigma[0][2] -= memory_sum[SLS::XZ];
-            sigma[1][2] -= memory_sum[SLS::YZ];
-
-            for (int component = 0; component < SLS::VOIGT_COMPONENTS; ++component) {
-                strain_old[SLS::strain_offset(global_node, component)] = current_strain[component];
-            }
+            SLS::apply_sls_attenuation(global_node, eps, eps_kk, lambda, mu, rmemory_sls,
+                                       strain_old, sls_decay, sls_forcing_mu, sls_forcing_kappa,
+                                       sigma);
         }
 
         // Symmetrize
@@ -176,14 +115,18 @@ CudaDeviceBuffers g_cuda_buffers;
 void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real* jacobian,
                               const gf::Real* lambda_, const gf::Real* mu_, const gf::Real* D,
                               const gf::Real* weights, int NGLL, const gf::Real* u, gf::Real* r,
-                              const int32_t* /*pml_region*/, const gf::Real* /*pml_coef_strain*/,
-                              const gf::Real* /*rmemory_strain*/, gf::Real* /*rmemory_sls*/,
-                              gf::Real* /*strain_old*/, const gf::Real* /*sls_decay*/,
-                              const gf::Real* /*sls_forcing_mu*/,
-                              const gf::Real* /*sls_forcing_kappa*/, bool /*has_attenuation*/) {
+                              const int32_t* pml_region, const gf::Real* pml_coef_strain,
+                              const gf::Real* rmemory_strain, gf::Real* rmemory_sls,
+                              gf::Real* strain_old, const gf::Real* sls_decay,
+                              const gf::Real* sls_forcing_mu, const gf::Real* sls_forcing_kappa,
+                              bool has_attenuation) {
     const int n_node = NGLL * NGLL * NGLL;
+    if (n_node > 1024) {
+        throw std::runtime_error("NGLL^3 exceeds CUDA block limit of 1024 threads");
+    }
+    const size_t n_node_total = static_cast<size_t>(n_elem) * n_node;
 
-    // --- Allocate / reuse device buffers ---
+    // --- Allocate / resize device buffers ---
     if (!g_cuda_buffers.allocated || g_cuda_buffers.n_elem != n_elem ||
         g_cuda_buffers.n_node_per_elem != n_node) {
         if (g_cuda_buffers.allocated) {
@@ -191,13 +134,74 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
         }
         g_cuda_buffers =
             allocate_device_buffers(n_elem, NGLL, dxi_dx, jacobian, lambda_, mu_, D, weights);
+    } else {
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_dxi_dx, dxi_dx,
+                                 n_node_total * 9 * sizeof(gf::Real), cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_jacobian, jacobian,
+                                 n_node_total * sizeof(gf::Real), cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_lambda, lambda_, n_node_total * sizeof(gf::Real),
+                                 cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_mu, mu_, n_node_total * sizeof(gf::Real),
+                                 cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_D, D,
+                                 static_cast<size_t>(NGLL) * NGLL * sizeof(gf::Real),
+                                 cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_weights, weights,
+                                 static_cast<size_t>(NGLL) * sizeof(gf::Real),
+                                 cudaMemcpyHostToDevice));
+    }
+
+    int32_t* d_pml_region = nullptr;
+    gf::Real* d_pml_coef_strain = nullptr;
+    gf::Real* d_rmemory_strain = nullptr;
+    if (pml_region && pml_coef_strain && rmemory_strain) {
+        const size_t region_bytes = static_cast<size_t>(n_elem) * sizeof(int32_t);
+        const size_t coef_bytes = n_node_total * CpmlStrain::COEFS_PER_NODE * sizeof(gf::Real);
+        const size_t mem_bytes = n_node_total * CpmlStrain::MEMORY_PER_NODE * sizeof(gf::Real);
+        GF_CUDA_CHECK(cudaMalloc(&d_pml_region, region_bytes));
+        GF_CUDA_CHECK(cudaMalloc(&d_pml_coef_strain, coef_bytes));
+        GF_CUDA_CHECK(cudaMalloc(&d_rmemory_strain, mem_bytes));
+        GF_CUDA_CHECK(cudaMemcpy(d_pml_region, pml_region, region_bytes, cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(
+            cudaMemcpy(d_pml_coef_strain, pml_coef_strain, coef_bytes, cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(
+            cudaMemcpy(d_rmemory_strain, rmemory_strain, mem_bytes, cudaMemcpyHostToDevice));
+    }
+
+    gf::Real* d_rmemory_sls = nullptr;
+    gf::Real* d_strain_old = nullptr;
+    gf::Real* d_sls_decay = nullptr;
+    gf::Real* d_sls_forcing_mu = nullptr;
+    gf::Real* d_sls_forcing_kappa = nullptr;
+    const bool use_sls = has_attenuation && rmemory_sls && strain_old && sls_decay &&
+                         sls_forcing_mu && sls_forcing_kappa;
+    const size_t sls_mem_bytes = n_node_total * SLS::MEMORY_PER_NODE * sizeof(gf::Real);
+    const size_t sls_strain_bytes = n_node_total * SLS::VOIGT_COMPONENTS * sizeof(gf::Real);
+    if (use_sls) {
+        const size_t decay_bytes = n_node_total * SLS::N_SLS * sizeof(gf::Real);
+        const size_t forcing_bytes =
+            n_node_total * SLS::N_SLS * SLS::FORCING_WEIGHTS * sizeof(gf::Real);
+        GF_CUDA_CHECK(cudaMalloc(&d_rmemory_sls, sls_mem_bytes));
+        GF_CUDA_CHECK(cudaMalloc(&d_strain_old, sls_strain_bytes));
+        GF_CUDA_CHECK(cudaMalloc(&d_sls_decay, decay_bytes));
+        GF_CUDA_CHECK(cudaMalloc(&d_sls_forcing_mu, forcing_bytes));
+        GF_CUDA_CHECK(cudaMalloc(&d_sls_forcing_kappa, forcing_bytes));
+        GF_CUDA_CHECK(
+            cudaMemcpy(d_rmemory_sls, rmemory_sls, sls_mem_bytes, cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(
+            cudaMemcpy(d_strain_old, strain_old, sls_strain_bytes, cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(d_sls_decay, sls_decay, decay_bytes, cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(
+            cudaMemcpy(d_sls_forcing_mu, sls_forcing_mu, forcing_bytes, cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(d_sls_forcing_kappa, sls_forcing_kappa, forcing_bytes,
+                                 cudaMemcpyHostToDevice));
     }
 
     // --- Copy displacement to device ---
     copy_u_to_device(g_cuda_buffers, u);
 
     // --- Zero device residual ---
-    GF_CUDA_CHECK(cudaMemset(g_cuda_buffers.d_r, 0, n_elem * n_node * 3 * sizeof(gf::Real)));
+    GF_CUDA_CHECK(cudaMemset(g_cuda_buffers.d_r, 0, n_node_total * 3 * sizeof(gf::Real)));
 
     // --- Launch kernel (one block per element) ---
     dim3 block(NGLL, NGLL, NGLL);
@@ -205,24 +209,40 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
     element_residual_kernel<<<grid, block>>>(
         g_cuda_buffers.d_dxi_dx, g_cuda_buffers.d_jacobian, g_cuda_buffers.d_lambda,
         g_cuda_buffers.d_mu, g_cuda_buffers.d_D, g_cuda_buffers.d_weights, NGLL,
-        g_cuda_buffers.d_u, g_cuda_buffers.d_r, nullptr, nullptr, nullptr, nullptr, nullptr,
-        nullptr, nullptr, nullptr, false);
+        g_cuda_buffers.d_u, g_cuda_buffers.d_r, d_pml_region, d_pml_coef_strain, d_rmemory_strain,
+        d_rmemory_sls, d_strain_old, d_sls_decay, d_sls_forcing_mu, d_sls_forcing_kappa, use_sls);
 
     // --- Check for launch errors ---
     GF_CUDA_CHECK(cudaGetLastError());
 
-    // --- Copy residual back to host ---
+    // --- Copy residual (and updated SLS state) back to host ---
     copy_r_to_host(g_cuda_buffers, r);
-
-    // --- Synchronize ---
-    GF_CUDA_CHECK(cudaDeviceSynchronize());
+    if (use_sls) {
+        GF_CUDA_CHECK(
+            cudaMemcpy(rmemory_sls, d_rmemory_sls, sls_mem_bytes, cudaMemcpyDeviceToHost));
+        GF_CUDA_CHECK(
+            cudaMemcpy(strain_old, d_strain_old, sls_strain_bytes, cudaMemcpyDeviceToHost));
+        GF_CUDA_CHECK(cudaFree(d_rmemory_sls));
+        GF_CUDA_CHECK(cudaFree(d_strain_old));
+        GF_CUDA_CHECK(cudaFree(d_sls_decay));
+        GF_CUDA_CHECK(cudaFree(d_sls_forcing_mu));
+        GF_CUDA_CHECK(cudaFree(d_sls_forcing_kappa));
+    }
+    if (d_pml_region) {
+        GF_CUDA_CHECK(cudaFree(d_pml_region));
+        GF_CUDA_CHECK(cudaFree(d_pml_coef_strain));
+        GF_CUDA_CHECK(cudaFree(d_rmemory_strain));
+    }
 }
 
 // -----------------------------------------------------------------------
 // Element residual kernel launch (GPU-native mode)
 // -----------------------------------------------------------------------
 void cuda_launch_element_residual(const CudaDeviceState& state, int ngll, int n_elem) {
-    const int n_node = ngll * ngll * ngll;
+    const size_t n_node = static_cast<size_t>(ngll) * ngll * ngll;
+    if (n_node > 1024) {
+        throw std::runtime_error("NGLL^3 exceeds CUDA block limit of 1024 threads");
+    }
     dim3 block(ngll, ngll, ngll);
     dim3 grid(n_elem, 1, 1);
 
@@ -230,14 +250,14 @@ void cuda_launch_element_residual(const CudaDeviceState& state, int ngll, int n_
         state.use_global_dof ? state.d_local_cell_displacement : state.d_displacement_tilde;
     gf::Real* d_output = state.use_global_dof ? state.d_local_cell_residual : state.d_residual;
 
-    GF_CUDA_CHECK(cudaMemset(d_output, 0, n_elem * n_node * 3 * sizeof(gf::Real)));
+    GF_CUDA_CHECK(
+        cudaMemset(d_output, 0, static_cast<size_t>(n_elem) * n_node * 3 * sizeof(gf::Real)));
     element_residual_kernel<<<grid, block>>>(
         state.d_dxi_dx, state.d_jacobian, state.d_lambda_, state.d_mu_, state.d_D, state.d_weights,
         ngll, d_input, d_output, state.d_pml_region, state.d_pml_coef_strain,
         state.d_rmemory_strain, state.d_rmemory_sls, state.d_strain_old, state.d_sls_decay,
         state.d_sls_forcing_mu, state.d_sls_forcing_kappa, state.has_attenuation);
     GF_CUDA_CHECK(cudaGetLastError());
-    GF_CUDA_CHECK(cudaDeviceSynchronize());
 }
 
 }  // namespace gf

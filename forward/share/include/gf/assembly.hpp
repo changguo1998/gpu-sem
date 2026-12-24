@@ -30,12 +30,4 @@ void gather_from_rank(const std::vector<gf::Real>& rank_node_field,
                       const std::vector<int32_t>& local_cell2rank_node, int n_local_cell,
                       int n_node, std::vector<gf::Real>& local_cell_field);
 
-// ---- Legacy API (kept for existing test linkage, DEPRECATED) ----
-
-void assemble_residual(const std::vector<gf::Real>& local_cell_residual, const RankData& rank_data,
-                       std::vector<gf::Real>& rank_node_residual);
-
-void add_source_to_rhs(int elem_idx, int gll_i, int gll_j, int gll_k, gf::Real fx, gf::Real fy,
-                       gf::Real fz, const RankData& rank_data, std::vector<gf::Real>& rhs);
-
 }  // namespace gf

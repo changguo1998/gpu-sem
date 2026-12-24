@@ -83,21 +83,6 @@ if(GF_USER_CONFIG)
     target_compile_definitions(gf_preprocess PRIVATE GF_HAS_USER_MATERIAL)
 endif()
 
-# ── Legacy material-only source (deprecated) ───────────────────────────────
-
-set(GF_MATERIAL_USER_SOURCE
-    ""
-    CACHE FILEPATH "Path to material-only .cpp (deprecated, use GF_USER_CONFIG)")
-
-if(GF_MATERIAL_USER_SOURCE AND NOT GF_USER_CONFIG)
-    if(NOT EXISTS "${GF_MATERIAL_USER_SOURCE}")
-        message(FATAL_ERROR "GF_MATERIAL_USER_SOURCE not found: ${GF_MATERIAL_USER_SOURCE}")
-    endif()
-    target_sources(gf_preprocess PRIVATE "${GF_MATERIAL_USER_SOURCE}")
-    target_compile_definitions(gf_preprocess PRIVATE GF_HAS_USER_MATERIAL)
-    message(STATUS "User material (legacy): ${GF_MATERIAL_USER_SOURCE}")
-endif()
-
 # ── Include paths, libraries ────────────────────────────────────────────────
 
 target_include_directories(

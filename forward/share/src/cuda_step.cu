@@ -99,13 +99,13 @@ __global__ void scatter_to_rank_kernel(const gf::Real* d_local_cell_residual,
                                        const int* d_local_cell2rank_node,
                                        gf::Real* d_rank_node_residual, int n_local_cell,
                                        int n_node) {
-    int idx = blockDim.x * blockIdx.x + threadIdx.x;
-    int total = n_local_cell * n_node * 3;
+    size_t idx = static_cast<size_t>(blockDim.x) * blockIdx.x + threadIdx.x;
+    size_t total = static_cast<size_t>(n_local_cell) * n_node * 3;
     if (idx < total) {
-        int direction = idx % 3;
-        int node = (idx / 3) % n_node;
-        int elem = idx / (n_node * 3);
-        int node_id = d_local_cell2rank_node[elem * n_node + node];
+        int direction = static_cast<int>(idx % 3);
+        int node = static_cast<int>((idx / 3) % n_node);
+        size_t elem = idx / (static_cast<size_t>(n_node) * 3);
+        size_t node_id = static_cast<size_t>(d_local_cell2rank_node[elem * n_node + node]);
         atomicAdd(&d_rank_node_residual[node_id * 3 + direction], d_local_cell_residual[idx]);
     }
 }
@@ -115,13 +115,13 @@ __global__ void scatter_to_rank_kernel(const gf::Real* d_local_cell_residual,
 __global__ void gather_from_rank_kernel(const gf::Real* d_rank_node_field,
                                         const int* d_local_cell2rank_node, gf::Real* d_elem_field,
                                         int n_local_cell, int n_node) {
-    int idx = blockDim.x * blockIdx.x + threadIdx.x;
-    int total = n_local_cell * n_node * 3;
+    size_t idx = static_cast<size_t>(blockDim.x) * blockIdx.x + threadIdx.x;
+    size_t total = static_cast<size_t>(n_local_cell) * n_node * 3;
     if (idx < total) {
-        int direction = idx % 3;
-        int node = (idx / 3) % n_node;
-        int elem = idx / (n_node * 3);
-        int node_id = d_local_cell2rank_node[elem * n_node + node];
+        int direction = static_cast<int>(idx % 3);
+        int node = static_cast<int>((idx / 3) % n_node);
+        size_t elem = idx / (static_cast<size_t>(n_node) * 3);
+        size_t node_id = static_cast<size_t>(d_local_cell2rank_node[elem * n_node + node]);
         d_elem_field[idx] = d_rank_node_field[node_id * 3 + direction];
     }
 }
@@ -197,7 +197,6 @@ void cuda_newmark_predict(CudaDeviceState& state, gf::Real dt, gf::Real beta) {
             state.d_acceleration, dt, beta_factor, state.n_dof);
     }
     GF_CUDA_CHECK(cudaGetLastError());
-    GF_CUDA_CHECK(cudaDeviceSynchronize());
 }
 
 /// GPU-native: zero the residual array before element accumulation.
@@ -224,22 +223,9 @@ void cuda_pml_damping(CudaDeviceState& state) {
 
 /// GPU-native: launch source injection kernel.
 void cuda_source_injection(CudaDeviceState& state, int direction, gf::Real stf_val,
-                           const gf::Real* h_src_weights, int n_src_cell) {
-    if (stf_val == 0.0f || n_src_cell == 0)
+                           int n_src_cell) {
+    if (stf_val == 0.0f || n_src_cell == 0 || state.d_src_weights == nullptr)
         return;
-
-    // Upload source weights to device (cached)
-    static gf::Real* d_src_weights = nullptr;
-    static int d_src_weights_size = 0;
-    int total_weights = n_src_cell * state.n_node;
-    if (d_src_weights == nullptr || d_src_weights_size < total_weights) {
-        if (d_src_weights)
-            cudaFree(d_src_weights);
-        GF_CUDA_CHECK(cudaMalloc(&d_src_weights, total_weights * sizeof(gf::Real)));
-        d_src_weights_size = total_weights;
-    }
-    GF_CUDA_CHECK(cudaMemcpy(d_src_weights, h_src_weights, total_weights * sizeof(gf::Real),
-                             cudaMemcpyHostToDevice));
 
     int block = 256;
     int total_threads = n_src_cell * state.n_node;
@@ -248,7 +234,7 @@ void cuda_source_injection(CudaDeviceState& state, int direction, gf::Real stf_v
     // Source always injects into element-local residual
     // (with global DOF: local_cell_residual → scatter_to_rank later)
     gf::Real* d_target = state.use_global_dof ? state.d_local_cell_residual : state.d_residual;
-    source_injection_kernel<<<grid, block>>>(d_target, d_src_weights, stf_val, direction,
+    source_injection_kernel<<<grid, block>>>(d_target, state.d_src_weights, stf_val, direction,
                                              n_src_cell, state.n_node, state.d_src_elem_offsets);
     GF_CUDA_CHECK(cudaGetLastError());
 }
@@ -267,7 +253,6 @@ void cuda_newmark_correct(CudaDeviceState& state, gf::Real dt, gf::Real beta, gf
             state.d_mass, dt, beta, gamma, state.n_dof, state.n_total_nodes);
     }
     GF_CUDA_CHECK(cudaGetLastError());
-    GF_CUDA_CHECK(cudaDeviceSynchronize());
 }
 
 /// GPU-native: copy displacement/velocity/acceleration state to host.
@@ -311,6 +296,19 @@ void cuda_copy_state_from_host(CudaDeviceState& state, const std::vector<gf::Rea
             cudaMemcpy(state.d_velocity, h_velocity.data(), bytes, cudaMemcpyHostToDevice));
         GF_CUDA_CHECK(cudaMemcpy(state.d_acceleration, h_acceleration.data(), bytes,
                                  cudaMemcpyHostToDevice));
+    }
+}
+
+void cuda_copy_damping_from_host(CudaDeviceState& state,
+                                 const std::vector<gf::Real>& h_pml_damping) {
+    if (h_pml_damping.empty() || !state.allocated)
+        return;
+    if (state.use_global_dof && state.d_rank_node_damping != nullptr) {
+        GF_CUDA_CHECK(cudaMemcpy(state.d_rank_node_damping, h_pml_damping.data(),
+                                 h_pml_damping.size() * sizeof(gf::Real), cudaMemcpyHostToDevice));
+    } else if (!state.use_global_dof && state.d_pml != nullptr) {
+        GF_CUDA_CHECK(cudaMemcpy(state.d_pml, h_pml_damping.data(),
+                                 h_pml_damping.size() * sizeof(gf::Real), cudaMemcpyHostToDevice));
     }
 }
 
@@ -785,20 +783,29 @@ CudaDeviceState cuda_allocate_state(
     int D_bytes = ngll * ngll * sizeof(gf::Real);
     alloc_d(state.d_D, D_bytes);
     alloc_d(state.d_weights, ngll * sizeof(gf::Real));
-    if (state.n_src_cell > 0)
-        alloc_d(state.d_src_elem_offsets, state.n_src_cell * sizeof(int));
+    if (state.n_src_cell > 0) {
+        alloc_d(state.d_src_elem_offsets, static_cast<size_t>(state.n_src_cell) * sizeof(int));
+        GF_CUDA_CHECK(cudaMemset(state.d_src_elem_offsets, 0,
+                                 static_cast<size_t>(state.n_src_cell) * sizeof(int)));
+        if (!cfg.src_weights.empty()) {
+            const size_t weights_bytes = cfg.src_weights.size() * sizeof(gf::Real);
+            alloc_d(state.d_src_weights, weights_bytes);
+            upload(state.d_src_weights, cfg.src_weights.data(), weights_bytes);
+        }
+    }
 
-    upload(state.d_mass, mass.data(), state.n_total_nodes * sizeof(gf::Real));
-    upload(state.d_pml, pml_damping.data(), state.n_total_nodes * sizeof(gf::Real));
-    upload(state.d_dxi_dx, dxi_dx.data(), state.n_total_nodes * 9 * sizeof(gf::Real));
-    upload(state.d_jacobian, jacobian.data(), state.n_total_nodes * sizeof(gf::Real));
-    upload(state.d_lambda_, lambda_.data(), state.n_total_nodes * sizeof(gf::Real));
-    upload(state.d_mu_, mu_.data(), state.n_total_nodes * sizeof(gf::Real));
+    upload(state.d_mass, mass.data(), static_cast<size_t>(state.n_total_nodes) * sizeof(gf::Real));
+    upload(state.d_pml, pml_damping.data(),
+           static_cast<size_t>(state.n_total_nodes) * sizeof(gf::Real));
+    upload(state.d_dxi_dx, dxi_dx.data(),
+           static_cast<size_t>(state.n_total_nodes) * 9 * sizeof(gf::Real));
+    upload(state.d_jacobian, jacobian.data(),
+           static_cast<size_t>(state.n_total_nodes) * sizeof(gf::Real));
+    upload(state.d_lambda_, lambda_.data(),
+           static_cast<size_t>(state.n_total_nodes) * sizeof(gf::Real));
+    upload(state.d_mu_, mu_.data(), static_cast<size_t>(state.n_total_nodes) * sizeof(gf::Real));
     upload(state.d_D, h_D, D_bytes);
-    upload(state.d_weights, h_weights, ngll * sizeof(gf::Real));
-
-    if (state.n_src_cell > 0)
-        GF_CUDA_CHECK(cudaMemset(state.d_src_elem_offsets, 0, state.n_src_cell * sizeof(int)));
+    upload(state.d_weights, h_weights, static_cast<size_t>(ngll) * sizeof(gf::Real));
 
     if (state.use_global_dof) {
         // --- Global DOF arrays ---
@@ -999,8 +1006,10 @@ void cuda_free_state(CudaDeviceState& state) {
     f(state.d_jacobian);
     f(state.d_lambda_);
     f(state.d_mu_);
+    f(state.d_D);
     f(state.d_weights);
     f(state.d_src_elem_offsets);
+    f(state.d_src_weights);
     // Element-local state
     f(state.d_displacement);
     f(state.d_velocity);

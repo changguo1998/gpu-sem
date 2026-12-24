@@ -40,36 +40,4 @@ void gather_from_rank(const std::vector<gf::Real>& rank_node_field,
     }
 }
 
-// ---- Legacy API (for existing tests) ----
-
-void assemble_residual(const std::vector<gf::Real>& local_cell_residual, const RankData& rank_data,
-                       std::vector<gf::Real>& rank_node_residual) {
-    const int ngll = rank_data.ngll;
-    const int n_node = ngll * ngll * ngll;
-    const int n_dof_per_elem = n_node * 3;
-
-    for (int e = 0; e < rank_data.n_local_cell; ++e) {
-        const int global_offset = e * n_dof_per_elem;
-        const int local_offset = e * n_dof_per_elem;
-
-        for (int d = 0; d < n_dof_per_elem; ++d) {
-            rank_node_residual[global_offset + d] = local_cell_residual[local_offset + d];
-        }
-    }
-}
-
-void add_source_to_rhs(int elem_idx, int gll_i, int gll_j, int gll_k, gf::Real fx, gf::Real fy,
-                       gf::Real fz, const RankData& rank_data, std::vector<gf::Real>& rhs) {
-    const int ngll = rank_data.ngll;
-    const int n_node = ngll * ngll * ngll;
-
-    const int node_idx = (gll_i * ngll + gll_j) * ngll + gll_k;
-    const int elem_base = elem_idx * n_node * 3;
-    const int dof_base = elem_base + node_idx * 3;
-
-    rhs[dof_base + 0] += fx;
-    rhs[dof_base + 1] += fy;
-    rhs[dof_base + 2] += fz;
-}
-
 }  // namespace gf

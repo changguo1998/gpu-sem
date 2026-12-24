@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <vector>
 
-#include "gf/backend.hpp"
 #include "gf/types.hpp"
 
 namespace gf {

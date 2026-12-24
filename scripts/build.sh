@@ -32,6 +32,7 @@ BACKEND="auto"
 TARGET=""
 CLEAN=false
 DEBUG_MODE=OFF
+TESTS_MODE=OFF
 DOUBLE_PRECISION=OFF
 
 # ── Colors ────────────────────────────────────────────────────────────────
@@ -44,13 +45,15 @@ NC='\033[0m'
 # ── Help ──────────────────────────────────────────────────────────────────
 
 usage() {
+	local code="${1:-0}"
 	cat <<EOF
-Usage: $0 [--backend BACKEND] [--target TARGET] [--debug] [--double] [--clean] [-j N]
+Usage: $0 [--backend BACKEND] [--target TARGET] [--debug] [--tests] [--double] [--clean] [-j N]
 
 Options:
   --backend cpu|cuda    Device backend (default: auto-detect)
   --target TARGET       Build a specific target (e.g. gf_solver_elastic_mpi)
   --debug               Compile diagnostic code and tests (uses build-debug/)
+  --tests               Build C++/CUDA unit tests (enabled automatically by --debug)
   --double              Use FP64 for forward solvers (default: FP32)
   --clean               Remove selected build directory and rebuild
   -j N                  Parallel jobs (default: \$(nproc))
@@ -64,7 +67,7 @@ Examples:
   $0 --clean                             # clean rebuild
   $0 --target gf_postprocess             # single target
 EOF
-	exit 0
+	exit "$code"
 }
 
 # ── Configure ─────────────────────────────────────────────────────────────
@@ -77,16 +80,18 @@ configure() {
 	# but cmake find_package needs explicit hints).
 	local spack_prefixes=""
 	if command -v spack &>/dev/null; then
-		local hdf5_root mpix_root eigen_root
+		local hdf5_root mpix_root eigen_root metis_root
 		hdf5_root=$(spack location -i hdf5 2>/dev/null || echo "")
 		mpix_root=$(spack location -i openmpi 2>/dev/null || echo "")
 		eigen_root=$(spack location -i eigen 2>/dev/null || echo "")
+		metis_root=$(spack location -i metis 2>/dev/null || echo "")
 		[ -n "$hdf5_root" ] && spack_prefixes="${hdf5_root};${spack_prefixes}"
 		[ -n "$mpix_root" ] && spack_prefixes="${mpix_root};${spack_prefixes}"
 		[ -n "$eigen_root" ] && spack_prefixes="${eigen_root};${spack_prefixes}"
+		[ -n "$metis_root" ] && spack_prefixes="${metis_root};${spack_prefixes}"
 	fi
 
-	local cmake_args=(-B "$BUILD_DIR" -DGF_DEVICE_BACKEND="$backend" -DDEBUG="$DEBUG_MODE" -DGF_DOUBLE_PRECISION="$DOUBLE_PRECISION")
+	local cmake_args=(-B "$BUILD_DIR" -DGF_DEVICE_BACKEND="$backend" -DDEBUG="$DEBUG_MODE" -DBUILD_TESTING="$TESTS_MODE" -DGF_ENABLE_DIAGNOSTICS="$DEBUG_MODE" -DGF_DOUBLE_PRECISION="$DOUBLE_PRECISION")
 	if [ -n "$spack_prefixes" ]; then
 		cmake_args+=(-DCMAKE_PREFIX_PATH="$spack_prefixes")
 	fi
@@ -99,8 +104,9 @@ configure() {
 # Parse options
 while [ $# -gt 0 ]; do
 	case "$1" in
-	-h | --help) usage ;;
+	-h | --help) usage 0 ;;
 	--backend)
+		[ $# -ge 2 ] || { echo -e "${RED}Missing value for --backend${NC}" >&2; usage 1; }
 		case "$2" in
 		cpu | c) BACKEND="CPU" ;;
 		cuda | gpu | g) BACKEND="CUDA" ;;
@@ -112,6 +118,7 @@ while [ $# -gt 0 ]; do
 		shift 2
 		;;
 	--target)
+		[ $# -ge 2 ] || { echo -e "${RED}Missing value for --target${NC}" >&2; usage 1; }
 		TARGET="$2"
 		shift 2
 		;;
@@ -121,6 +128,11 @@ while [ $# -gt 0 ]; do
 		;;
 	--debug)
 		DEBUG_MODE=ON
+		TESTS_MODE=ON
+		shift
+		;;
+	--tests)
+		TESTS_MODE=ON
 		shift
 		;;
 	--clean)
@@ -128,16 +140,17 @@ while [ $# -gt 0 ]; do
 		shift
 		;;
 	-j)
+		[ $# -ge 2 ] || { echo -e "${RED}Missing value for -j${NC}" >&2; usage 1; }
 		JOBS="$2"
 		shift 2
 		;;
 	-*)
 		echo -e "${RED}Unknown option: $1${NC}" >&2
-		usage
+		usage 1
 		;;
 	*)
 		echo -e "${RED}Unexpected argument: $1${NC}" >&2
-		usage
+		usage 1
 		;;
 	esac
 done

@@ -4,9 +4,11 @@
 /// Uses Eigen for small-matrix linear algebra (already a project dependency).
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 
 #include "gf_config.h"
@@ -162,9 +164,25 @@ SourceResult locate_source(const Config& cfg, const double* gll_coords_flat, int
                            const int64_t* boundary_tag, const int* is_pml) {
     SourceResult result;
 
+    // Compute domain zmin from GLL coordinates (matches Python source_locator.py).
+    const int n_node_per_cell = ngll * ngll * ngll;
+    double domain_zmin = std::numeric_limits<double>::infinity();
+    for (int e = 0; e < n_cell; ++e) {
+        const double* ec = gll_coords_flat + static_cast<size_t>(e) * n_node_per_cell * 3;
+        for (int i = 0; i < n_node_per_cell; ++i) {
+            domain_zmin = std::min(domain_zmin, ec[i * 3 + 2]);
+        }
+    }
+    if (!std::isfinite(domain_zmin)) {
+        domain_zmin = 0.0;
+    }
+
     // User-specified source coordinates in meters.
-    Vec3 source_pt(cfg.source_x_m, cfg.source_y_m, cfg.source_z_m >= 0 ? cfg.source_z_m : 0.0);
-    bool is_buried = cfg.source_z_m >= 0;
+    const double target_z = cfg.source_z_m >= 0.0 ? cfg.source_z_m : domain_zmin;
+    Vec3 source_pt(cfg.source_x_m, cfg.source_y_m, target_z);
+    const double z_tol = 1e-8 * std::max(std::abs(domain_zmin), 1.0);
+    bool is_buried = (cfg.source_z_m >= 0.0) && (is_pml != nullptr) &&
+                     (std::abs(target_z - domain_zmin) > z_tol);
 
     // Determine candidate elements
     std::vector<int> candidates;

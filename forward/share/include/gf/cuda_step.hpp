@@ -29,6 +29,7 @@ struct CudaDeviceState {
     gf::Real* d_D = nullptr;            // [ngll * ngll] derivative matrix
     gf::Real* d_weights = nullptr;      // [ngll] quadrature weights
     int* d_src_elem_offsets = nullptr;  // [n_src_cell] local element index for source elems
+    gf::Real* d_src_weights = nullptr;  // [n_src_cell * n_node] Lagrange weights (uploaded once)
 
     // --- C-PML device buffers (persistent, allocated when has_cpml) ---
     int32_t* d_pml_region = nullptr;        // [n_local_cell]
@@ -130,7 +131,7 @@ void cuda_cpml_accel_contribution(CudaDeviceState& state, gf::Real solver_dt, in
 
 /// Source injection: add STF * weights to residual at source element nodes.
 void cuda_source_injection(CudaDeviceState& state, int direction, gf::Real stf_val,
-                           const gf::Real* h_src_weights, int n_src_cell);
+                           int n_src_cell);
 
 /// Newmark corrector.
 void cuda_newmark_correct(CudaDeviceState& state, gf::Real dt, gf::Real beta, gf::Real gamma);
@@ -144,6 +145,10 @@ void cuda_copy_state_to_host(const CudaDeviceState& state, std::vector<gf::Real>
 void cuda_copy_state_from_host(CudaDeviceState& state, const std::vector<gf::Real>& h_displacement,
                                const std::vector<gf::Real>& h_velocity,
                                const std::vector<gf::Real>& h_acceleration);
+
+/// Upload legacy PML damping vector from host when resuming a run.
+void cuda_copy_damping_from_host(CudaDeviceState& state,
+                                 const std::vector<gf::Real>& h_pml_damping);
 
 /// Launch element residual kernel using pre-existing device pointers (GPU-native mode).
 void cuda_launch_element_residual(const CudaDeviceState& state, int ngll, int n_elem);

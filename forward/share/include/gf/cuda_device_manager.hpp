@@ -57,7 +57,7 @@ inline CudaDeviceBuffers allocate_device_buffers(int n_elem, int ngll, const gf:
     buf.n_elem = n_elem;
     buf.n_node_per_elem = ngll * ngll * ngll;
 
-    int n_node_total = n_elem * buf.n_node_per_elem;
+    const size_t n_node_total = static_cast<size_t>(n_elem) * buf.n_node_per_elem;
 
     // --- Allocate read-only geometry ---
     GF_CUDA_CHECK(cudaMalloc(&buf.d_dxi_dx, n_node_total * 9 * sizeof(gf::Real)));

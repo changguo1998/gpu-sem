@@ -11,6 +11,7 @@ import logging
 import math
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -74,14 +75,20 @@ def _find_binary(name: str, extra_dirs: list[str] | None = None) -> str | None:
     this_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(this_dir)
     candidates: list[str] = []
-    # Project bin/
+    bin_dir_env = os.environ.get("GF_BIN_DIR")
+    if bin_dir_env:
+        candidates.append(os.path.join(bin_dir_env, name))
+    # Project bin/ and bin-debug/
     candidates.append(os.path.join(project_root, "bin", name))
+    candidates.append(os.path.join(project_root, "bin-debug", name))
     # Source-adjacent
     candidates.append(os.path.join(this_dir, "cpp", name))
     candidates.append(os.path.join(this_dir, "cpp", "bin", name))
     candidates.append(os.path.join(this_dir, "cpp", "build", name))
     # PATH
-    candidates.append(name)
+    which_bin = shutil.which(name)
+    if which_bin:
+        candidates.append(which_bin)
     # Extra
     if extra_dirs:
         for d in extra_dirs:
@@ -90,6 +97,18 @@ def _find_binary(name: str, extra_dirs: list[str] | None = None) -> str | None:
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             return os.path.abspath(cand)
     return None
+
+
+def _ensure_domain_attrs(model_path: str, domain_bounds: dict[str, float]) -> None:
+    """Ensure /domain/ attributes exist in model.h5 (C++ reads them)."""
+    try:
+        with h5py.File(model_path, "a") as f:
+            dom = f.require_group("domain")
+            for key in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax"):
+                if key not in dom.attrs:
+                    dom.attrs[key] = float(domain_bounds[key])
+    except Exception:
+        logger.warning("Could not write domain attrs to model.h5", exc_info=True)
 
 
 def _init_accelerators() -> None:
@@ -133,8 +152,6 @@ def step_gll_geometry(
     N = int(config.polynomial_order)
     if _PREPROCESS_BINARY is not None:
         # Ensure domain attrs for C++
-        from preprocess.accelerator import _ensure_domain_attrs
-
         _ensure_domain_attrs(model_path, domain_bounds)
 
         pml = getattr(config, "pml_thickness", {}) or {}
@@ -288,7 +305,9 @@ def step_pml(
     else:
         from preprocess.boundary_detector import detect_boundaries
 
-        _, is_pml = detect_boundaries(topology, domain_bounds)
+        _, is_pml = detect_boundaries(
+            topology, domain_bounds, absorb_zmin=int(pml_thickness_cfg.get("zmin", 0)) > 0
+        )
 
     # PML damping (Python)
     logger.info("Computing PML damping (Python)...")
@@ -693,13 +712,9 @@ def main() -> None:
     stage_start = time.perf_counter()
     n_ranks = int(config.n_ranks)
     logger.info(f"Partitioning into {n_ranks} ranks...")
-    try:
-        from preprocess.partition import partition
+    from preprocess.partition import partition
 
-        partition_result = partition(topology, n_gll, n_ranks)
-    except ImportError:
-        partition_result = None
-        logger.info("  partition.py not available — skipping")
+    partition_result = partition(topology, n_gll, n_ranks, model_path=model_path)
     _profile_record(profile, "partition", stage_start)
 
     # ── Step 9: Recording map ──

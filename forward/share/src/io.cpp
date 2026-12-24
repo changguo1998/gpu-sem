@@ -67,8 +67,8 @@ std::vector<T> read_dataset_impl(hid_t file_id, const std::string& name) {
     H5FileGuard space_guard(dspace);
 
     int ndims = H5Sget_simple_extent_ndims(dspace);
-    if (ndims < 0) {
-        throw std::runtime_error("H5Sget_simple_extent_ndims failed for: " + name);
+    if (ndims < 0 || ndims > 8) {
+        throw std::runtime_error("Invalid dataset rank for: " + name);
     }
 
     hsize_t dims[8];
@@ -216,8 +216,19 @@ RankData read_partition(const std::string& path, int rank) {
     // coords has shape [n_elem, NGLL, NGLL, NGLL, 3]
     {
         hid_t dset = H5Dopen2(fid, "/field/cell/coords", H5P_DEFAULT);
+        if (dset < 0) {
+            throw std::runtime_error("read_partition: missing /field/cell/coords in " + path);
+        }
+        H5FileGuard dset_guard(dset);
         hid_t dspace = H5Dget_space(dset);
+        if (dspace < 0) {
+            throw std::runtime_error("read_partition: H5Dget_space failed for /field/cell/coords");
+        }
+        H5FileGuard space_guard(dspace);
         int ndims = H5Sget_simple_extent_ndims(dspace);
+        if (ndims < 0 || ndims > 8) {
+            throw std::runtime_error("read_partition: invalid coords rank in " + path);
+        }
         hsize_t dims[8];
         H5Sget_simple_extent_dims(dspace, dims, nullptr);
         if (ndims >= 4) {
@@ -225,8 +236,6 @@ RankData read_partition(const std::string& path, int rank) {
         } else {
             data.ngll = 5;  // default N+1=5
         }
-        H5Sclose(dspace);
-        H5Dclose(dset);
     }
 
     // --- Read geometry and material fields ---
@@ -248,7 +257,17 @@ RankData read_partition(const std::string& path, int rank) {
     data.pml_coef_beta = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_beta");
     data.pml_coef_abar = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_abar");
     data.pml_coef_strain = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_strain");
-    data.has_cpml = !data.pml_coef_abar.empty();
+    const bool has_any_cpml = !data.pml_region.empty() || !data.pml_coef_alpha.empty() ||
+                              !data.pml_coef_beta.empty() || !data.pml_coef_abar.empty() ||
+                              !data.pml_coef_strain.empty();
+    data.has_cpml = !data.pml_region.empty() && !data.pml_coef_alpha.empty() &&
+                    !data.pml_coef_beta.empty() && !data.pml_coef_abar.empty() &&
+                    !data.pml_coef_strain.empty();
+    if (has_any_cpml && !data.has_cpml) {
+        throw std::runtime_error(
+            "Incomplete C-PML fields: pml_region, pml_coef_alpha, pml_coef_beta, "
+            "pml_coef_abar, and pml_coef_strain are all required");
+    }
 
     // --- Read SLS attenuation data (optional) ---
     data.tau_sigma = try_read_dataset<gf::Real>(fid, "/field/cell/tau_sigma");
@@ -483,6 +502,8 @@ RankData read_partition_all(const std::string& partition_dir) {
         int max_id = *std::max_element(merged.local_cell2rank_node.begin(),
                                        merged.local_cell2rank_node.end());
         merged.n_rank_node = max_id + 1;
+    } else {
+        merged.n_rank_node = 0;
     }
 
     return merged;
@@ -508,6 +529,11 @@ RankData read_partition_range(const std::string& partition_dir, int effective_ra
         throw std::runtime_error(
             "read_partition_range: effective_rank=" + std::to_string(effective_rank) +
             " >= n_effective=" + std::to_string(n_effective));
+    }
+    if (n_effective > 1 && n_effective != n_partitions) {
+        throw std::runtime_error(
+            "Multi-rank partition reduction (1 < effective_nprocs < n_partitions) is "
+            "unsupported: run with n_ranks equal to partition count or on 1 GPU");
     }
 
     // Block distribution
@@ -698,10 +724,10 @@ ConfigData read_config(const std::string& path) {
         cfg.cfl_safety = cfl.empty() ? 1.0 : cfl[0];
 
         cfg.snapshot_stride = 1;
-        cfg.snapshot_precision = "float64";
+        cfg.snapshot_precision = "float32";
         auto use_f32 = try_read_dataset<int64_t>(fid, "use_float32");
-        if (!use_f32.empty() && use_f32[0] == 1)
-            cfg.snapshot_precision = "float32";
+        if (!use_f32.empty())
+            cfg.snapshot_precision = (use_f32[0] == 1) ? "float32" : "float64";
     }
 
     // Domain bounds: new schema stores attributes under /domain; keep legacy fallback.

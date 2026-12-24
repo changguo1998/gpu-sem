@@ -89,8 +89,8 @@ public:
     RestartWriter& operator=(const RestartWriter&) = delete;
 
 private:
-    hid_t file_id_;
     std::string filepath_;
+    int rank_;
     int n_elem_local_;
     int ngll_;
     std::string source_direction_;

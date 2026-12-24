@@ -1,7 +1,18 @@
 # forward/CMakeLists.txt — top-level for the forward solver module
 cmake_minimum_required(VERSION 3.18)
 project(gf_forward LANGUAGES CXX C)
-if(CMAKE_CUDA_COMPILER OR DEFINED ENV{CUDACXX})
+if(NOT DEFINED GF_DEVICE_BACKEND)
+    set(GF_DEVICE_BACKEND
+        "AUTO"
+        CACHE STRING "Device backend: AUTO, CPU, or CUDA")
+    string(TOUPPER "${GF_DEVICE_BACKEND}" GF_DEVICE_BACKEND)
+endif()
+if(NOT DEFINED GF_CUDA_ARCHITECTURES)
+    set(GF_CUDA_ARCHITECTURES
+        "80;86;87;90"
+        CACHE STRING "CUDA SM architectures")
+endif()
+if(NOT GF_DEVICE_BACKEND STREQUAL "CPU" AND (CMAKE_CUDA_COMPILER OR DEFINED ENV{CUDACXX}))
     enable_language(CUDA)
 endif()
 include(GNUInstallDirs)
@@ -21,10 +32,15 @@ else()
     message(WARNING "MPI not found — MPI solver targets will NOT be built")
 endif()
 
-find_package(Eigen3 REQUIRED)
 find_package(HDF5 REQUIRED COMPONENTS C)
-# CUDA: optional, for GPU-accelerated solvers
-find_package(CUDAToolkit)
+# CUDA: optional, for GPU-accelerated solvers (skipped when GF_DEVICE_BACKEND=CPU)
+if(GF_DEVICE_BACKEND STREQUAL "CPU")
+    set(CUDAToolkit_FOUND FALSE)
+elseif(GF_DEVICE_BACKEND STREQUAL "CUDA")
+    find_package(CUDAToolkit REQUIRED)
+else()
+    find_package(CUDAToolkit QUIET)
+endif()
 
 # -----------------------------------------------------------------------
 # Common solver-target generator (shared by elastic, viscoelastic, ...)
@@ -38,7 +54,7 @@ function(add_gf_physics_solvers)
 
     # Library / executable naming
     set(LIB_CPU ${ARG_LIB})
-    set(LIB_CUDA_NOSPI ${ARG_LIB}_cuda_nompi)
+    set(LIB_CUDA_NOMPI ${ARG_LIB}_cuda_nompi)
     set(LIB_CUDA ${ARG_LIB}_cuda)
     set(EXE_MPI gf_solver_${ARG_SOLVER}_mpi)
     set(EXE_CUDA gf_solver_${ARG_SOLVER}_cuda)
@@ -53,8 +69,6 @@ function(add_gf_physics_solvers)
     # Include paths
     set(INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/../share/include" ${ARG_EXTRA_INCLUDES}
                  "${HDF5_INCLUDE_DIRS}")
-    get_filename_component(_ep "${Eigen3_DIR}/../../.." ABSOLUTE)
-    list(APPEND INCLUDES "${_ep}/include/eigen3")
 
     # ── 1. CPU + MPI ──
     if(MPI_FOUND)
@@ -75,21 +89,20 @@ function(add_gf_physics_solvers)
 
     # ── 2. CUDA, no MPI (single GPU) ──
     if(CUDAToolkit_FOUND)
-        add_library(${LIB_CUDA_NOSPI} STATIC ${ARG_CUDA_ELEM_SRCS} ${SHARED_SRCS} ${NOOP_EXCHANGE}
+        add_library(${LIB_CUDA_NOMPI} STATIC ${ARG_CUDA_ELEM_SRCS} ${SHARED_SRCS} ${NOOP_EXCHANGE}
                                              ${CUDA_STEP} ${ARG_EXTRA_SRCS})
-        target_include_directories(${LIB_CUDA_NOSPI} PUBLIC ${INCLUDES})
-        target_compile_options(${LIB_CUDA_NOSPI}
-                               PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-I${_ep}/include/eigen3>)
-        target_link_libraries(${LIB_CUDA_NOSPI} PUBLIC libgf_shared CUDA::cudart)
-        target_compile_definitions(${LIB_CUDA_NOSPI} PRIVATE GF_ACTIVE_BACKEND=1 GF_WITH_CUDA
+        target_include_directories(${LIB_CUDA_NOMPI} PUBLIC ${INCLUDES})
+        target_link_libraries(${LIB_CUDA_NOMPI} PUBLIC libgf_shared CUDA::cudart)
+        target_compile_definitions(${LIB_CUDA_NOMPI} PRIVATE GF_ACTIVE_BACKEND=1 GF_WITH_CUDA
                                                              GF_NO_MPI)
-        target_compile_features(${LIB_CUDA_NOSPI} PUBLIC cxx_std_17)
-        target_compile_options(${LIB_CUDA_NOSPI}
+        target_compile_features(${LIB_CUDA_NOMPI} PUBLIC cxx_std_17)
+        target_compile_options(${LIB_CUDA_NOMPI}
                                PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
-        set_target_properties(${LIB_CUDA_NOSPI} PROPERTIES CUDA_ARCHITECTURES "80;86;87;90")
+        set_target_properties(${LIB_CUDA_NOMPI} PROPERTIES CUDA_ARCHITECTURES
+                                                           "${GF_CUDA_ARCHITECTURES}")
 
         add_executable(${EXE_CUDA} src/main.cpp)
-        target_link_libraries(${EXE_CUDA} PRIVATE ${LIB_CUDA_NOSPI})
+        target_link_libraries(${EXE_CUDA} PRIVATE ${LIB_CUDA_NOMPI})
         target_compile_definitions(${EXE_CUDA} PRIVATE GF_WITH_CUDA GF_NO_MPI)
         set_target_properties(${EXE_CUDA} PROPERTIES RUNTIME_OUTPUT_DIRECTORY
                                                      "${GF_RUNTIME_OUTPUT_DIRECTORY}")
@@ -103,14 +116,12 @@ function(add_gf_physics_solvers)
         add_library(${LIB_CUDA} STATIC ${ARG_CUDA_ELEM_SRCS} ${SHARED_SRCS} ${MPI_EXCHANGE}
                                        ${CUDA_STEP} ${ARG_EXTRA_SRCS})
         target_include_directories(${LIB_CUDA} PUBLIC ${INCLUDES})
-        target_compile_options(${LIB_CUDA}
-                               PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-I${_ep}/include/eigen3>)
         target_link_libraries(${LIB_CUDA} PUBLIC libgf_shared MPI::MPI_CXX CUDA::cudart)
         target_compile_definitions(${LIB_CUDA} PRIVATE GF_ACTIVE_BACKEND=1 GF_WITH_CUDA)
         target_compile_features(${LIB_CUDA} PUBLIC cxx_std_17)
         target_compile_options(${LIB_CUDA}
                                PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
-        set_target_properties(${LIB_CUDA} PROPERTIES CUDA_ARCHITECTURES "80;86;87;90")
+        set_target_properties(${LIB_CUDA} PROPERTIES CUDA_ARCHITECTURES "${GF_CUDA_ARCHITECTURES}")
 
         add_executable(${EXE_MPI_CUDA} src/main.cpp)
         target_link_libraries(${EXE_MPI_CUDA} PRIVATE ${LIB_CUDA})

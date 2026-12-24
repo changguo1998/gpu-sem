@@ -23,7 +23,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-BIN_DIR="${PROJECT_ROOT}/bin"
+BIN_DIR="${GF_BIN_DIR:-${PROJECT_ROOT}/bin}"
 MEMLIMIT="${SCRIPT_DIR}/with_mem_limit.sh" # host RAM cap (GF_MEM_LIMIT_GB, default 60, 0=off)
 
 # ── Colors ────────────────────────────────────────────────────────────────
@@ -41,21 +41,25 @@ PHYSICS=""
 BACKEND=""
 USE_MPI=""
 N_RANKS=""
+N_RANKS_EXPLICIT=false
 SOLVER_BIN=""
+INTERACTIVE_SOLVER_ARGS=()
 
 # ── Help ──────────────────────────────────────────────────────────────────
 
 usage() {
+	local code="${1:-0}"
 	cat <<EOF
 ${BOLD}gf-calculation solver selector${NC}
 
-Usage: $0 [--physics PHYSICS] [--backend BACKEND] [--mpi] [--n-ranks N] [-- SOLVER_ARGS...]
+Usage: $0 [--physics PHYSICS] [--backend BACKEND] [--mpi] [--n-ranks N] [--bin-dir DIR] [-- SOLVER_ARGS...]
 
 ${BOLD}Options:${NC}
   --physics elastic|viscoelastic    Solver physics
   --backend  cpu|cuda              Device backend
   --mpi                             Force MPI mode (auto-detected if omitted)
   --n-ranks N                       Number of MPI ranks (default: from config.py)
+  --bin-dir DIR                     Directory containing solver binaries (default: \$GF_BIN_DIR or bin/)
   -h, --help                        Show this help
 
 ${BOLD}Examples:${NC}
@@ -81,7 +85,7 @@ EOF
 	echo ""
 	echo "${BOLD}Environment:${NC}"
 	echo "  Source scripts/env.sh first to set up Spack + Python venv."
-	exit 0
+	exit "$code"
 }
 
 # ── Binary discovery ──────────────────────────────────────────────────────
@@ -114,6 +118,8 @@ resolve_solver() {
 		else
 			name="${name}_cuda"
 		fi
+	else
+		name="${name}_mpi"
 	fi
 
 	local path="${BIN_DIR}/${name}"
@@ -183,14 +189,16 @@ interactive() {
 
 	if [ "$USE_MPI" = "mpi" ]; then
 		read -r -p "Number of MPI ranks [default: auto from config.py]: " N_RANKS
+		if [ -n "$N_RANKS" ]; then
+			N_RANKS_EXPLICIT=true
+		fi
 	fi
 
 	local extra=""
 	read -r -p "Extra solver args (e.g. --direction x): " extra
+	INTERACTIVE_SOLVER_ARGS=()
 	if [ -n "$extra" ]; then
-		set -- $extra
-	else
-		set --
+		read -r -a INTERACTIVE_SOLVER_ARGS <<<"$extra"
 	fi
 }
 
@@ -200,12 +208,14 @@ main() {
 	# Parse options
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-h | --help) usage ;;
+		-h | --help) usage 0 ;;
 		--physics)
+			[ $# -ge 2 ] || { echo -e "${RED}Missing value for --physics${NC}" >&2; usage 1; }
 			PHYSICS="$2"
 			shift 2
 			;;
 		--backend)
+			[ $# -ge 2 ] || { echo -e "${RED}Missing value for --backend${NC}" >&2; usage 1; }
 			BACKEND="$2"
 			shift 2
 			;;
@@ -214,7 +224,14 @@ main() {
 			shift
 			;;
 		--n-ranks)
+			[ $# -ge 2 ] || { echo -e "${RED}Missing value for --n-ranks${NC}" >&2; usage 1; }
 			N_RANKS="$2"
+			N_RANKS_EXPLICIT=true
+			shift 2
+			;;
+		--bin-dir)
+			[ $# -ge 2 ] || { echo -e "${RED}Missing value for --bin-dir${NC}" >&2; usage 1; }
+			BIN_DIR="$2"
 			shift 2
 			;;
 		--)
@@ -223,11 +240,11 @@ main() {
 			;;
 		-*)
 			echo -e "${RED}Unknown option: $1${NC}" >&2
-			usage
+			usage 1
 			;;
 		*)
 			echo -e "${RED}Unexpected argument: $1${NC}" >&2
-			usage
+			usage 1
 			;;
 		esac
 	done
@@ -236,6 +253,9 @@ main() {
 	# Interactive if no physics
 	if [ -z "$PHYSICS" ]; then
 		interactive || return 1
+		if [ ${#INTERACTIVE_SOLVER_ARGS[@]} -gt 0 ]; then
+			solver_args=("${INTERACTIVE_SOLVER_ARGS[@]}")
+		fi
 	else
 		if [ -z "$BACKEND" ]; then
 			echo -e "${RED}--backend is required (cpu or cuda)${NC}" >&2
@@ -261,7 +281,7 @@ main() {
 
 	if $use_mpi; then
 		local n="${N_RANKS:-1}"
-		if [ -z "$N_RANKS" ] || [ "$n" = "1" ]; then
+		if ! $N_RANKS_EXPLICIT; then
 			local config_ranks=""
 			if [ -f "config.py" ]; then
 				config_ranks=$(python3 -c "import config; print(config.n_ranks)" 2>/dev/null || echo "")

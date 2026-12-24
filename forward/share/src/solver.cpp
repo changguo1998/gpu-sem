@@ -22,8 +22,9 @@
 #include <vector>
 
 #include "gf/assembly.hpp"
-#include "gf/backend.hpp"
 #ifdef GF_WITH_CUDA
+#include <cuda_runtime.h>
+
 #include "gf/cuda_step.hpp"
 #endif
 #include "gf/attenuation.hpp"
@@ -41,7 +42,7 @@ namespace gf {
 
 namespace {
 
-#ifdef DEBUG
+#if defined(GF_ENABLE_DIAGNOSTICS) || defined(DEBUG)
 struct ForwardProfile {
     bool enabled = std::getenv("GF_FORWARD_PROFILE") != nullptr;
     std::chrono::steady_clock::time_point total_start = std::chrono::steady_clock::now();
@@ -316,10 +317,13 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
         int n_local_cell_dof =
             n_local_cell * n_node * 3;  // element-local DOF for kernel temp arrays
 
-        // Use global DOF numbering if local_cell2rank_node is available (CG-SEM assembly).
-        // Fall back to element-local DOF (backward compat) otherwise.
+        // Use global DOF numbering (CG-SEM assembly).
         bool use_global_dof = (part.n_rank_node > 0 && !part.local_cell2rank_node.empty());
-        int n_rank_dof = use_global_dof ? part.n_rank_node * 3 : n_local_cell_dof;
+        if (!use_global_dof) {
+            throw std::runtime_error(
+                "CG-SEM global DOF mapping (local_cell2rank_node) is required");
+        }
+        int n_rank_dof = part.n_rank_node * 3;
 
         logger.info("  n_local_cell=" + std::to_string(n_local_cell) +
                     " n_gll_per_elem=" + std::to_string(n_node) +
@@ -569,7 +573,8 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                                                       dudeta[component] * dxi_dx_ptr[7] +
                                                       dudzeta[component] * dxi_dx_ptr[8];
                             }
-                            int strain_offset = elem * n_node * 6 + node_idx * 6;
+                            const size_t strain_offset =
+                                (static_cast<size_t>(elem) * n_node + node_idx) * 6;
                             full_strain[strain_offset + 0] = du_dx[0][0];
                             full_strain[strain_offset + 1] = du_dx[1][1];
                             full_strain[strain_offset + 2] = du_dx[2][2];
@@ -723,6 +728,10 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
         cuda_upload_sls_data(gpu_state, part, n_node);
         if (start_step > 0 || periodic) {
             cuda_copy_state_from_host(gpu_state, displacement, velocity, acceleration);
+            if (start_step > 0 && !part.has_cpml) {
+                cuda_copy_damping_from_host(gpu_state,
+                                            use_global_dof ? rank_node_damping : part.pml_damping);
+            }
         }
         GF_CUDA_PROFILE_CREATE(cuda_step_profile, profile);
 #endif
@@ -777,7 +786,6 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                 cuda_gather_predicted(gpu_state);
                 GF_CUDA_PROFILE_RECORD(cuda_step_profile, 6);
 
-                cuda_zero_residual(gpu_state);
                 cuda_launch_element_residual(gpu_state, ngll, n_local_cell);
                 GF_CUDA_PROFILE_RECORD(cuda_step_profile, 7);
                 if (part.has_cpml) {
@@ -793,8 +801,7 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
                         stf_val = cfg.stf_values[step];
                     }
                     if (stf_val != 0.0) {
-                        cuda_source_injection(gpu_state, dir, stf_val, cfg.src_weights.data(),
-                                              cfg.n_src_cell);
+                        cuda_source_injection(gpu_state, dir, stf_val, cfg.n_src_cell);
                     }
                 }
                 GF_CUDA_PROFILE_RECORD(cuda_step_profile, 9);
@@ -1142,6 +1149,131 @@ int run_forward(const std::string& direction, bool resume_mode, int effective_np
     }
 
     return 0;
+}
+
+int run_cli(int argc, char** argv, const char* solver_name) {
+#ifndef GF_NO_MPI
+    MPI_Init(&argc, &argv);
+#endif
+    int rank = 0;
+    int nprocs = 1;
+#ifndef GF_NO_MPI
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+#endif
+
+    int effective_nprocs_pass = 0;
+#ifdef GF_WITH_CUDA
+    {
+        int n_devices = 0;
+        cudaError_t cerr = cudaGetDeviceCount(&n_devices);
+        if (cerr != cudaSuccess)
+            n_devices = 0;
+
+        if (n_devices == 0) {
+            if (rank == 0)
+                std::cerr << "Error: no CUDA-capable GPU found.\n";
+#ifndef GF_NO_MPI
+            MPI_Finalize();
+#endif
+            return 1;
+        }
+
+#ifndef GF_NO_MPI
+        MPI_Comm shm_comm;
+        MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &shm_comm);
+        int shm_size = 0;
+        int shm_rank = 0;
+        MPI_Comm_size(shm_comm, &shm_size);
+        MPI_Comm_rank(shm_comm, &shm_rank);
+        MPI_Comm_free(&shm_comm);
+
+        if (shm_size > n_devices) {
+            if (shm_size < nprocs) {
+                if (rank == 0) {
+                    std::cerr << "Error: " << shm_size << " MPI ranks on this node exceed "
+                              << n_devices << " local GPU(s) in a multi-node launch.\n";
+                }
+                MPI_Finalize();
+                return 1;
+            }
+            if (n_devices > 1) {
+                if (rank == 0) {
+                    std::cerr << "Error: reducing " << nprocs << " MPI ranks to " << n_devices
+                              << " GPUs (1 < effective_nprocs < n_ranks) is unsupported.\n";
+                }
+                MPI_Finalize();
+                return 1;
+            }
+            // Single-node reduction to 1 GPU: excess ranks exit cleanly after warning.
+            if (rank == 0) {
+                std::cout << "[WARN] " << nprocs << " MPI ranks on this node but only "
+                          << n_devices << " GPU(s) — reducing to 1 effective rank.\n";
+            }
+            if (shm_rank >= n_devices) {
+                MPI_Finalize();
+                return 0;
+            }
+            effective_nprocs_pass = 1;
+        }
+        cudaSetDevice(shm_rank % n_devices);
+#else
+        cudaSetDevice(rank % n_devices);
+#endif
+    }
+#endif
+
+    try {
+        std::string direction;
+        bool resume_mode = false;
+
+        for (int i = 1; i < argc; ++i) {
+            if (std::strcmp(argv[i], "--direction") == 0 && i + 1 < argc) {
+                direction = argv[++i];
+            } else if (std::strcmp(argv[i], "--resume") == 0) {
+                resume_mode = true;
+            }
+        }
+
+        if (direction != "x" && direction != "y" && direction != "z") {
+            if (rank == 0) {
+                std::cerr << "Error: --direction must be x, y, or z, got '" << direction << "'\n"
+                          << "Usage: " << argv[0] << " --direction {x,y,z} [--resume]\n"
+                          << "  All I/O paths are frozen relative to CWD:\n"
+                          << "    Input:   config.h5, partitions/partition_{r}.h5\n"
+                          << "    Output:  wavefields/{direction}/record_{r}_{step}.h5\n"
+                          << "    Restart: wavefields/{direction}/restart_{r}.h5\n";
+            }
+#ifndef GF_NO_MPI
+            MPI_Finalize();
+#endif
+            return 1;
+        }
+
+        if (rank == 0) {
+            std::cout << solver_name << ": direction=" << direction;
+            if (resume_mode)
+                std::cout << " (resume mode)";
+            std::cout << std::endl;
+            std::cout << "  input:  config.h5 + partitions/partition_{r}.h5\n"
+                      << "  output: wavefields/" << direction << "/record_{r}_{step}.h5"
+                      << std::endl;
+        }
+
+        int result = run_forward(direction, resume_mode, effective_nprocs_pass);
+
+#ifndef GF_NO_MPI
+        MPI_Finalize();
+#endif
+        return result;
+
+    } catch (const std::exception& ex) {
+        std::cerr << "[Rank " << rank << "] Fatal error: " << ex.what() << std::endl;
+#ifndef GF_NO_MPI
+        MPI_Finalize();
+#endif
+        return 1;
+    }
 }
 
 }  // namespace gf

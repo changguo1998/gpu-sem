@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 
 #include "gf/cuda_check.hpp"
 #include "gf/cuda_device_manager.hpp"
@@ -48,10 +49,10 @@ __global__ void element_residual_kernel(
     if (i >= NGLL || j >= NGLL || k >= NGLL)
         return;
 
-    int n_node = NGLL * NGLL * NGLL;
-    int elem_offset = e * n_node;
-    int n = idx(i, j, k, NGLL);
-    int global_node = elem_offset + n;
+    const size_t n_node = static_cast<size_t>(NGLL) * NGLL * NGLL;
+    const size_t elem_offset = static_cast<size_t>(e) * n_node;
+    const int n = idx(i, j, k, NGLL);
+    const size_t global_node = elem_offset + static_cast<size_t>(n);
 
     // --- Material coefficients ---
     gf::Real lambda = lambda_[global_node];
@@ -111,14 +112,18 @@ CudaDeviceBuffers g_cuda_buffers;
 void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real* jacobian,
                               const gf::Real* lambda_, const gf::Real* mu_, const gf::Real* D,
                               const gf::Real* weights, int NGLL, const gf::Real* u, gf::Real* r,
-                              const int32_t* /*pml_region*/, const gf::Real* /*pml_coef_strain*/,
-                              const gf::Real* /*rmemory_strain*/, gf::Real* /*rmemory_sls*/,
+                              const int32_t* pml_region, const gf::Real* pml_coef_strain,
+                              const gf::Real* rmemory_strain, gf::Real* /*rmemory_sls*/,
                               gf::Real* /*strain_old*/, const gf::Real* /*sls_decay*/,
                               const gf::Real* /*sls_forcing_mu*/,
                               const gf::Real* /*sls_forcing_kappa*/, bool /*has_attenuation*/) {
     const int n_node = NGLL * NGLL * NGLL;
+    if (n_node > 1024) {
+        throw std::runtime_error("NGLL^3 exceeds CUDA block limit of 1024 threads");
+    }
+    const size_t n_node_total = static_cast<size_t>(n_elem) * n_node;
 
-    // --- Allocate / reuse device buffers ---
+    // --- Allocate / resize device buffers ---
     if (!g_cuda_buffers.allocated || g_cuda_buffers.n_elem != n_elem ||
         g_cuda_buffers.n_node_per_elem != n_node) {
         if (g_cuda_buffers.allocated) {
@@ -126,13 +131,46 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
         }
         g_cuda_buffers =
             allocate_device_buffers(n_elem, NGLL, dxi_dx, jacobian, lambda_, mu_, D, weights);
+    } else {
+        // Refresh geometry/material so calls of the same size never reuse stale buffers.
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_dxi_dx, dxi_dx,
+                                 n_node_total * 9 * sizeof(gf::Real), cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_jacobian, jacobian,
+                                 n_node_total * sizeof(gf::Real), cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_lambda, lambda_, n_node_total * sizeof(gf::Real),
+                                 cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_mu, mu_, n_node_total * sizeof(gf::Real),
+                                 cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_D, D,
+                                 static_cast<size_t>(NGLL) * NGLL * sizeof(gf::Real),
+                                 cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(cudaMemcpy(g_cuda_buffers.d_weights, weights,
+                                 static_cast<size_t>(NGLL) * sizeof(gf::Real),
+                                 cudaMemcpyHostToDevice));
+    }
+
+    int32_t* d_pml_region = nullptr;
+    gf::Real* d_pml_coef_strain = nullptr;
+    gf::Real* d_rmemory_strain = nullptr;
+    if (pml_region && pml_coef_strain && rmemory_strain) {
+        const size_t region_bytes = static_cast<size_t>(n_elem) * sizeof(int32_t);
+        const size_t coef_bytes = n_node_total * CpmlStrain::COEFS_PER_NODE * sizeof(gf::Real);
+        const size_t mem_bytes = n_node_total * CpmlStrain::MEMORY_PER_NODE * sizeof(gf::Real);
+        GF_CUDA_CHECK(cudaMalloc(&d_pml_region, region_bytes));
+        GF_CUDA_CHECK(cudaMalloc(&d_pml_coef_strain, coef_bytes));
+        GF_CUDA_CHECK(cudaMalloc(&d_rmemory_strain, mem_bytes));
+        GF_CUDA_CHECK(cudaMemcpy(d_pml_region, pml_region, region_bytes, cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(
+            cudaMemcpy(d_pml_coef_strain, pml_coef_strain, coef_bytes, cudaMemcpyHostToDevice));
+        GF_CUDA_CHECK(
+            cudaMemcpy(d_rmemory_strain, rmemory_strain, mem_bytes, cudaMemcpyHostToDevice));
     }
 
     // --- Copy displacement to device ---
     copy_u_to_device(g_cuda_buffers, u);
 
     // --- Zero device residual ---
-    GF_CUDA_CHECK(cudaMemset(g_cuda_buffers.d_r, 0, n_elem * n_node * 3 * sizeof(gf::Real)));
+    GF_CUDA_CHECK(cudaMemset(g_cuda_buffers.d_r, 0, n_node_total * 3 * sizeof(gf::Real)));
 
     // --- Launch kernel (one block per element) ---
     dim3 block(NGLL, NGLL, NGLL);
@@ -140,8 +178,8 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
     element_residual_kernel<<<grid, block>>>(
         g_cuda_buffers.d_dxi_dx, g_cuda_buffers.d_jacobian, g_cuda_buffers.d_lambda,
         g_cuda_buffers.d_mu, g_cuda_buffers.d_D, g_cuda_buffers.d_weights, NGLL,
-        g_cuda_buffers.d_u, g_cuda_buffers.d_r, nullptr, nullptr, nullptr, nullptr, nullptr,
-        nullptr, nullptr, nullptr, false);
+        g_cuda_buffers.d_u, g_cuda_buffers.d_r, d_pml_region, d_pml_coef_strain, d_rmemory_strain,
+        nullptr, nullptr, nullptr, nullptr, nullptr, false);
 
     // --- Check for launch errors ---
     GF_CUDA_CHECK(cudaGetLastError());
@@ -149,13 +187,19 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
     // --- Copy residual back to host ---
     copy_r_to_host(g_cuda_buffers, r);
 
-    // --- Synchronize ---
-    GF_CUDA_CHECK(cudaDeviceSynchronize());
+    if (d_pml_region) {
+        GF_CUDA_CHECK(cudaFree(d_pml_region));
+        GF_CUDA_CHECK(cudaFree(d_pml_coef_strain));
+        GF_CUDA_CHECK(cudaFree(d_rmemory_strain));
+    }
 }
 
 // Element residual kernel launch using pre-existing device pointers (GPU-native mode).
 void cuda_launch_element_residual(const CudaDeviceState& state, int ngll, int n_elem) {
-    const int n_node = ngll * ngll * ngll;
+    const size_t n_node = static_cast<size_t>(ngll) * ngll * ngll;
+    if (n_node > 1024) {
+        throw std::runtime_error("NGLL^3 exceeds CUDA block limit of 1024 threads");
+    }
     dim3 block(ngll, ngll, ngll);
     dim3 grid(n_elem, 1, 1);
 
@@ -163,13 +207,13 @@ void cuda_launch_element_residual(const CudaDeviceState& state, int ngll, int n_
         state.use_global_dof ? state.d_local_cell_displacement : state.d_displacement_tilde;
     gf::Real* d_output = state.use_global_dof ? state.d_local_cell_residual : state.d_residual;
 
-    GF_CUDA_CHECK(cudaMemset(d_output, 0, n_elem * n_node * 3 * sizeof(gf::Real)));
+    GF_CUDA_CHECK(
+        cudaMemset(d_output, 0, static_cast<size_t>(n_elem) * n_node * 3 * sizeof(gf::Real)));
     element_residual_kernel<<<grid, block>>>(
         state.d_dxi_dx, state.d_jacobian, state.d_lambda_, state.d_mu_, state.d_D, state.d_weights,
         ngll, d_input, d_output, state.d_pml_region, state.d_pml_coef_strain,
         state.d_rmemory_strain, nullptr, nullptr, nullptr, nullptr, nullptr, false);
     GF_CUDA_CHECK(cudaGetLastError());
-    GF_CUDA_CHECK(cudaDeviceSynchronize());
 }
 
 }  // namespace gf

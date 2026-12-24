@@ -20,4 +20,7 @@ namespace gf {
 /// \return 0 on success, non-zero on failure
 int run_forward(const std::string& direction, bool resume_mode = false, int effective_nprocs = 0);
 
+/// Shared CLI entry point for elastic and viscoelastic forward solver binaries.
+int run_cli(int argc, char** argv, const char* solver_name);
+
 }  // namespace gf

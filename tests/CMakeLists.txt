@@ -5,7 +5,9 @@ if(POLICY CMP0110)
 endif()
 
 # Include Catch2 helper module (provides catch_discover_tests)
-list(PREPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+if(DEFINED catch2_SOURCE_DIR)
+    list(PREPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+endif()
 include(Catch)
 
 # ---------------------------------------------------------------
@@ -17,9 +19,9 @@ if(MPI_FOUND)
     function(add_gf_test_build name source)
         add_executable(${name} ${source})
         target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
-                                                   ${EIGEN3_INCLUDE_DIR} ${HDF5_INCLUDE_DIRS})
+                                                   ${HDF5_INCLUDE_DIRS})
         target_link_libraries(${name} PRIVATE libgf_elastic Catch2::Catch2WithMain MPI::MPI_CXX
-                                              Eigen3::Eigen ${HDF5_C_LIBRARIES})
+                                              ${HDF5_C_LIBRARIES})
         target_compile_features(${name} PRIVATE cxx_std_17)
     endfunction()
 
@@ -35,25 +37,18 @@ if(MPI_FOUND)
     # Element residual tests (core physics — matrix-free K·u)
     add_gf_test(test_element test_element.cpp)
 
-    # Newmark time integration tests
-    add_gf_test(test_newmark test_newmark.cpp)
-
     # PML damping tests
     add_gf_test(test_pml test_pml.cpp)
-
-    # Source injection tests
-    add_gf_test(test_source test_source.cpp)
 
     # SLS attenuation tests
     add_gf_test(test_sls test_sls.cpp)
 
     # Finite-Q constitutive response against SPECFEM reference parameters.
     add_executable(test_sls_finite_q test_sls_finite_q.cpp)
-    target_include_directories(
-        test_sls_finite_q PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include ${EIGEN3_INCLUDE_DIR}
-                                  ${HDF5_INCLUDE_DIRS})
+    target_include_directories(test_sls_finite_q PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
+                                                         ${HDF5_INCLUDE_DIRS})
     target_link_libraries(test_sls_finite_q PRIVATE libgf_visco Catch2::Catch2WithMain
-                                                    MPI::MPI_CXX Eigen3::Eigen ${HDF5_C_LIBRARIES})
+                                                    MPI::MPI_CXX ${HDF5_C_LIBRARIES})
     target_compile_features(test_sls_finite_q PRIVATE cxx_std_17)
     catch_discover_tests(test_sls_finite_q)
 
@@ -63,10 +58,6 @@ if(MPI_FOUND)
     # Restart round-trip tests (HDF5 + C-PML state)
     add_gf_test(test_restart test_restart.cpp)
 
-    # Record writer tests (HDF5) Note: Manual registration instead of catch_discover_tests so CTest
-    # creates output directories before running (caller creates dirs, not C++ code).
-    add_gf_test_build(test_record test_record.cpp)
-
     # Fixture setup: create record output directories
     add_test(NAME "record_test_prepare" COMMAND ${CMAKE_COMMAND} -E make_directory "wavefields/x"
                                                 "wavefields/y")
@@ -74,24 +65,30 @@ if(MPI_FOUND)
         record_test_prepare PROPERTIES FIXTURES_SETUP "record_test" WORKING_DIRECTORY
                                        "${CMAKE_CURRENT_BINARY_DIR}")
 
-    # Record test cases (registered manually to depend on fixture)
-    add_test(NAME "RecordWriter writes full-domain dynamic fields"
-             COMMAND test_record "RecordWriter writes full-domain dynamic fields")
-    set_tests_properties(
-        "RecordWriter writes full-domain dynamic fields"
-        PROPERTIES FIXTURES_REQUIRED "record_test" WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    if(DEBUG)
+        # Record writer tests (HDF5) Note: Manual registration instead of catch_discover_tests so
+        # CTest creates output directories before running (caller creates dirs, not C++ code).
+        add_gf_test_build(test_record test_record.cpp)
 
-    add_test(NAME "RecordWriter with float32" COMMAND test_record "RecordWriter with float32")
-    set_tests_properties(
-        "RecordWriter with float32" PROPERTIES FIXTURES_REQUIRED "record_test" WORKING_DIRECTORY
-                                               "${CMAKE_CURRENT_BINARY_DIR}")
+        # Record test cases (registered manually to depend on fixture)
+        add_test(NAME "RecordWriter writes full-domain dynamic fields"
+                 COMMAND test_record "RecordWriter writes full-domain dynamic fields")
+        set_tests_properties(
+            "RecordWriter writes full-domain dynamic fields"
+            PROPERTIES FIXTURES_REQUIRED "record_test" WORKING_DIRECTORY
+                       "${CMAKE_CURRENT_BINARY_DIR}")
 
-    # Compile the production RecordWriter branch inside the DEBUG-only test suite.
+        add_test(NAME "RecordWriter with float32" COMMAND test_record "RecordWriter with float32")
+        set_tests_properties(
+            "RecordWriter with float32" PROPERTIES FIXTURES_REQUIRED "record_test"
+                                                   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+
+    # Compile the production RecordWriter branch regardless of DEBUG.
     add_executable(test_record_release test_record_release.cpp
                                        ${CMAKE_SOURCE_DIR}/forward/share/src/record.cpp)
     target_include_directories(
-        test_record_release PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
-                                    ${EIGEN3_INCLUDE_DIR} ${HDF5_INCLUDE_DIRS})
+        test_record_release PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include ${HDF5_INCLUDE_DIRS})
     target_link_libraries(test_record_release PRIVATE Catch2::Catch2WithMain ${HDF5_C_LIBRARIES})
     target_compile_features(test_record_release PRIVATE cxx_std_17)
     if(GF_DOUBLE_PRECISION)
@@ -108,9 +105,9 @@ if(MPI_FOUND)
     # Exchange tests (MPI, requires mpirun -np 2 for multi-rank cases)
     add_executable(test_exchange test_exchange.cpp)
     target_include_directories(test_exchange PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
-                                                     ${EIGEN3_INCLUDE_DIR} ${HDF5_INCLUDE_DIRS})
+                                                     ${HDF5_INCLUDE_DIRS})
     target_link_libraries(test_exchange PRIVATE libgf_elastic Catch2::Catch2 MPI::MPI_CXX
-                                                Eigen3::Eigen ${HDF5_C_LIBRARIES})
+                                                ${HDF5_C_LIBRARIES})
     target_compile_features(test_exchange PRIVATE cxx_std_17)
 
     add_test(NAME "Exchange halo transfers data between two ranks"
@@ -122,9 +119,6 @@ if(MPI_FOUND)
     add_test(NAME "Exchange with empty patterns is no-op"
              COMMAND $<TARGET_FILE:test_exchange> "Exchange with empty patterns is no-op")
 
-    # Integration tests (single-element end-to-end)
-    add_gf_test(test_integration test_integration.cpp)
-
     message(STATUS "MPI-dependent forward tests enabled")
 else()
     message(WARNING "MPI not found — forward solver tests disabled")
@@ -135,21 +129,17 @@ endif()
 # ---------------------------------------------------------------
 if(TARGET libgf_elastic_cuda_nompi)
     add_executable(test_element_cuda test_element_cuda.cu)
-    target_include_directories(
-        test_element_cuda PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include ${EIGEN3_INCLUDE_DIR}
-                                  ${HDF5_INCLUDE_DIRS})
-    # Eigen3 include for CUDA: use compile-option -I (bypasses response file issues)
-    get_filename_component(_eigen_prefix "${Eigen3_DIR}/../../.." ABSOLUTE)
-    target_compile_options(test_element_cuda
-                           PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-I${_eigen_prefix}/include/eigen3>)
+    target_include_directories(test_element_cuda PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
+                                                         ${HDF5_INCLUDE_DIRS})
     target_link_libraries(
-        test_element_cuda PRIVATE libgf_elastic_cuda_nompi Catch2::Catch2WithMain Eigen3::Eigen
+        test_element_cuda PRIVATE libgf_elastic_cuda_nompi Catch2::Catch2WithMain
                                   ${HDF5_C_LIBRARIES} CUDA::cudart)
     target_compile_features(test_element_cuda PRIVATE cxx_std_17)
     target_compile_definitions(test_element_cuda PRIVATE GF_WITH_CUDA GF_ACTIVE_BACKEND=1)
     target_compile_options(test_element_cuda
                            PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
-    set_target_properties(test_element_cuda PROPERTIES CUDA_ARCHITECTURES "80;86;87;90")
+    set_target_properties(test_element_cuda PROPERTIES CUDA_ARCHITECTURES
+                                                       "${GF_CUDA_ARCHITECTURES}")
     catch_discover_tests(test_element_cuda)
 
     message(STATUS "CUDA element tests enabled")

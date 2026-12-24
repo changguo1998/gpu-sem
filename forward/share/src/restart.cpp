@@ -2,9 +2,9 @@
 #include "gf/restart.hpp"
 
 #include <hdf5.h>
-#include <sys/stat.h>
 
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -61,23 +61,21 @@ void write_string_attr(hid_t loc_id, const std::string& name, const std::string&
 
 void write_dset(hid_t loc_id, const std::string& name, const std::vector<gf::Real>& data, int ndim,
                 const hsize_t* dims) {
-    // Remove existing dataset if present (overwrite mode)
-    if (H5Lexists(loc_id, name.c_str(), H5P_DEFAULT) > 0) {
-        H5Ldelete(loc_id, name.c_str(), H5P_DEFAULT);
-    }
     hid_t space = H5Screate_simple(ndim, dims, nullptr);
     if (space < 0)
         throw std::runtime_error("H5Screate_simple failed for " + name);
-    hid_t dset = H5Dcreate2(loc_id, name.c_str(), H5T_NATIVE_DOUBLE, space, H5P_DEFAULT,
-                            H5P_DEFAULT, H5P_DEFAULT);
+    const hid_t native_type = gf::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE;
+    hid_t dset = H5Dcreate2(loc_id, name.c_str(), native_type, space, H5P_DEFAULT, H5P_DEFAULT,
+                            H5P_DEFAULT);
     if (dset < 0) {
         H5Sclose(space);
         throw std::runtime_error("H5Dcreate2 failed for " + name);
     }
-    H5Dwrite(dset, gf::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL,
-             H5P_DEFAULT, data.data());
+    herr_t status = H5Dwrite(dset, native_type, H5S_ALL, H5S_ALL, H5P_DEFAULT, data.data());
     H5Dclose(dset);
     H5Sclose(space);
+    if (status < 0)
+        throw std::runtime_error("H5Dwrite failed for " + name);
 }
 
 }  // anonymous namespace
@@ -85,33 +83,15 @@ void write_dset(hid_t loc_id, const std::string& name, const std::vector<gf::Rea
 RestartWriter::RestartWriter(const std::string& output_dir, const std::string& source_direction,
                              int rank, int n_local_cell, int ngll, bool use_global_dof,
                              int n_rank_node)
-    : file_id_(-1),
+    : rank_(rank),
       n_elem_local_(n_local_cell),
       ngll_(ngll),
       source_direction_(source_direction),
       use_global_dof_(use_global_dof),
-      /// Construct with known number of rank-local nodes.
       n_rank_node_(n_rank_node) {
     std::string restart_dir = output_dir + "/" + source_direction;
     filepath_ = restart_dir + "/restart_" + std::to_string(rank) + ".h5";
-
-    // Create directory if needed
-    mkdir(restart_dir.c_str(), 0755);
-
-    // Create or truncate file
-    file_id_ = H5Fcreate(filepath_.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
-    if (file_id_ < 0) {
-        throw std::runtime_error("H5Fcreate failed: " + filepath_);
-    }
-
-    write_string_attr(file_id_, "source_direction", source_direction);
-    write_scalar_attr(file_id_, "rank", H5T_NATIVE_INT, &rank);
-    write_scalar_attr(file_id_, "ngll", H5T_NATIVE_INT, &ngll);
-    int dof_flag = use_global_dof ? 1 : 0;
-    write_scalar_attr(file_id_, "use_global_dof", H5T_NATIVE_INT, &dof_flag);
-    if (use_global_dof) {
-        write_scalar_attr(file_id_, "n_rank_node", H5T_NATIVE_INT, &n_rank_node);
-    }
+    std::filesystem::create_directories(restart_dir);
 }
 
 RestartWriter::~RestartWriter() {
@@ -125,64 +105,78 @@ void RestartWriter::write(int step, double time_s, const std::vector<gf::Real>& 
                           const std::vector<gf::Real>& velocity,
                           const std::vector<gf::Real>& acceleration,
                           const std::vector<gf::Real>& pml_damping, const RankData* cpml_part) {
-    if (file_id_ < 0) {
-        throw std::runtime_error("RestartWriter: file not open");
+    const std::string tmp_path = filepath_ + ".tmp";
+    std::filesystem::create_directories(std::filesystem::path(filepath_).parent_path());
+
+    hid_t file_id = H5Fcreate(tmp_path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    if (file_id < 0) {
+        throw std::runtime_error("H5Fcreate failed: " + tmp_path);
     }
 
-    // Update step and time attributes
-    write_scalar_attr(file_id_, "step", H5T_NATIVE_INT, &step);
-    write_scalar_attr(file_id_, "time_s", H5T_NATIVE_DOUBLE, &time_s);
+    try {
+        write_string_attr(file_id, "source_direction", source_direction_);
+        write_scalar_attr(file_id, "rank", H5T_NATIVE_INT, &rank_);
+        write_scalar_attr(file_id, "ngll", H5T_NATIVE_INT, &ngll_);
+        int dof_flag = use_global_dof_ ? 1 : 0;
+        write_scalar_attr(file_id, "use_global_dof", H5T_NATIVE_INT, &dof_flag);
+        if (use_global_dof_) {
+            write_scalar_attr(file_id, "n_rank_node", H5T_NATIVE_INT, &n_rank_node_);
+        }
+        write_scalar_attr(file_id, "step", H5T_NATIVE_INT, &step);
+        write_scalar_attr(file_id, "time_s", H5T_NATIVE_DOUBLE, &time_s);
 
-    if (use_global_dof_) {
-        // Global DOF: flat 1D arrays of [n_rank_node * 3] for state, [n_rank_node] for damping
-        hsize_t dims_state[1] = {static_cast<hsize_t>(n_rank_node_ * 3)};
-        hsize_t dims_damp[1] = {static_cast<hsize_t>(n_rank_node_)};
-        write_dset(file_id_, "displacement", displacement, 1, dims_state);
-        write_dset(file_id_, "velocity", velocity, 1, dims_state);
-        write_dset(file_id_, "acceleration", acceleration, 1, dims_state);
-        write_dset(file_id_, "pml_damping", pml_damping, 1, dims_damp);
-    } else {
-        // Element-local: 5D/4D arrays [n_elem, NGLL, NGLL, NGLL, 3]
-        hsize_t dims4[4] = {static_cast<hsize_t>(n_elem_local_), static_cast<hsize_t>(ngll_),
-                            static_cast<hsize_t>(ngll_), static_cast<hsize_t>(ngll_)};
-        hsize_t dims4_3[5] = {static_cast<hsize_t>(n_elem_local_), static_cast<hsize_t>(ngll_),
-                              static_cast<hsize_t>(ngll_), static_cast<hsize_t>(ngll_), 3};
+        if (use_global_dof_) {
+            hsize_t dims_state[1] = {static_cast<hsize_t>(n_rank_node_) * 3};
+            hsize_t dims_damp[1] = {static_cast<hsize_t>(n_rank_node_)};
+            write_dset(file_id, "displacement", displacement, 1, dims_state);
+            write_dset(file_id, "velocity", velocity, 1, dims_state);
+            write_dset(file_id, "acceleration", acceleration, 1, dims_state);
+            write_dset(file_id, "pml_damping", pml_damping, 1, dims_damp);
+        } else {
+            hsize_t dims4[4] = {static_cast<hsize_t>(n_elem_local_), static_cast<hsize_t>(ngll_),
+                                static_cast<hsize_t>(ngll_), static_cast<hsize_t>(ngll_)};
+            hsize_t dims4_3[5] = {static_cast<hsize_t>(n_elem_local_), static_cast<hsize_t>(ngll_),
+                                  static_cast<hsize_t>(ngll_), static_cast<hsize_t>(ngll_), 3};
+            write_dset(file_id, "displacement", displacement, 5, dims4_3);
+            write_dset(file_id, "velocity", velocity, 5, dims4_3);
+            write_dset(file_id, "acceleration", acceleration, 5, dims4_3);
+            write_dset(file_id, "pml_damping", pml_damping, 4, dims4);
+        }
 
-        write_dset(file_id_, "displacement", displacement, 5, dims4_3);
-        write_dset(file_id_, "velocity", velocity, 5, dims4_3);
-        write_dset(file_id_, "acceleration", acceleration, 5, dims4_3);
-        write_dset(file_id_, "pml_damping", pml_damping, 4, dims4);
-    }
+        if (cpml_part && cpml_part->has_cpml) {
+            hsize_t dims_disp[1] = {cpml_part->pml_displ_old.size()};
+            hsize_t dims_dmem[1] = {cpml_part->rmemory_displ.size()};
+            hsize_t dims_smem[1] = {cpml_part->rmemory_strain.size()};
+            write_dset(file_id, "pml_displ_old", cpml_part->pml_displ_old, 1, dims_disp);
+            write_dset(file_id, "pml_displ_new", cpml_part->pml_displ_new, 1, dims_disp);
+            write_dset(file_id, "rmemory_displ", cpml_part->rmemory_displ, 1, dims_dmem);
+            write_dset(file_id, "rmemory_strain", cpml_part->rmemory_strain, 1, dims_smem);
+        }
 
-    // --- C-PML runtime state (only when present) ---
-    if (cpml_part && cpml_part->has_cpml) {
-        hsize_t n_total_pml = cpml_part->pml_displ_old.size();
-        hsize_t dims_disp[1] = {n_total_pml};
-        hsize_t dims_dmem[1] = {cpml_part->rmemory_displ.size()};
-        hsize_t dims_smem[1] = {cpml_part->rmemory_strain.size()};
+        if (cpml_part && cpml_part->has_attenuation) {
+            hsize_t dims_rmem[1] = {cpml_part->rmemory_sls.size()};
+            hsize_t dims_strain[1] = {cpml_part->strain_old.size()};
+            write_dset(file_id, "rmemory_sls", cpml_part->rmemory_sls, 1, dims_rmem);
+            write_dset(file_id, "sls_strain_old", cpml_part->strain_old, 1, dims_strain);
+        }
 
-        write_dset(file_id_, "pml_displ_old", cpml_part->pml_displ_old, 1, dims_disp);
-        write_dset(file_id_, "pml_displ_new", cpml_part->pml_displ_new, 1, dims_disp);
-        write_dset(file_id_, "rmemory_displ", cpml_part->rmemory_displ, 1, dims_dmem);
-        write_dset(file_id_, "rmemory_strain", cpml_part->rmemory_strain, 1, dims_smem);
-    }
-
-    // --- SLS attenuation runtime state (only when present) ---
-    if (cpml_part && cpml_part->has_attenuation) {
-        hsize_t dims_rmem[1] = {cpml_part->rmemory_sls.size()};
-        hsize_t dims_strain[1] = {cpml_part->strain_old.size()};
-        write_dset(file_id_, "rmemory_sls", cpml_part->rmemory_sls, 1, dims_rmem);
-        write_dset(file_id_, "sls_strain_old", cpml_part->strain_old, 1, dims_strain);
+        if (H5Fclose(file_id) < 0) {
+            throw std::runtime_error("H5Fclose failed: " + tmp_path);
+        }
+        file_id = -1;
+        std::filesystem::rename(tmp_path, filepath_);
+    } catch (...) {
+        if (file_id >= 0) {
+            H5Fclose(file_id);
+        }
+        std::error_code ec;
+        std::filesystem::remove(tmp_path, ec);
+        throw;
     }
 }
 
-/// Close the restart resource.
-void RestartWriter::close() {
-    if (file_id_ >= 0) {
-        H5Fclose(file_id_);
-        file_id_ = -1;
-    }
-}
+/// Close the restart resource (no-op; each write creates, closes, and atomically replaces).
+void RestartWriter::close() {}
 
 RestartState read_restart(const std::string& output_dir, const std::string& source_direction,
                           int rank) {

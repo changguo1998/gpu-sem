@@ -169,7 +169,7 @@ fi
 
 if [ -d "$BIN_DIR" ]; then
 	export PATH="${BIN_DIR}:${PATH}"
-	count=$(ls -1 "$BIN_DIR"/gf_* 2>/dev/null | wc -l)
+	count=$(find "$BIN_DIR" -maxdepth 1 -name 'gf_*' -type f | wc -l)
 	echo "[OK] ${count} solver/tool binaries in ${BIN_DIR}"
 else
 	echo "[INFO] ${BIN_DIR}/ does not exist yet — build first with scripts/build.sh"

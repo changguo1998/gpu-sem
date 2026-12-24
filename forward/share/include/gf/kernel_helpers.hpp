@@ -3,12 +3,11 @@
 /// \brief Shared element kernel helpers — geometry/mechanics primitives
 ///        independent of the constitutive stress model.
 ///
-/// Five inline functions extracted from the elastic element kernel:
+/// Four inline functions extracted from the elastic element kernel:
 ///   1. compute_reference_gradient   — GLL derivative → dudξ/dη/dζ
 ///   2. transform_to_physical        — reference → physical gradient
-///   3. apply_cpml_strain_correction — C-PML gradient modification
-///   4. compute_strain_tensor        — symmetric strain ε = ½(∇u + ∇uᵀ)
-///   5. scatter_residual             — stress → residual via GLL quadrature
+///   3. compute_strain_tensor        — symmetric strain ε = ½(∇u + ∇uᵀ)
+///   4. scatter_residual             — stress → residual via GLL quadrature
 ///
 /// These are pure geometric/mechanical primitives.  Different constitutive
 /// models (elastic, viscoelastic, poroelastic) reuse all five and only
@@ -94,99 +93,7 @@ inline void transform_to_physical(const gf::Real dudxi[3], const gf::Real dudeta
 }
 
 // ---------------------------------------------------------------------------
-// 3. C-PML strain correction
-// ---------------------------------------------------------------------------
-/// Modify physical gradients for PML elements using the precomputed
-/// A₆…A₂₃ coefficients and strain memory variables.
-///
-/// No-op when pml_region is nullptr or pml_region[elem] == 0.
-///
-/// \param[in]     elem              element index
-/// \param[in]     node              GLL node flat index within element (0..NGLL³-1)
-/// \param[in]     pml_region        PML region flags per element (nullptr → skip)
-/// \param[in]     pml_coef_strain   A₆…A₂₃ coefficients [n_elem·NGLL³·18]
-/// \param[in]     rmemory_strain    strain memory [n_elem·NGLL³·27]
-/// \param[in,out] du_dx             physical gradients, modified in-place
-inline void apply_cpml_strain_correction(int elem, int node, int n_node, const int32_t* pml_region,
-                                         const gf::Real* pml_coef_strain,
-                                         const gf::Real* rmemory_strain, gf::Real du_dx[3][3]) {
-    if (!pml_region || pml_region[elem] == 0)
-        return;
-
-    // --- Bring CpmlStrain symbols into scope ---
-    using namespace CpmlStrain;
-    const int global_node = elem * n_node + node;
-    StrainCoefficients coef = load_strain_coefficients(pml_coef_strain, global_node);
-
-    // Off-diagonal: duy/dx and duz/dx — corrected by grad_wrt_x (lijk z,y,x)
-    for (int comp : {DUY, DUZ}) {
-        gf::Real grad = du_dx[comp][DX];
-        size_t m_base = strain_memory_offset(global_node, gradient_of(comp, DX), 0);
-        gf::Real mem_z = rmemory_strain[m_base + CONV_Z];
-        gf::Real mem_y = rmemory_strain[m_base + CONV_Y];
-        gf::Real mem_x = rmemory_strain[m_base + CONV_X];
-        du_dx[comp][DX] = coef.grad_wrt_x.gradient_prefactor * grad +
-                          coef.grad_wrt_x.memory_coef_conv_dir0 * mem_z +
-                          coef.grad_wrt_x.memory_coef_conv_dir1 * mem_y +
-                          coef.grad_wrt_x.memory_coef_conv_dir2 * mem_x;
-    }
-
-    // Off-diagonal: dux/dy and duz/dy — corrected by grad_wrt_y (lijk x,z,y)
-    for (int comp : {DUX, DUZ}) {
-        gf::Real grad = du_dx[comp][DY];
-        size_t m_base = strain_memory_offset(global_node, gradient_of(comp, DY), 0);
-        gf::Real mem_x = rmemory_strain[m_base + CONV_X];
-        gf::Real mem_z = rmemory_strain[m_base + CONV_Z];
-        gf::Real mem_y = rmemory_strain[m_base + CONV_Y];
-        du_dx[comp][DY] = coef.grad_wrt_y.gradient_prefactor * grad +
-                          coef.grad_wrt_y.memory_coef_conv_dir0 * mem_x +
-                          coef.grad_wrt_y.memory_coef_conv_dir1 * mem_z +
-                          coef.grad_wrt_y.memory_coef_conv_dir2 * mem_y;
-    }
-
-    // Off-diagonal: dux/dz and duy/dz — corrected by grad_wrt_z (lijk x,y,z)
-    for (int comp : {DUX, DUY}) {
-        gf::Real grad = du_dx[comp][DZ];
-        size_t m_base = strain_memory_offset(global_node, gradient_of(comp, DZ), 0);
-        gf::Real mem_x = rmemory_strain[m_base + CONV_X];
-        gf::Real mem_y = rmemory_strain[m_base + CONV_Y];
-        gf::Real mem_z = rmemory_strain[m_base + CONV_Z];
-        du_dx[comp][DZ] = coef.grad_wrt_z.gradient_prefactor * grad +
-                          coef.grad_wrt_z.memory_coef_conv_dir0 * mem_x +
-                          coef.grad_wrt_z.memory_coef_conv_dir1 * mem_y +
-                          coef.grad_wrt_z.memory_coef_conv_dir2 * mem_z;
-    }
-
-    // Diagonal: dux/dx — corrected by dux_dx (lx)
-    {
-        gf::Real grad = du_dx[DUX][DX];
-        size_t m_off = strain_memory_offset(global_node, DUX_DX, CONV_X);
-        gf::Real mem_x = rmemory_strain[m_off];
-        du_dx[DUX][DX] =
-            coef.dux_dx.gradient_prefactor * grad + coef.dux_dx.memory_coef_local_dir * mem_x;
-    }
-
-    // Diagonal: duy/dy — corrected by duy_dy (ly)
-    {
-        gf::Real grad = du_dx[DUY][DY];
-        size_t m_off = strain_memory_offset(global_node, DUY_DY, CONV_Y);
-        gf::Real mem_y = rmemory_strain[m_off];
-        du_dx[DUY][DY] =
-            coef.duy_dy.gradient_prefactor * grad + coef.duy_dy.memory_coef_local_dir * mem_y;
-    }
-
-    // Diagonal: duz/dz — corrected by duz_dz (lz)
-    {
-        gf::Real grad = du_dx[DUZ][DZ];
-        size_t m_off = strain_memory_offset(global_node, DUZ_DZ, CONV_Z);
-        gf::Real mem_z = rmemory_strain[m_off];
-        du_dx[DUZ][DZ] =
-            coef.duz_dz.gradient_prefactor * grad + coef.duz_dz.memory_coef_local_dir * mem_z;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 4. Symmetric strain tensor
+// 3. Symmetric strain tensor
 // ---------------------------------------------------------------------------
 /// Compute symmetric infinitesimal strain from the displacement gradient.
 ///
@@ -274,7 +181,7 @@ inline void scatter_residual(int i, int j, int k, int NGLL, const gf::Real sigma
 /// stress tensor passed to the standard scatter_residual.
 ///
 /// This replaces the symmetric-strain path for PML elements.
-inline void compute_pml_non_symmetric_stress(int global_node, const gf::Real du_dx[3][3],
+inline void compute_pml_non_symmetric_stress(size_t global_node, const gf::Real du_dx[3][3],
                                              gf::Real lambda, gf::Real mu,
                                              const gf::Real* pml_coef_strain,
                                              const gf::Real* rmemory_strain,

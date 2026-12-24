@@ -32,12 +32,13 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
     const int n_node = NGLL * NGLL * NGLL;
 
     for (int elem = 0; elem < n_elem; ++elem) {
-        const gf::Real* elem_dxi_dx = dxi_dx + elem * n_node * 9;
-        const gf::Real* elem_jac = jacobian + elem * n_node;
-        const gf::Real* elem_lambda = lambda_ + elem * n_node;
-        const gf::Real* elem_mu = mu_ + elem * n_node;
-        const gf::Real* elem_u = u + elem * n_node * 3;
-        gf::Real* elem_r = r + elem * n_node * 3;
+        const size_t elem_offset = static_cast<size_t>(elem) * n_node;
+        const gf::Real* elem_dxi_dx = dxi_dx + elem_offset * 9;
+        const gf::Real* elem_jac = jacobian + elem_offset;
+        const gf::Real* elem_lambda = lambda_ + elem_offset;
+        const gf::Real* elem_mu = mu_ + elem_offset;
+        const gf::Real* elem_u = u + elem_offset * 3;
+        gf::Real* elem_r = r + elem_offset * 3;
 
         for (int i = 0; i < NGLL; ++i) {
             for (int j = 0; j < NGLL; ++j) {
@@ -63,7 +64,7 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
                     // --- [3-5] Stress and scatter ---
                     gf::Real sigma[3][3];
                     if (pml_region && pml_region[elem] != 0) {
-                        const int global_node = elem * n_node + n;
+                        const size_t global_node = elem_offset + static_cast<size_t>(n);
                         compute_pml_non_symmetric_stress(global_node, du_dx, lambda, mu,
                                                          pml_coef_strain, rmemory_strain, sigma);
                     } else {

@@ -5,11 +5,10 @@
 
 #pragma once
 
-#include <sys/stat.h>
-
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -18,7 +17,7 @@
 
 namespace gf {
 
-#ifdef DEBUG
+#if defined(GF_ENABLE_DIAGNOSTICS) || defined(DEBUG)
 #define GF_FORWARD_DEBUG_LOG(logger, message) (logger).debug(message)
 #else
 #define GF_FORWARD_DEBUG_LOG(logger, message) ((void)0)
@@ -28,7 +27,7 @@ class Logger {
 public:
     Logger(const std::string& direction, int rank) : rank_(rank) {
         // Create log directory
-        mkdir("log", 0755);
+        std::filesystem::create_directories("log");
 
         std::ostringstream filename;
         filename << "log/forward_" << direction << "_" << rank << ".log";
@@ -49,7 +48,7 @@ public:
     }
 
     /// Log a debug-level message (rank 0 only).
-#ifdef DEBUG
+#if defined(GF_ENABLE_DIAGNOSTICS) || defined(DEBUG)
     void debug(const std::string& msg) { write("DEBUG", msg); }
 #endif
 

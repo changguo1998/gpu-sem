@@ -390,31 +390,19 @@ int stage2_main(int argc, char** argv) {
     {
         hid_t info_gid = H5Gopen2(fid, "info", H5P_DEFAULT);
         if (info_gid >= 0) {
-            {
+            auto overwrite_attr = [&](const char* attr_name, hid_t attr_type, const void* value) {
+                if (H5Aexists(info_gid, attr_name) > 0)
+                    H5Adelete(info_gid, attr_name);
                 hid_t s = H5Screate(H5S_SCALAR);
-                hid_t a = H5Acreate2(info_gid, "solver_dt", H5T_NATIVE_DOUBLE, s, H5P_DEFAULT,
-                                     H5P_DEFAULT);
-                H5Awrite(a, H5T_NATIVE_DOUBLE, &solver_dt);
+                hid_t a = H5Acreate2(info_gid, attr_name, attr_type, s, H5P_DEFAULT, H5P_DEFAULT);
+                H5Awrite(a, attr_type, value);
                 H5Aclose(a);
                 H5Sclose(s);
-            }
-            {
-                hid_t s = H5Screate(H5S_SCALAR);
-                hid_t a = H5Acreate2(info_gid, "snapshot_stride", H5T_NATIVE_INT, s, H5P_DEFAULT,
-                                     H5P_DEFAULT);
-                H5Awrite(a, H5T_NATIVE_INT, &snapshot_stride);
-                H5Aclose(a);
-                H5Sclose(s);
-            }
-            {
-                int64_t ns = nsteps;
-                hid_t s = H5Screate(H5S_SCALAR);
-                hid_t a =
-                    H5Acreate2(info_gid, "nsteps", H5T_NATIVE_INT64, s, H5P_DEFAULT, H5P_DEFAULT);
-                H5Awrite(a, H5T_NATIVE_INT64, &ns);
-                H5Aclose(a);
-                H5Sclose(s);
-            }
+            };
+            overwrite_attr("solver_dt", H5T_NATIVE_DOUBLE, &solver_dt);
+            overwrite_attr("snapshot_stride", H5T_NATIVE_INT, &snapshot_stride);
+            int64_t ns = nsteps;
+            overwrite_attr("nsteps", H5T_NATIVE_INT64, &ns);
             H5Gclose(info_gid);
         }
     }

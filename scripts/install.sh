@@ -34,6 +34,7 @@ NC='\033[0m'
 # ── Help ──────────────────────────────────────────────────────────────────
 
 usage() {
+	local code="${1:-0}"
 	cat <<EOF
 Usage: $0 [--prefix PATH] [--backend BACKEND]
 
@@ -47,19 +48,21 @@ Examples:
   $0 --prefix /opt/gf-calculation             # custom prefix
   $0 --prefix ~/.local --backend cpu          # user install, CPU only
 EOF
-	exit 0
+	exit "$code"
 }
 
 # ── Parse options ─────────────────────────────────────────────────────────
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-	-h | --help) usage ;;
+	-h | --help) usage 0 ;;
 	--prefix)
+		[ $# -ge 2 ] || { echo -e "${RED}Missing value for --prefix${NC}" >&2; usage 1; }
 		PREFIX="$2"
 		shift 2
 		;;
 	--backend)
+		[ $# -ge 2 ] || { echo -e "${RED}Missing value for --backend${NC}" >&2; usage 1; }
 		case "$2" in
 		cpu | c) BACKEND="CPU" ;;
 		cuda | gpu | g) BACKEND="CUDA" ;;
@@ -72,11 +75,11 @@ while [ $# -gt 0 ]; do
 		;;
 	-*)
 		echo -e "${RED}Unknown option: $1${NC}" >&2
-		usage
+		usage 1
 		;;
 	*)
 		echo -e "${RED}Unexpected argument: $1${NC}" >&2
-		usage
+		usage 1
 		;;
 	esac
 done
@@ -104,18 +107,30 @@ echo ""
 
 # ── Configure ─────────────────────────────────────────────────────────────
 
-BUILD_DIR="${PROJECT_ROOT}/build-install"
+BUILD_DIR="${PROJECT_ROOT}/tmp/build-install"
+mkdir -p "${PROJECT_ROOT}/tmp"
+trap 'rm -rf "$BUILD_DIR"' EXIT
 
 if [ -d "$BUILD_DIR" ]; then
 	echo -e "${YELLOW}Removing previous build-install directory...${NC}"
 	rm -rf "$BUILD_DIR"
 fi
 
+spack_prefixes=""
+if command -v spack &>/dev/null; then
+	for pkg in hdf5 openmpi eigen metis; do
+		pkg_root=$(spack location -i "$pkg" 2>/dev/null || echo "")
+		[ -n "$pkg_root" ] && spack_prefixes="${pkg_root};${spack_prefixes}"
+	done
+fi
+
+cmake_args=(-S "$PROJECT_ROOT" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DGF_DEVICE_BACKEND="$BACKEND")
+if [ -n "$spack_prefixes" ]; then
+	cmake_args+=(-DCMAKE_PREFIX_PATH="$spack_prefixes")
+fi
+
 echo -e "${YELLOW}Configuring CMake (CMAKE_INSTALL_PREFIX=${PREFIX})...${NC}"
-cmake -S "$PROJECT_ROOT" -B "$BUILD_DIR" \
-	-DCMAKE_BUILD_TYPE=Release \
-	-DCMAKE_INSTALL_PREFIX="$PREFIX" \
-	-DGF_DEVICE_BACKEND="$BACKEND"
+cmake "${cmake_args[@]}"
 
 # ── Build ─────────────────────────────────────────────────────────────────
 
@@ -150,4 +165,4 @@ echo "  export PATH=\"${PREFIX}/bin:\$PATH\""
 echo ""
 echo "To uninstall:"
 echo "  rm -f ${PREFIX}/bin/gf_* ${PREFIX}/bin/solver.sh"
-echo "  rm -f ${PREFIX}/bin/build.sh ${PREFIX}/bin/env.sh"
+echo "  rm -f ${PREFIX}/bin/build.sh ${PREFIX}/bin/env.sh ${PREFIX}/bin/with_mem_limit.sh"

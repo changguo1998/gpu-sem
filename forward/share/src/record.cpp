@@ -56,45 +56,7 @@ void write_string_attr(hid_t loc_id, const std::string& name, const std::string&
         throw std::runtime_error("H5Awrite failed for string attr: " + name);
 }
 
-/// Create a 1-step field dataset, write data, and close.
-static void write_field(hid_t file_id, const std::string& name, int ncomp, hsize_t n_vertices,
-                        bool use_float32, const gf::Real* data) {
-    if (data == nullptr)
-        return;
-
-    constexpr int ndim = 3;
-    hsize_t dims[3] = {1, n_vertices, static_cast<hsize_t>(ncomp)};
-    hid_t space = H5Screate_simple(ndim, dims, nullptr);
-    if (space < 0)
-        throw std::runtime_error("H5Screate_simple failed for " + name);
-
-    hid_t plist = H5Pcreate(H5P_DATASET_CREATE);
-    if (plist < 0) {
-        H5Sclose(space);
-        throw std::runtime_error("H5Pcreate failed for " + name);
-    }
-
-    hsize_t chunk_dims[3] = {1, n_vertices, static_cast<hsize_t>(ncomp)};
-    H5Pset_chunk(plist, ndim, chunk_dims);
-
-    hid_t write_type = select_precision_type(use_float32);
-
-    hid_t dset =
-        H5Dcreate2(file_id, name.c_str(), write_type, space, H5P_DEFAULT, plist, H5P_DEFAULT);
-    if (dset < 0) {
-        H5Pclose(plist);
-        H5Sclose(space);
-        throw std::runtime_error("H5Dcreate2 failed for " + name);
-    }
-    H5Pclose(plist);
-    H5Sclose(space);
-
-    H5Dwrite(dset, gf::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL,
-             H5P_DEFAULT, data);
-
-    H5Dclose(dset);
-}
-
+/// Create a 1-step 4D field dataset, write data, and close.
 static void write_field_4d(hid_t file_id, const std::string& name, int ncomp, hsize_t n_rec_cell,
                            int n_node, bool use_float32, const gf::Real* data) {
     if (data == nullptr)
@@ -107,6 +69,10 @@ static void write_field_4d(hid_t file_id, const std::string& name, int ncomp, hs
         throw std::runtime_error("H5Screate_simple failed for " + name);
 
     hid_t plist = H5Pcreate(H5P_DATASET_CREATE);
+    if (plist < 0) {
+        H5Sclose(space);
+        throw std::runtime_error("H5Pcreate failed for " + name);
+    }
     hsize_t chunk_dims[4] = {1, n_rec_cell, static_cast<hsize_t>(n_node),
                              static_cast<hsize_t>(ncomp)};
     H5Pset_chunk(plist, ndim, chunk_dims);
@@ -123,10 +89,12 @@ static void write_field_4d(hid_t file_id, const std::string& name, int ncomp, hs
     H5Pclose(plist);
     H5Sclose(space);
 
-    H5Dwrite(dset, gf::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL,
-             H5P_DEFAULT, data);
+    herr_t status = H5Dwrite(dset, gf::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE,
+                             H5S_ALL, H5S_ALL, H5P_DEFAULT, data);
 
     H5Dclose(dset);
+    if (status < 0)
+        throw std::runtime_error("H5Dwrite failed for " + name);
 }
 
 }  // anonymous namespace

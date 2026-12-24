@@ -34,18 +34,19 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
     const int n_node = NGLL * NGLL * NGLL;
 
     for (int elem = 0; elem < n_elem; ++elem) {
-        const gf::Real* elem_dxi_dx = dxi_dx + elem * n_node * 9;
-        const gf::Real* elem_jac = jacobian + elem * n_node;
-        const gf::Real* elem_lambda = lambda_ + elem * n_node;
-        const gf::Real* elem_mu = mu_ + elem * n_node;
-        const gf::Real* elem_u = u + elem * n_node * 3;
-        gf::Real* elem_r = r + elem * n_node * 3;
+        const size_t elem_offset = static_cast<size_t>(elem) * n_node;
+        const gf::Real* elem_dxi_dx = dxi_dx + elem_offset * 9;
+        const gf::Real* elem_jac = jacobian + elem_offset;
+        const gf::Real* elem_lambda = lambda_ + elem_offset;
+        const gf::Real* elem_mu = mu_ + elem_offset;
+        const gf::Real* elem_u = u + elem_offset * 3;
+        gf::Real* elem_r = r + elem_offset * 3;
 
         for (int i = 0; i < NGLL; ++i) {
             for (int j = 0; j < NGLL; ++j) {
                 for (int k = 0; k < NGLL; ++k) {
                     const int n = idx(i, j, k, NGLL);
-                    const int global_node = elem * n_node + n;
+                    const size_t global_node = elem_offset + static_cast<size_t>(n);
 
                     const gf::Real lambda = elem_lambda[n];
                     const gf::Real mu = elem_mu[n];
@@ -83,81 +84,9 @@ void compute_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real
 
                         // === Step B: update and subtract deviatoric and bulk memory ===
                         if (has_attenuation && rmemory_sls != nullptr) {
-                            const gf::Real dev_xx = eps[0][0] - eps_kk / 3.0f;
-                            const gf::Real dev_yy = eps[1][1] - eps_kk / 3.0f;
-                            const gf::Real current_strain[SLS::VOIGT_COMPONENTS] = {
-                                dev_xx, dev_yy, eps_kk, eps[0][1], eps[0][2], eps[1][2]};
-
-                            const gf::Real kappa = lambda + 2.0f * mu / 3.0f;
-                            for (int mechanism = 0; mechanism < SLS::N_SLS; ++mechanism) {
-                                const gf::Real decay =
-                                    sls_decay[SLS::coef_offset(global_node, mechanism)];
-                                const gf::Real mu_previous =
-                                    sls_forcing_mu[SLS::forcing_offset(global_node, mechanism, 0)];
-                                const gf::Real mu_current =
-                                    sls_forcing_mu[SLS::forcing_offset(global_node, mechanism, 1)];
-                                const gf::Real kappa_previous =
-                                    sls_forcing_kappa[SLS::forcing_offset(global_node, mechanism,
-                                                                          0)];
-                                const gf::Real kappa_current =
-                                    sls_forcing_kappa[SLS::forcing_offset(global_node, mechanism,
-                                                                          1)];
-
-                                for (int component = SLS::DEVIATORIC_XX;
-                                     component <= SLS::DEVIATORIC_YY; ++component) {
-                                    const size_t memory_offset =
-                                        SLS::sls_memory_offset(global_node, mechanism, component);
-                                    const gf::Real previous =
-                                        strain_old[SLS::strain_offset(global_node, component)];
-                                    rmemory_sls[memory_offset] =
-                                        decay * rmemory_sls[memory_offset] +
-                                        2.0f * mu *
-                                            (mu_previous * previous +
-                                             mu_current * current_strain[component]);
-                                }
-                                for (int component = SLS::XY; component <= SLS::YZ; ++component) {
-                                    const size_t memory_offset =
-                                        SLS::sls_memory_offset(global_node, mechanism, component);
-                                    const gf::Real previous =
-                                        strain_old[SLS::strain_offset(global_node, component)];
-                                    rmemory_sls[memory_offset] =
-                                        decay * rmemory_sls[memory_offset] +
-                                        2.0f * mu *
-                                            (mu_previous * previous +
-                                             mu_current * current_strain[component]);
-                                }
-                                const size_t bulk_offset =
-                                    SLS::sls_memory_offset(global_node, mechanism, SLS::TRACE);
-                                const gf::Real previous_trace =
-                                    strain_old[SLS::strain_offset(global_node, SLS::TRACE)];
-                                rmemory_sls[bulk_offset] =
-                                    decay * rmemory_sls[bulk_offset] +
-                                    kappa *
-                                        (kappa_previous * previous_trace + kappa_current * eps_kk);
-                            }
-
-                            // Use memory at the same time level as the elastic stress.
-                            gf::Real memory_sum[SLS::VOIGT_COMPONENTS] = {};
-                            for (int mechanism = 0; mechanism < SLS::N_SLS; ++mechanism) {
-                                for (int component = 0; component < SLS::VOIGT_COMPONENTS;
-                                     ++component) {
-                                    memory_sum[component] += rmemory_sls[SLS::sls_memory_offset(
-                                        global_node, mechanism, component)];
-                                }
-                            }
-                            sigma[0][0] -= memory_sum[SLS::DEVIATORIC_XX] + memory_sum[SLS::TRACE];
-                            sigma[1][1] -= memory_sum[SLS::DEVIATORIC_YY] + memory_sum[SLS::TRACE];
-                            sigma[2][2] += memory_sum[SLS::DEVIATORIC_XX] +
-                                           memory_sum[SLS::DEVIATORIC_YY] - memory_sum[SLS::TRACE];
-                            sigma[0][1] -= memory_sum[SLS::XY];
-                            sigma[0][2] -= memory_sum[SLS::XZ];
-                            sigma[1][2] -= memory_sum[SLS::YZ];
-
-                            for (int component = 0; component < SLS::VOIGT_COMPONENTS;
-                                 ++component) {
-                                strain_old[SLS::strain_offset(global_node, component)] =
-                                    current_strain[component];
-                            }
+                            SLS::apply_sls_attenuation(global_node, eps, eps_kk, lambda, mu,
+                                                       rmemory_sls, strain_old, sls_decay,
+                                                       sls_forcing_mu, sls_forcing_kappa, sigma);
                         }
 
                         // Symmetrize

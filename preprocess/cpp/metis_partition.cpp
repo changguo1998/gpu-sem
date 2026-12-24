@@ -89,6 +89,14 @@ void partition_metis(const char* model_path, int n_ranks) {
         std::vector<int32_t> element_to_rank(n_cell, 0);
         h5::write_int32(model_fid, "partition/element_to_rank", element_to_rank,
                         {static_cast<hsize_t>(n_cell)});
+        hid_t ds_etr = H5Dopen2(model_fid, "partition/element_to_rank", H5P_DEFAULT);
+        hid_t attr_space = H5Screate(H5S_SCALAR);
+        hid_t attr =
+            H5Acreate2(ds_etr, "n_ranks", H5T_NATIVE_INT32, attr_space, H5P_DEFAULT, H5P_DEFAULT);
+        H5Awrite(attr, H5T_NATIVE_INT32, &n_ranks);
+        H5Aclose(attr);
+        H5Sclose(attr_space);
+        H5Dclose(ds_etr);
         H5Fclose(model_fid);
         GF_PREPROCESS_DEBUG_LOG("  Single rank — all %d elements on rank 0\n", n_cell);
         return;
@@ -197,7 +205,6 @@ void compute_global_node_ids(const char* model_path, int ngll) {
 
     // Build surface → [(cell, face)] map for shared-face detection
     std::map<int64_t, std::vector<std::pair<int, int>>> surface_to_cellface;
-    std::vector<std::map<int64_t, int>> element_surface_to_face(n_cell);
 
     for (int e = 0; e < n_cell; ++e) {
         for (int f = 0; f < n_faces; ++f) {
@@ -205,7 +212,6 @@ void compute_global_node_ids(const char* model_path, int ngll) {
             if (sid != 0) {
                 int64_t abs_sid = std::abs(sid);
                 surface_to_cellface[abs_sid].emplace_back(e, f);
-                element_surface_to_face[e][abs_sid] = f;
             }
         }
     }

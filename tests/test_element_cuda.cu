@@ -14,7 +14,6 @@
 #include <limits>
 #include <vector>
 
-#include "gf/backend.hpp"
 #include "gf/cuda_step.hpp"
 #include "gf/element.hpp"
 #include "gf/gll.hpp"

@@ -7,28 +7,6 @@
 namespace gf {
 
 // ---------------------------------------------------------------------------
-// Legacy linear-ramp PML damping (backward compatibility)
-// ---------------------------------------------------------------------------
-
-void apply_pml_damping(const std::vector<gf::Real>& damping_profile,
-                       const std::vector<gf::Real>& /*u*/, std::vector<gf::Real>& v, int n_dof) {
-    // n_node_per_elem = NGLL^3
-    // n_dof = n_elem * n_node_per_elem * 3
-    // Each node has 3 DOFs sharing the same damping coefficient
-    const size_t n_total_dof = static_cast<size_t>(n_dof);
-
-    for (size_t i = 0; i < n_total_dof; ++i) {
-        // damping_profile index: node = i / 3
-        const size_t node = i / 3;
-        const gf::Real d = damping_profile[node];
-
-        if (d > 0.0f) {
-            v[i] -= d * v[i];
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // C-PML constants (Wang et al. 2006)
 // ---------------------------------------------------------------------------
 
@@ -362,8 +340,8 @@ void cpml_update_strain_memory(RankData& part, const gf::Real* D, const gf::Real
             // --- 3b. Update LX/LY/LZ memory with α convolution ---
             // α coefficients from pml_coef_alpha (same as for displacement memory)
             constexpr int ALPHA_COEFS_PER_DIR = 3;
-            const gf::Real* alpha_base = &part.pml_coef_alpha[(elem_off + n) * 9];
-            size_t base_node = elem_off + n;
+            const size_t base_node = static_cast<size_t>(elem_off) + n;
+            const gf::Real* alpha_base = &part.pml_coef_alpha[base_node * 9];
 
             // LX: alpha_x (CONV_X), gradients 4,5,7,8
             int alpha_x_off = CONV_X * ALPHA_COEFS_PER_DIR;

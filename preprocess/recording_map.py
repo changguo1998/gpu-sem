@@ -110,6 +110,7 @@ def build_recording_map(
             )
 
     return {
+        "record_depth_max_m": float(record_depth_max_m),
         "record_depth_actual_m": record_depth_actual_m,
         "per_rank_recording": per_rank_recording,
     }

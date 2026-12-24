@@ -33,7 +33,6 @@
 #include "pml_widths.hpp"
 
 #ifdef GF_HAS_USER_MATERIAL
-#include "gf_material_user.h"
 #include "material_sampling.hpp"
 #endif
 
@@ -439,23 +438,6 @@ static int run_main(int argc, char** argv) {
     if (!source_result.cell_ids.empty()) {
         GF_PREPROCESS_DEBUG_LOG("  Cell %d, xi=(%g,%g,%g)\n", source_result.cell_ids[0],
                                 source_result.xi[0], source_result.eta[0], source_result.zeta[0]);
-        // Write source cell count to source attrs
-        if (!source_result.cell_ids.empty()) {
-            hid_t src_grp = -1;
-            if (H5Lexists(model_fid, "source", H5P_DEFAULT) > 0)
-                src_grp = H5Gopen2(model_fid, "source", H5P_DEFAULT);
-            if (src_grp >= 0) {
-                hsize_t one = 1;
-                hid_t spc = H5Screate(H5S_SCALAR);
-                hid_t attr = H5Acreate2(src_grp, "n_src_cell", H5T_NATIVE_INT, spc, H5P_DEFAULT,
-                                        H5P_DEFAULT);
-                int n_src = source_result.n_src_cell;
-                H5Awrite(attr, H5T_NATIVE_INT, &n_src);
-                H5Aclose(attr);
-                H5Sclose(spc);
-                H5Gclose(src_grp);
-            }
-        }
     }
 
     H5Fclose(model_fid);
@@ -499,20 +481,57 @@ static int run_main(int argc, char** argv) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
+//  partition subcommand  —  METIS graph partition on model.h5 topology
+// ═════════════════════════════════════════════════════════════════════════════
+
+static int partition_main(int argc, char** argv) {
+    const char* model_path = nullptr;
+    int n_ranks = 0;
+
+    for (int i = 1; i < argc; ++i) {
+        const char* arg = argv[i];
+        if ((std::strcmp(arg, "--n-ranks") == 0 || std::strcmp(arg, "-n") == 0) && i + 1 < argc) {
+            n_ranks = std::atoi(argv[++i]);
+        } else if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0) {
+            fprintf(stdout, "Usage: gf_preprocess partition <model.h5> --n-ranks N\n");
+            return 0;
+        } else if (arg[0] == '-') {
+            fprintf(stderr, "ERROR: unknown option for partition: %s\n", arg);
+            return 1;
+        } else if (model_path == nullptr) {
+            model_path = arg;
+        } else {
+            fprintf(stderr, "ERROR: unexpected argument for partition: %s\n", arg);
+            return 1;
+        }
+    }
+
+    if (model_path == nullptr || n_ranks < 1) {
+        fprintf(stderr, "Usage: gf_preprocess partition <model.h5> --n-ranks N\n");
+        return 1;
+    }
+
+    gf::partition_metis(model_path, n_ranks);
+    return 0;
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
 //  usage
 // ═════════════════════════════════════════════════════════════════════════════
 
 static void usage() {
     fprintf(stderr,
-            "Usage: gf_preprocess <stage1|stage2|run> [args...]\n"
+            "Usage: gf_preprocess <stage1|stage2|partition|run> [args...]\n"
             "\n"
-            "  stage1  Compute GLL geometry, PML damping, CFL h_min.\n"
-            "          gf_preprocess stage1 --help\n"
-            "  stage2  Compute λ/μ, solver_dt, pre-flight statistics.\n"
-            "          gf_preprocess stage2 <model.h5>\n"
-            "  run     Full pipeline: stage1 → material → stage2 → C-PML → source\n"
-            "          → STF → METIS → partitions + recording map → config.h5\n"
-            "          gf_preprocess run <model.h5> --N N --cfl-safety val ...\n"
+            "  stage1     Compute GLL geometry, PML damping, CFL h_min.\n"
+            "             gf_preprocess stage1 --help\n"
+            "  stage2     Compute λ/μ, solver_dt, pre-flight statistics.\n"
+            "             gf_preprocess stage2 <model.h5>\n"
+            "  partition  Run METIS k-way partition on model.h5 topology.\n"
+            "             gf_preprocess partition <model.h5> --n-ranks N\n"
+            "  run        Full pipeline: stage1 → material → stage2 → C-PML → source\n"
+            "             → STF → METIS → partitions + recording map → config.h5\n"
+            "             gf_preprocess run <model.h5> --N N --cfl-safety val ...\n"
             "\n"
             "C++ configuration:\n"
             "  Compiled-in:  cmake -DGF_USER_CONFIG=/absolute/path/to/config_user.cpp\n"
@@ -535,6 +554,8 @@ int main(int argc, char** argv) {
         return stage1_main(argc - 1, argv + 1);
     if (std::strcmp(subcommand, "stage2") == 0)
         return stage2_main(argc - 1, argv + 1);
+    if (std::strcmp(subcommand, "partition") == 0)
+        return partition_main(argc - 1, argv + 1);
     if (std::strcmp(subcommand, "run") == 0)
         return run_main(argc - 1, argv + 1);
     if (std::strcmp(subcommand, "--help") == 0 || std::strcmp(subcommand, "-h") == 0) {

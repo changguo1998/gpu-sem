@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Eigen/Dense>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -8,11 +7,6 @@
 #include "gf/precision.hpp"
 
 namespace gf {
-
-// --- 3D vector and matrix types ---
-using Vec3 = Eigen::Matrix<gf::Real, 3, 1>;
-using Mat33 = Eigen::Matrix<gf::Real, 3, 3>;
-using Mat93 = Eigen::Matrix<gf::Real, 9, 3>;  // d(xi)/dx (9 partials as 9x3)
 
 // --- Quadrature ---
 struct GLLQuad {
@@ -88,10 +82,6 @@ struct RankData {
                                                   // (0..n_global_node-1) for partition merge
     int n_rank_node = 0;                          // unique rank-level nodes on this rank
 
-    // Precomputed exchange patterns (from /partition/exchange/neighbor_{N}/)
-    // Face-pair send/recv lists per neighbor
-    std::vector<int32_t> neighbors;
-
     // Exchange patterns for MPI halo: per-neighbor send/recv DOF index lists.
     // send_dof_indices[i]: local DOF index to send to neighbor i
     // recv_dof_indices[i]: local DOF index to receive from neighbor i
@@ -140,7 +130,7 @@ struct ConfigData {
     int snapshot_stride = 1;   // Solver steps per snapshot
     int nsteps = 0;            // Total solver steps
     double cfl_safety = 1.0;
-    std::string snapshot_precision = "float64";  // "float32" or "float64"
+    std::string snapshot_precision = "float32";  // "float32" or "float64"
 
     // Domain bounds
     double xmin = 0.0, xmax = 0.0;

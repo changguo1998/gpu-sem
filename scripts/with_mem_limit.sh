@@ -47,6 +47,12 @@ if command -v systemd-run >/dev/null 2>&1 &&
 fi
 
 # ── Fallback: ulimit -v (per-process; MPI ranks each inherit the cap) ─────
+for arg in "$@"; do
+	if [[ "$arg" == *_cuda* ]]; then
+		echo "mem-limit: systemd scope unavailable; skipping ulimit -v for CUDA command: $*" >&2
+		exec "$@"
+	fi
+done
 echo "mem-limit: systemd scope unavailable; ulimit -v ${LIMIT}G per process for: $*" >&2
 ulimit -v $((LIMIT * 1024 * 1024))
 exec "$@"

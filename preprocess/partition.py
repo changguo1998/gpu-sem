@@ -11,9 +11,14 @@ other ranks), and face-pair exchange patterns for MPI communication.
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+import tempfile
+
+import h5py
 import numpy as np
 import numpy.typing as npt
-import pymetis  # required — bundles native METIS, no system lib needed
 
 from preprocess.topology_reader import TopologyData
 
@@ -141,9 +146,8 @@ def compute_global_cell2global_node(
     # Precompute face GLL node lists as (i,j,k) tuples
     face_node_tuples = _face_gll_node_tuples(ngll)
 
-    # Build surface → [(cell, face_idx)] and element → (surface→face) maps
+    # Build surface → [(cell, face_idx)] map
     surf_to_cellface: dict[int, list[tuple[int, int]]] = {}
-    elem_surf_to_face: list[dict[int, int]] = [{} for _ in range(n_cell)]
 
     for e in range(n_cell):
         for face_idx, signed_sid in enumerate(c2s[e]):
@@ -151,7 +155,6 @@ def compute_global_cell2global_node(
             if abs_sid not in surf_to_cellface:
                 surf_to_cellface[abs_sid] = []
             surf_to_cellface[abs_sid].append((e, face_idx))
-            elem_surf_to_face[e][abs_sid] = face_idx
 
     next_id = 0
 
@@ -388,7 +391,61 @@ def compute_per_rank(
     return per_rank
 
 
-def partition(topology: TopologyData, ngll: int, n_ranks: int) -> dict:
+def _find_preprocess_binary() -> str | None:
+    """Locate the compiled gf_preprocess binary."""
+    this_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(this_dir)
+    candidates: list[str] = []
+    bin_dir_env = os.environ.get("GF_BIN_DIR")
+    if bin_dir_env:
+        candidates.append(os.path.join(bin_dir_env, "gf_preprocess"))
+    candidates.extend(
+        [
+            os.path.join(project_root, "bin", "gf_preprocess"),
+            os.path.join(project_root, "bin-debug", "gf_preprocess"),
+            os.path.join(this_dir, "cpp", "gf_preprocess"),
+        ]
+    )
+    which_bin = shutil.which("gf_preprocess")
+    if which_bin:
+        candidates.append(which_bin)
+    for cand in candidates:
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return os.path.abspath(cand)
+    return None
+
+
+def _partition_with_cpp(
+    topology: TopologyData, n_ranks: int, model_path: str | None = None
+) -> npt.NDArray[np.int64] | None:
+    """Partition via C++ gf_preprocess partition (libmetis); return None if unavailable."""
+    binary = _find_preprocess_binary()
+    if binary is None:
+        return None
+
+    if model_path is not None and os.path.isfile(model_path):
+        target_path = os.path.abspath(model_path)
+        subprocess.run([binary, "partition", target_path, "--n-ranks", str(n_ranks)], check=True)
+        with h5py.File(target_path, "r") as model_file:
+            return np.asarray(model_file["partition/element_to_rank"], dtype=np.int64)
+
+    with tempfile.TemporaryDirectory(prefix="gf_metis_") as tmp_dir:
+        tmp_model = os.path.join(tmp_dir, "model.h5")
+        with h5py.File(tmp_model, "w") as model_file:
+            topo_grp = model_file.create_group("topology")
+            topo_grp.create_dataset(
+                "cell_to_surface",
+                data=np.asarray(topology.cell_to_surface, dtype=np.int64),
+                compression=None,
+            )
+        subprocess.run([binary, "partition", tmp_model, "--n-ranks", str(n_ranks)], check=True)
+        with h5py.File(tmp_model, "r") as model_file:
+            return np.asarray(model_file["partition/element_to_rank"], dtype=np.int64)
+
+
+def partition(
+    topology: TopologyData, ngll: int, n_ranks: int, *, model_path: str | None = None
+) -> dict:
     """Partition elements across MPI ranks (METIS, topology-only).
 
     Builds a dual graph from cell adjacency, calls METIS k-way
@@ -399,6 +456,7 @@ def partition(topology: TopologyData, ngll: int, n_ranks: int) -> dict:
         topology:  Mesh topology.
         ngll:  Number of GLL nodes per dimension (polynomial_order + 1).
         n_ranks:  Number of MPI ranks (partitions).
+        model_path: Optional path to model.h5 containing /topology/cell_to_surface.
 
     Returns:
         dict with:
@@ -419,11 +477,19 @@ def partition(topology: TopologyData, ngll: int, n_ranks: int) -> dict:
     n_cell = topology.n_cell
 
     # ── METIS partition ──
-    adjacency_list, _ = _build_dual_graph(topology)
-
     if n_ranks > 1 and n_cell > 1:
-        part_result = pymetis.part_graph(n_ranks, adjacency=adjacency_list, recursive=True)
-        element_to_rank = np.array(part_result[1], dtype=np.int64)
+        element_to_rank = _partition_with_cpp(topology, n_ranks, model_path=model_path)
+        if element_to_rank is None:
+            adjacency_list, _ = _build_dual_graph(topology)
+            try:
+                import pymetis
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Multi-rank partitioning requires built 'gf_preprocess' "
+                    "(run scripts/build.sh) or installed 'pymetis'"
+                ) from exc
+            part_result = pymetis.part_graph(n_ranks, adjacency=adjacency_list, recursive=True)
+            element_to_rank = np.array(part_result[1], dtype=np.int64)
     else:
         element_to_rank = np.zeros(n_cell, dtype=np.int64)
 

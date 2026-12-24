@@ -318,6 +318,14 @@ def _write_partition_files(
             record_depth_actual_m=tile_config.get("record_depth_actual_m", 0.0),
         )
 
+    # Remove stale partition_*.h5 files when n_ranks shrinks.
+    if os.path.isdir(parts_dir):
+        for entry in os.listdir(parts_dir):
+            if entry.startswith("partition_") and entry.endswith(".h5"):
+                suffix = entry[len("partition_") : -len(".h5")]
+                if suffix.isdigit() and int(suffix) >= n_ranks:
+                    os.remove(os.path.join(parts_dir, entry))
+
     for r in range(n_ranks):
         rk = per_rank.get(r, {})
         local_ids = np.asarray(rk.get("local_cell_ids", []), dtype=np.int64)
@@ -354,13 +362,22 @@ def _write_partition_files(
                 local_data = arr[local_zero] if n_local_cell > 0 else np.array([], dtype=arr.dtype)
                 _write_dataset(felem_grp, key, local_data)
 
-            # Write PML region codes (per-element int32)
+            # Write PML region codes (per-element int32) and is_pml flag (int8)
             pml_region = fields.get("pml_region")
             if pml_region is not None:
                 local_region = (
                     pml_region[local_zero] if n_local_cell > 0 else np.array([], dtype=np.int32)
                 )
                 _write_dataset(felem_grp, "pml_region", local_region, dtype="int32")
+
+            is_pml_field = fields.get("is_pml")
+            if is_pml_field is not None:
+                local_is_pml = (
+                    np.asarray(is_pml_field[local_zero], dtype=np.int8)
+                    if n_local_cell > 0
+                    else np.array([], dtype=np.int8)
+                )
+                _write_dataset(felem_grp, "is_pml", local_is_pml, dtype="int8")
 
             # Write tile_index to partition file
             if global_tile_index is not None:
@@ -423,7 +440,7 @@ def _write_partition_files(
                     rec_grp = f.create_group("recording")
                     rec_grp.attrs["basis"] = "gll"
                     rec_grp.attrs["record_depth_max_m"] = recording_map.get(
-                        "record_depth_actual_m", 0.0
+                        "record_depth_max_m", recording_map.get("record_depth_actual_m", 0.0)
                     )
                     rec_grp.attrs["record_depth_actual_m"] = recording_map.get(
                         "record_depth_actual_m", 0.0
