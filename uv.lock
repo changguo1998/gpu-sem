@@ -4,8 +4,8 @@ requires-python = ">=3.13"
 
 [manifest]
 members = [
-    "gf-calculation",
-    "gf-preprocess",
+    "gpu-sem",
+    "gpu-sem-preprocess",
 ]
 
 [[package]]
@@ -42,7 +42,7 @@ wheels = [
 ]
 
 [[package]]
-name = "gf-calculation"
+name = "gpu-sem"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
@@ -55,7 +55,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "cmake-format" },
-    { name = "gf-preprocess" },
+    { name = "gpu-sem-preprocess" },
     { name = "mdformat" },
     { name = "pytest" },
     { name = "ruff" },
@@ -72,14 +72,14 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "cmake-format", specifier = ">=0.6.13" },
-    { name = "gf-preprocess", editable = "preprocess" },
+    { name = "gpu-sem-preprocess", editable = "preprocess" },
     { name = "mdformat", specifier = ">=1.0.0" },
     { name = "pytest", specifier = ">=7.0" },
     { name = "ruff", specifier = ">=0.15.20" },
 ]
 
 [[package]]
-name = "gf-preprocess"
+name = "gpu-sem-preprocess"
 version = "0.1.0"
 source = { editable = "preprocess" }
 dependencies = [

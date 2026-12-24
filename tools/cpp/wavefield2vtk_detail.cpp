@@ -21,8 +21,8 @@
 #include "topology.hpp"
 #include "vtk_writer.hpp"
 
-using namespace gf_topology;
-using namespace gf_h5io;
+using namespace sem_topology;
+using namespace sem_h5io;
 
 namespace {
 
@@ -316,7 +316,7 @@ int main(int argc, char** argv) {
                 vtk_dir + "/wavefield_detail_" + std::to_string(step) + ".vtk";
             if (verbose)
                 std::cout << "[wavefield2vtk_detail] Writing " << out_path << "\n";
-            gf_vtk::VtkWriter vtk(out_path, "wavefield snapshot (GLL sub-hex C++)");
+            sem_vtk::VtkWriter vtk(out_path, "wavefield snapshot (GLL sub-hex C++)");
             vtk.write_points(points_f32);
             vtk.write_cells(sub_cells, sub_types);
             vtk.begin_cell_data(n_total_sub);

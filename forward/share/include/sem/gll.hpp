@@ -4,9 +4,9 @@
 #include <stdexcept>
 #include <vector>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 namespace detail {
 
@@ -45,16 +45,16 @@ inline double legendre_p_prime(int n, double x) {
 // Compute GLL nodes (roots of P'_N(x)) via Newton iteration
 // Endpoints always -1 and +1; interior nodes from cos-based initial guess.
 // -----------------------------------------------------------------------
-inline std::vector<gf::Real> gll_nodes(int N) {
+inline std::vector<sem::Real> gll_nodes(int N) {
     if (N < 1)
         throw std::invalid_argument("GLL order N must be >= 1");
     int ngl = N + 1;
     /// Compute GLL quadrature nodes on [-1, 1] for polynomial order N.
-    std::vector<gf::Real> nodes(ngl);
+    std::vector<sem::Real> nodes(ngl);
     nodes[0] = -1.0;
     nodes[N] = 1.0;
 
-    const double eps = 1.0e-15;
+    const double tolerance = 1.0e-15;
     const int max_iter = 100;
 
     for (int i = 1; i < N; ++i) {
@@ -63,17 +63,17 @@ inline std::vector<gf::Real> gll_nodes(int N) {
 
         // Newton iteration to find root of P'_N(x) = 0
         for (int iter = 0; iter < max_iter; ++iter) {
-            double f = detail::legendre_p_prime(N, xi);
+            double value = detail::legendre_p_prime(N, xi);
             // Legendre ODE: (1-x²)P''_N - 2xP'_N + N(N+1)P_N = 0
             // so P''_N = (2xP'_N - N(N+1)P_N)/(1-x²).
-            double df =
-                (2.0 * xi * f - N * (N + 1.0) * detail::legendre_p(N, xi)) / (1.0 - xi * xi);
-            if (std::abs(df) < 1.0e-14) {
+            double derivative =
+                (2.0 * xi * value - N * (N + 1.0) * detail::legendre_p(N, xi)) / (1.0 - xi * xi);
+            if (std::abs(derivative) < 1.0e-14) {
                 throw std::runtime_error("GLL Newton iteration encountered near-zero derivative");
             }
-            double dx = -f / df;
-            xi += dx;
-            if (std::abs(dx) < eps * (1.0 + std::abs(xi)))
+            double step = -value / derivative;
+            xi += step;
+            if (std::abs(step) < tolerance * (1.0 + std::abs(xi)))
                 break;
         }
         nodes[i] = xi;
@@ -85,31 +85,31 @@ inline std::vector<gf::Real> gll_nodes(int N) {
 // GLL weights: 2/(N*(N+1)) for endpoints,
 //              2/(N*(N+1)*P_N(xi)^2) for interior nodes
 // -----------------------------------------------------------------------
-inline std::vector<gf::Real> gll_weights(int N, const std::vector<gf::Real>& nodes) {
+inline std::vector<sem::Real> gll_weights(int N, const std::vector<sem::Real>& nodes) {
     if (N < 1)
         throw std::invalid_argument("GLL order N must be >= 1");
     int ngl = N + 1;
     /// Compute GLL quadrature weights for polynomial order N.
-    std::vector<gf::Real> w(ngl);
+    std::vector<sem::Real> weights(ngl);
     for (int i = 0; i < ngl; ++i) {
         double pn = detail::legendre_p(N, nodes[i]);
-        w[i] = 2.0 / (N * (N + 1.0) * pn * pn);
+        weights[i] = 2.0 / (N * (N + 1.0) * pn * pn);
     }
-    return w;
+    return weights;
 }
 
 // -----------------------------------------------------------------------
 // Derivative matrix D[i][j] = d(ell_j)/d(xi) at node xi_i
 // D flattened as (N+1)x(N+1) row-major
 // -----------------------------------------------------------------------
-inline std::vector<gf::Real> gll_derivative_matrix(int N, const std::vector<gf::Real>& nodes) {
+inline std::vector<sem::Real> gll_derivative_matrix(int N, const std::vector<sem::Real>& nodes) {
     if (N < 1)
         throw std::invalid_argument("GLL order N must be >= 1");
     int ngl = N + 1;
     /// Compute GLL differentiation matrix (size NGL×NGL, flat).
-    std::vector<gf::Real> D(ngl * ngl, 0.0);
+    std::vector<sem::Real> derivative_matrix(ngl * ngl, 0.0);
     // Precompute Legendre polynomial values at each node
-    std::vector<gf::Real> PN(ngl);
+    std::vector<sem::Real> PN(ngl);
     for (int i = 0; i < ngl; ++i) {
         PN[i] = detail::legendre_p(N, nodes[i]);
     }
@@ -118,28 +118,28 @@ inline std::vector<gf::Real> gll_derivative_matrix(int N, const std::vector<gf::
             if (i == j) {
                 // Diagonal: D_ii = -N(N+1)/4 for endpoint, 0 for interior
                 if (i == 0) {
-                    D[i * ngl + j] = -0.25 * N * (N + 1.0);
+                    derivative_matrix[i * ngl + j] = -0.25 * N * (N + 1.0);
                 } else if (i == N) {
-                    D[i * ngl + j] = 0.25 * N * (N + 1.0);
+                    derivative_matrix[i * ngl + j] = 0.25 * N * (N + 1.0);
                 } else {
-                    D[i * ngl + j] = 0.0;
+                    derivative_matrix[i * ngl + j] = 0.0;
                 }
             } else {
                 // Off-diagonal: D_ij = P_N(xi_i) / (P_N(xi_j) * (xi_i - xi_j))
-                D[i * ngl + j] = PN[i] / (PN[j] * (nodes[i] - nodes[j]));
+                derivative_matrix[i * ngl + j] = PN[i] / (PN[j] * (nodes[i] - nodes[j]));
             }
         }
     }
-    return D;
+    return derivative_matrix;
 }
 
 // -----------------------------------------------------------------------
 // Evaluate all N+1 Lagrange basis polynomials at arbitrary xi in [-1,1]
 // -----------------------------------------------------------------------
-inline std::vector<gf::Real> lagrange_basis(gf::Real xi, const std::vector<gf::Real>& nodes) {
+inline std::vector<sem::Real> lagrange_basis(sem::Real xi, const std::vector<sem::Real>& nodes) {
     int ngl = static_cast<int>(nodes.size());
     /// Evaluate all NGL Lagrange basis polynomials at coordinate xi.
-    std::vector<gf::Real> ell(ngl, 1.0);
+    std::vector<sem::Real> ell(ngl, 1.0);
     for (int j = 0; j < ngl; ++j) {
         for (int k = 0; k < ngl; ++k) {
             if (k == j)
@@ -162,4 +162,4 @@ inline GLLQuad make_gll_quad(int N) {
     return quad;
 }
 
-}  // namespace gf
+}  // namespace sem

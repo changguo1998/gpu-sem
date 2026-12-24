@@ -1,7 +1,7 @@
 """Exact Zoeppritz coefficients and 3D SEM oblique-incidence validation.
 
 Launches narrow-band Gaussian oblique wave packets across a planar elastic
-interface with both velocity and density jumps via ``gf_solver_elastic_cuda
+interface with both velocity and density jumps via ``sem_solver_elastic_cuda
 --resume`` (zero STF, periodic in y and z, exact one-sided material properties
 on the aligned interface), then compares the final SEM wavefield against the
 exact spectral Zoeppritz solution and extracts reflection/transmission/conversion
@@ -26,7 +26,7 @@ from preprocess.gll_geometry import gll_quadrature_points, gll_weights
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RESULTS_DIR = Path(__file__).resolve().parent
-DEFAULT_SOLVER = PROJECT_ROOT / "bin-debug" / "gf_solver_elastic_cuda"
+DEFAULT_SOLVER = PROJECT_ROOT / "bin-debug" / "sem_solver_elastic_cuda"
 
 
 @dataclass(frozen=True)

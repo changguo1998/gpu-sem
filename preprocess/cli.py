@@ -75,7 +75,7 @@ def _find_binary(name: str, extra_dirs: list[str] | None = None) -> str | None:
     this_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(this_dir)
     candidates: list[str] = []
-    bin_dir_env = os.environ.get("GF_BIN_DIR")
+    bin_dir_env = os.environ.get("SEM_BIN_DIR")
     if bin_dir_env:
         candidates.append(os.path.join(bin_dir_env, name))
     # Project bin/ and bin-debug/
@@ -113,7 +113,7 @@ def _ensure_domain_attrs(model_path: str, domain_bounds: dict[str, float]) -> No
 
 def _init_accelerators() -> None:
     global _PREPROCESS_BINARY
-    _PREPROCESS_BINARY = _find_binary("gf_preprocess")
+    _PREPROCESS_BINARY = _find_binary("sem_preprocess")
 
 
 def _run_binary(
@@ -559,7 +559,7 @@ def write_attenuation_if_configured(
         if logger:
             logger.warning(
                 "  n_sls=%d != solver fixed N_SLS=3 "
-                "(forward/share/include/gf/attenuation.hpp) - clamping to 3",
+                "(forward/share/include/sem/attenuation.hpp) - clamping to 3",
                 n_sls,
             )
         n_sls = 3
@@ -627,9 +627,9 @@ def main() -> None:
     global logger
     logger = setup_logging()
     start = time.perf_counter()
-    profile: dict[str, float] | None = {} if os.getenv("GF_PRE_PROFILE") is not None else None
+    profile: dict[str, float] | None = {} if os.getenv("SEM_PRE_PROFILE") is not None else None
     if profile is not None:
-        logger.info("Performance profiling enabled (GF_PRE_PROFILE=1)")
+        logger.info("Performance profiling enabled (SEM_PRE_PROFILE=1)")
     stage_start = time.perf_counter()
 
     model_path = os.path.abspath("model.h5")
@@ -662,7 +662,7 @@ def main() -> None:
     _profile_record(profile, "config_topology_read", stage_start)
 
     # config.py contains arbitrary Python material and STF callables, so it
-    # cannot be represented by gf_preprocess run's compile-time C++ config.
+    # cannot be represented by sem_preprocess run's compile-time C++ config.
     # Keep config.py authoritative and use C++ only for compatible stages.
 
     # ── Step 1: GLL geometry + CFL h_min ──

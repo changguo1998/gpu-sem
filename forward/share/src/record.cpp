@@ -1,5 +1,5 @@
 // forward/share/src/record.cpp
-#include "gf/record.hpp"
+#include "sem/record.hpp"
 
 #include <hdf5.h>
 
@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace gf {
+namespace sem {
 
 namespace {
 
@@ -74,7 +74,7 @@ std::string format_fields_csv(const OutputFieldMask& mask) {
 }
 
 void write_field_4d(hid_t file_id, const std::string& name, int ncomp, hsize_t n_output_cell,
-                    int n_node, bool use_float32, const gf::Real* data) {
+                    int n_node, bool use_float32, const sem::Real* data) {
     if (data == nullptr)
         return;
 
@@ -96,7 +96,7 @@ void write_field_4d(hid_t file_id, const std::string& name, int ncomp, hsize_t n
     H5Sclose(space);
 
     const herr_t status =
-        H5Dwrite(dset, gf::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE, H5S_ALL,
+        H5Dwrite(dset, sem::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE, H5S_ALL,
                  H5S_ALL, H5P_DEFAULT, data);
     H5Dclose(dset);
     if (status < 0)
@@ -202,9 +202,9 @@ void RecordWriter::write_map() const {
     }
 }
 
-void RecordWriter::write_step(int step, double time_s, const gf::Real* displacement,
-                              const gf::Real* velocity, const gf::Real* acceleration,
-                              const gf::Real* strain) {
+void RecordWriter::write_step(int step, double time_s, const sem::Real* displacement,
+                              const sem::Real* velocity, const sem::Real* acceleration,
+                              const sem::Real* strain) {
     if (output_cell_local_.empty())
         return;
 
@@ -268,4 +268,4 @@ void RecordWriter::write_step(int step, double time_s, const gf::Real* displacem
     }
 }
 
-}  // namespace gf
+}  // namespace sem

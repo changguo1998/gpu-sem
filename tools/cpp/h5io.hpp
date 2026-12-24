@@ -1,5 +1,5 @@
-#ifndef GF_H5IO_HH
-#define GF_H5IO_HH
+#ifndef SEM_H5IO_HPP
+#define SEM_H5IO_HPP
 
 #include <hdf5.h>
 
@@ -12,7 +12,7 @@
 // Lightweight RAII wrappers + helpers for reading HDF5 datasets/attributes
 // used by the VTK tools.
 
-namespace gf_h5io {
+namespace sem_h5io {
 
 class H5File {
 public:
@@ -204,6 +204,6 @@ inline double read_attr_double_group(hid_t loc_id, const std::string& group_name
     return val;
 }
 
-}  // namespace gf_h5io
+}  // namespace sem_h5io
 
-#endif  // GF_H5IO_HH
+#endif  // SEM_H5IO_HPP

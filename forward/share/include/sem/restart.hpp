@@ -6,34 +6,34 @@
 #include <string>
 #include <vector>
 
-#include "gf/precision.hpp"
+#include "sem/precision.hpp"
 
-namespace gf {
+namespace sem {
 
-// Forward declaration (full definition in gf/types.hpp)
+// Forward declaration (full definition in sem/types.hpp)
 struct RankData;
 
 /// RestartState: full volume state read back from a restart file.
 struct RestartState {
     int step = 0;
     double time_s = 0.0;
-    std::vector<gf::Real> displacement;
-    std::vector<gf::Real> velocity;
-    std::vector<gf::Real> acceleration;
-    std::vector<gf::Real> pml_damping;
+    std::vector<sem::Real> displacement;
+    std::vector<sem::Real> velocity;
+    std::vector<sem::Real> acceleration;
+    std::vector<sem::Real> pml_damping;
     bool use_global_dof = false;  // if true, arrays are n_rank_node-sized
     int n_rank_node = 0;
 
     // C-PML runtime memory (only populated when file contains C-PML datasets)
-    std::vector<gf::Real> pml_displ_old;
-    std::vector<gf::Real> pml_displ_new;
-    std::vector<gf::Real> rmemory_displ;
-    std::vector<gf::Real> rmemory_strain;
+    std::vector<sem::Real> pml_displ_old;
+    std::vector<sem::Real> pml_displ_new;
+    std::vector<sem::Real> rmemory_displ;
+    std::vector<sem::Real> rmemory_strain;
     bool has_cpml = false;
 
     // SLS attenuation memory (only populated when file contains SLS datasets)
-    std::vector<gf::Real> rmemory_sls;
-    std::vector<gf::Real> sls_strain_old;
+    std::vector<sem::Real> rmemory_sls;
+    std::vector<sem::Real> sls_strain_old;
     bool has_attenuation = false;
 };
 
@@ -73,9 +73,9 @@ public:
     /// \param velocity     State vector
     /// \param acceleration State vector
     /// \param pml_damping  PML damping field
-    void write(int step, double time_s, const std::vector<gf::Real>& displacement,
-               const std::vector<gf::Real>& velocity, const std::vector<gf::Real>& acceleration,
-               const std::vector<gf::Real>& pml_damping,
+    void write(int step, double time_s, const std::vector<sem::Real>& displacement,
+               const std::vector<sem::Real>& velocity, const std::vector<sem::Real>& acceleration,
+               const std::vector<sem::Real>& pml_damping,
                const struct RankData* cpml_part = nullptr);
 
     /// Finalize and close the HDF5 file.
@@ -101,4 +101,4 @@ private:
 /// \return                 RestartState with all saved arrays
 RestartState read_restart(const std::string& output_dir, int rank);
 
-}  // namespace gf
+}  // namespace sem

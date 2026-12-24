@@ -1,6 +1,6 @@
 # forward/share/CMakeLists.txt — shared solver infrastructure (physics-agnostic)
 #
-# Produces: libgf_shared (STATIC)
+# Produces: sem_shared (STATIC -> libsem_shared.a)
 #
 # Core solver components that do NOT depend on MPI/CUDA compile-time flags. Flags-dependent sources
 # (solver.cpp, exchange.cpp, cuda_step.cu) and solver-specific sources (element residual) are
@@ -15,14 +15,14 @@ set(SHARED_SRCS
     src/restart.cpp
     src/attenuation.cpp)
 
-add_library(libgf_shared STATIC ${SHARED_SRCS})
-option(GF_DOUBLE_PRECISION "Use FP64 instead of FP32 in forward solvers" OFF)
-if(GF_DOUBLE_PRECISION)
-    target_compile_definitions(libgf_shared PUBLIC GF_DOUBLE_PRECISION)
+add_library(sem_shared STATIC ${SHARED_SRCS})
+option(SEM_DOUBLE_PRECISION "Use FP64 instead of FP32 in forward solvers" OFF)
+if(SEM_DOUBLE_PRECISION)
+    target_compile_definitions(sem_shared PUBLIC SEM_DOUBLE_PRECISION)
 endif()
 
-target_include_directories(libgf_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-                                               ${HDF5_INCLUDE_DIRS})
+target_include_directories(sem_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                             ${HDF5_INCLUDE_DIRS})
 
-target_compile_features(libgf_shared PUBLIC cxx_std_17)
-target_link_libraries(libgf_shared PUBLIC ${HDF5_C_LIBRARIES})
+target_compile_features(sem_shared PUBLIC cxx_std_17)
+target_link_libraries(sem_shared PUBLIC ${HDF5_C_LIBRARIES})

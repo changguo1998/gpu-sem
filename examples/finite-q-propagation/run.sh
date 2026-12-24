@@ -7,7 +7,7 @@ PROJECT_ROOT="$(cd "${CASE_DIR}/../.." && pwd)"
 BACKEND="${1:-auto}"
 
 source "${PROJECT_ROOT}/scripts/env.sh" >/dev/null 2>&1 || true
-BIN_DIR="${GF_BIN_DIR:-${PROJECT_ROOT}/bin-debug}"
+BIN_DIR="${SEM_BIN_DIR:-${PROJECT_ROOT}/bin-debug}"
 
 if [ "${BACKEND}" = "auto" ]; then
 	if nvidia-smi >/dev/null 2>&1; then
@@ -32,9 +32,9 @@ run_solver() {
 	rm -rf "${out_dir}"
 	mkdir -p "${out_dir}"
 	if [ "${BACKEND}" = "cuda" ]; then
-		"${BIN_DIR}/gf_solver_${physics}_cuda" --output-dir "${out_dir}"
+		"${BIN_DIR}/sem_solver_${physics}_cuda" --output-dir "${out_dir}"
 	else
-		mpirun -n 2 "${BIN_DIR}/gf_solver_${physics}_mpi" --output-dir "${out_dir}"
+		mpirun -n 2 "${BIN_DIR}/sem_solver_${physics}_mpi" --output-dir "${out_dir}"
 	fi
 }
 

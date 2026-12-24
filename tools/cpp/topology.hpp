@@ -1,5 +1,5 @@
-#ifndef GF_TOPOLOGY_HH
-#define GF_TOPOLOGY_HH
+#ifndef SEM_TOPOLOGY_HPP
+#define SEM_TOPOLOGY_HPP
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 // GMSH-like hexahedral topology resolvers and GLL sub-cell builders.
 // All vertex indices are 0-based.
 
-namespace gf_topology {
+namespace sem_topology {
 
 // Hex face vertex ordering (local indices 0-7)
 static const int HEX_FACES[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
@@ -212,6 +212,6 @@ inline GllCells build_gll_cells(const GllTemplate& tmpl, int64_t n_local, int ng
     return out;
 }
 
-}  // namespace gf_topology
+}  // namespace sem_topology
 
-#endif  // GF_TOPOLOGY_HH
+#endif  // SEM_TOPOLOGY_HPP

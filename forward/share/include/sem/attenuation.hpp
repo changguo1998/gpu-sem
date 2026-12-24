@@ -1,23 +1,21 @@
 /**
  * @file attenuation.hpp
  * @brief SLS (Standard Linear Solid) viscoelastic attenuation constants and helpers.
- *
- * Spec: docs/_archive/specs/2026-07-21-sls-viscoelastic-design.md §4
  */
 
-#ifndef GF_ATTENUATION_HPP_
-#define GF_ATTENUATION_HPP_
+#ifndef SEM_ATTENUATION_HPP_
+#define SEM_ATTENUATION_HPP_
 
 #include <cmath>
 #include <cstddef>
 
-#include "gf/precision.hpp"
+#include "sem/precision.hpp"
 
-#ifndef GF_HOST_DEVICE
+#ifndef SEM_HOST_DEVICE
 #ifdef __CUDACC__
-#define GF_HOST_DEVICE __host__ __device__
+#define SEM_HOST_DEVICE __host__ __device__
 #else
-#define GF_HOST_DEVICE
+#define SEM_HOST_DEVICE
 #endif
 #endif
 
@@ -64,76 +62,76 @@ inline constexpr int voigt_index(int l, int m) noexcept {
 // --- Flat-array offset helpers ---
 
 /// Offset into rmemory_sls[n_node × MEMORY_PER_NODE] for node, mechanism, voigt.
-inline GF_HOST_DEVICE constexpr size_t sls_memory_offset(size_t node, int mechanism,
-                                                         int voigt) noexcept {
+inline SEM_HOST_DEVICE constexpr size_t sls_memory_offset(size_t node, int mechanism,
+                                                          int voigt) noexcept {
     return node * MEMORY_PER_NODE + static_cast<size_t>(mechanism) * VOIGT_COMPONENTS +
            static_cast<size_t>(voigt);
 }
 
 /// Offset into a relaxation-time array [n_node × N_SLS].
-inline GF_HOST_DEVICE constexpr size_t tau_offset(size_t node, int mechanism) noexcept {
+inline SEM_HOST_DEVICE constexpr size_t tau_offset(size_t node, int mechanism) noexcept {
     return node * N_SLS + static_cast<size_t>(mechanism);
 }
 
 /// Offset into strain_old [n_node × VOIGT_COMPONENTS].
-inline GF_HOST_DEVICE constexpr size_t strain_offset(size_t node, int component) noexcept {
+inline SEM_HOST_DEVICE constexpr size_t strain_offset(size_t node, int component) noexcept {
     return node * VOIGT_COMPONENTS + static_cast<size_t>(component);
 }
 
 /// Offset into a per-mechanism coefficient [n_node × N_SLS].
-inline GF_HOST_DEVICE constexpr size_t coef_offset(size_t node, int mechanism) noexcept {
+inline SEM_HOST_DEVICE constexpr size_t coef_offset(size_t node, int mechanism) noexcept {
     return node * N_SLS + static_cast<size_t>(mechanism);
 }
 
 /// Offset into forcing coefficients [n_node × N_SLS × FORCING_WEIGHTS].
-inline GF_HOST_DEVICE constexpr size_t forcing_offset(size_t node, int mechanism,
-                                                      int time_level) noexcept {
+inline SEM_HOST_DEVICE constexpr size_t forcing_offset(size_t node, int mechanism,
+                                                       int time_level) noexcept {
     return (node * N_SLS + static_cast<size_t>(mechanism)) * FORCING_WEIGHTS +
            static_cast<size_t>(time_level);
 }
 
 /// Update three-mechanism SLS memory stresses and subtract them from trial elastic stress.
-inline GF_HOST_DEVICE void apply_sls_attenuation(
-    size_t global_node, const gf::Real strain[3][3], gf::Real strain_trace, gf::Real lambda,
-    gf::Real mu, gf::Real* rmemory_sls, gf::Real* strain_old, const gf::Real* sls_decay,
-    const gf::Real* sls_forcing_mu, const gf::Real* sls_forcing_kappa, gf::Real stress[3][3]) {
-    const gf::Real dev_xx = strain[0][0] - strain_trace / 3.0f;
-    const gf::Real dev_yy = strain[1][1] - strain_trace / 3.0f;
-    const gf::Real current_strain[VOIGT_COMPONENTS] = {dev_xx,       dev_yy,       strain_trace,
-                                                       strain[0][1], strain[0][2], strain[1][2]};
+inline SEM_HOST_DEVICE void apply_sls_attenuation(
+    size_t global_node, const sem::Real strain[3][3], sem::Real strain_trace, sem::Real lambda,
+    sem::Real mu, sem::Real* rmemory_sls, sem::Real* strain_old, const sem::Real* sls_decay,
+    const sem::Real* sls_forcing_mu, const sem::Real* sls_forcing_kappa, sem::Real stress[3][3]) {
+    const sem::Real dev_xx = strain[0][0] - strain_trace / 3.0f;
+    const sem::Real dev_yy = strain[1][1] - strain_trace / 3.0f;
+    const sem::Real current_strain[VOIGT_COMPONENTS] = {dev_xx,       dev_yy,       strain_trace,
+                                                        strain[0][1], strain[0][2], strain[1][2]};
 
-    const gf::Real kappa = lambda + 2.0f * mu / 3.0f;
+    const sem::Real kappa = lambda + 2.0f * mu / 3.0f;
     for (int mechanism = 0; mechanism < N_SLS; ++mechanism) {
-        const gf::Real decay = sls_decay[coef_offset(global_node, mechanism)];
-        const gf::Real mu_previous = sls_forcing_mu[forcing_offset(global_node, mechanism, 0)];
-        const gf::Real mu_current = sls_forcing_mu[forcing_offset(global_node, mechanism, 1)];
-        const gf::Real kappa_previous =
+        const sem::Real decay = sls_decay[coef_offset(global_node, mechanism)];
+        const sem::Real mu_previous = sls_forcing_mu[forcing_offset(global_node, mechanism, 0)];
+        const sem::Real mu_current = sls_forcing_mu[forcing_offset(global_node, mechanism, 1)];
+        const sem::Real kappa_previous =
             sls_forcing_kappa[forcing_offset(global_node, mechanism, 0)];
-        const gf::Real kappa_current =
+        const sem::Real kappa_current =
             sls_forcing_kappa[forcing_offset(global_node, mechanism, 1)];
 
         for (int component = DEVIATORIC_XX; component <= DEVIATORIC_YY; ++component) {
             const size_t memory_offset = sls_memory_offset(global_node, mechanism, component);
-            const gf::Real previous = strain_old[strain_offset(global_node, component)];
+            const sem::Real previous = strain_old[strain_offset(global_node, component)];
             rmemory_sls[memory_offset] =
                 decay * rmemory_sls[memory_offset] +
                 2.0f * mu * (mu_previous * previous + mu_current * current_strain[component]);
         }
         for (int component = XY; component <= YZ; ++component) {
             const size_t memory_offset = sls_memory_offset(global_node, mechanism, component);
-            const gf::Real previous = strain_old[strain_offset(global_node, component)];
+            const sem::Real previous = strain_old[strain_offset(global_node, component)];
             rmemory_sls[memory_offset] =
                 decay * rmemory_sls[memory_offset] +
                 2.0f * mu * (mu_previous * previous + mu_current * current_strain[component]);
         }
         const size_t bulk_offset = sls_memory_offset(global_node, mechanism, TRACE);
-        const gf::Real previous_trace = strain_old[strain_offset(global_node, TRACE)];
+        const sem::Real previous_trace = strain_old[strain_offset(global_node, TRACE)];
         rmemory_sls[bulk_offset] =
             decay * rmemory_sls[bulk_offset] +
             kappa * (kappa_previous * previous_trace + kappa_current * strain_trace);
     }
 
-    gf::Real memory_sum[VOIGT_COMPONENTS] = {};
+    sem::Real memory_sum[VOIGT_COMPONENTS] = {};
     for (int mechanism = 0; mechanism < N_SLS; ++mechanism) {
         for (int component = 0; component < VOIGT_COMPONENTS; ++component) {
             memory_sum[component] +=
@@ -164,10 +162,11 @@ inline GF_HOST_DEVICE void apply_sls_attenuation(
 /// @param[out] decay            exp(-dt/tau_sigma), [n_node × N_SLS]
 /// @param[out] forcing_mu       previous/current deviatoric-strain weights
 /// @param[out] forcing_kappa    previous/current volumetric-strain weights
-void precompute_sls_coefficients(const gf::Real* tau_sigma, const gf::Real* tau_epsilon_mu,
-                                 const gf::Real* tau_epsilon_kappa, int n_node, gf::Real solver_dt,
-                                 gf::Real* decay, gf::Real* forcing_mu, gf::Real* forcing_kappa);
+void precompute_sls_coefficients(const sem::Real* tau_sigma, const sem::Real* tau_epsilon_mu,
+                                 const sem::Real* tau_epsilon_kappa, int n_node,
+                                 sem::Real solver_dt, sem::Real* decay, sem::Real* forcing_mu,
+                                 sem::Real* forcing_kappa);
 
 }  // namespace SLS
 
-#endif  // GF_ATTENUATION_HPP_
+#endif  // SEM_ATTENUATION_HPP_

@@ -1,5 +1,5 @@
 // forward/share/src/station.cpp
-#include "gf/station.hpp"
+#include "sem/station.hpp"
 
 #include <hdf5.h>
 
@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace gf {
+namespace sem {
 
 namespace {
 
@@ -154,9 +154,9 @@ std::string format_fields_csv(const OutputFieldMask& mask) {
     return out;
 }
 
-void interpolate_vector_field(const std::vector<gf::Real>& rank_node_field,
+void interpolate_vector_field(const std::vector<sem::Real>& rank_node_field,
                               const std::vector<int32_t>& local_cell2rank_node, int local_cell,
-                              int n_node, const gf::Real* weights, double out_vec[3]) {
+                              int n_node, const sem::Real* weights, double out_vec[3]) {
     const size_t map_base = static_cast<size_t>(local_cell) * static_cast<size_t>(n_node);
     double sum0 = 0.0, sum1 = 0.0, sum2 = 0.0;
     for (int n = 0; n < n_node; ++n) {
@@ -171,9 +171,9 @@ void interpolate_vector_field(const std::vector<gf::Real>& rank_node_field,
     out_vec[2] = sum2;
 }
 
-void evaluate_strain_voigt(const std::vector<gf::Real>& rank_node_displacement,
+void evaluate_strain_voigt(const std::vector<sem::Real>& rank_node_displacement,
                            const std::vector<int32_t>& local_cell2rank_node, int local_cell,
-                           int n_node, const gf::Real* grad_weights, double out_strain[6]) {
+                           int n_node, const sem::Real* grad_weights, double out_strain[6]) {
     const size_t map_base = static_cast<size_t>(local_cell) * static_cast<size_t>(n_node);
     const size_t ref_dof = static_cast<size_t>(local_cell2rank_node[map_base]) * 3;
     const double u_ref0 = static_cast<double>(rank_node_displacement[ref_dof + 0]);
@@ -263,9 +263,9 @@ std::string StationRecorder::final_path() const {
 }
 
 void StationRecorder::sample_cpu(int step, double time_s, const RankData& part,
-                                 const std::vector<gf::Real>& displacement,
-                                 const std::vector<gf::Real>& velocity,
-                                 const std::vector<gf::Real>& acceleration) {
+                                 const std::vector<sem::Real>& displacement,
+                                 const std::vector<sem::Real>& velocity,
+                                 const std::vector<sem::Real>& acceleration) {
     steps_.push_back(step);
     times_s_.push_back(time_s);
 
@@ -308,26 +308,26 @@ void StationRecorder::sample_cpu(int step, double time_s, const RankData& part,
 }
 
 void StationRecorder::append_sample(int step, double time_s,
-                                    const std::vector<gf::Real>& displacement_sample,
-                                    const std::vector<gf::Real>& velocity_sample,
-                                    const std::vector<gf::Real>& acceleration_sample,
-                                    const std::vector<gf::Real>& strain_sample) {
+                                    const std::vector<sem::Real>& displacement_sample,
+                                    const std::vector<sem::Real>& velocity_sample,
+                                    const std::vector<sem::Real>& acceleration_sample,
+                                    const std::vector<sem::Real>& strain_sample) {
     steps_.push_back(step);
     times_s_.push_back(time_s);
     if (settings_.fields.displacement) {
-        for (gf::Real value : displacement_sample)
+        for (sem::Real value : displacement_sample)
             disp_samples_.push_back(static_cast<double>(value));
     }
     if (settings_.fields.velocity) {
-        for (gf::Real value : velocity_sample)
+        for (sem::Real value : velocity_sample)
             vel_samples_.push_back(static_cast<double>(value));
     }
     if (settings_.fields.acceleration) {
-        for (gf::Real value : acceleration_sample)
+        for (sem::Real value : acceleration_sample)
             acc_samples_.push_back(static_cast<double>(value));
     }
     if (settings_.fields.strain) {
-        for (gf::Real value : strain_sample)
+        for (sem::Real value : strain_sample)
             strain_samples_.push_back(static_cast<double>(value));
     }
 }
@@ -601,11 +601,11 @@ void StationRecorder::merge_shards_on_rank0() const {
     const size_t n_sta = static_cast<size_t>(settings_.n_stations);
     const size_t n_str = static_cast<size_t>(settings_.n_strain_entries);
 
-    for (int r = 0; r < effective_nprocs_; ++r) {
-        const std::string sp = shard_path(r);
-        hid_t file_id = H5Fopen(sp.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
+    for (int rank = 0; rank < effective_nprocs_; ++rank) {
+        const std::string shard_file = shard_path(rank);
+        hid_t file_id = H5Fopen(shard_file.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
         if (file_id < 0)
-            throw std::runtime_error("Missing station shard: " + sp);
+            throw std::runtime_error("Missing station shard: " + shard_file);
         H5Guard file_guard(file_id);
 
         auto r_steps = read_dataset_flat<int32_t>(file_id, "steps", H5T_NATIVE_INT32);
@@ -615,7 +615,7 @@ void StationRecorder::merge_shards_on_rank0() const {
         auto r_strain_idx =
             read_dataset_flat<int32_t>(file_id, "local_strain_entry_indices", H5T_NATIVE_INT32);
 
-        if (r == 0) {
+        if (rank == 0) {
             all_steps = std::move(r_steps);
             all_times = std::move(r_times);
             const size_t n_samples = all_steps.size();
@@ -628,7 +628,8 @@ void StationRecorder::merge_shards_on_rank0() const {
             if (settings_.fields.strain)
                 all_strain.assign(n_samples * n_str * 6, 0.0);
         } else if (r_steps != all_steps) {
-            throw std::runtime_error("Station shard step mismatch on rank " + std::to_string(r));
+            throw std::runtime_error("Station shard step mismatch on rank " +
+                                     std::to_string(rank));
         }
 
         const size_t n_samples = all_steps.size();
@@ -666,10 +667,10 @@ void StationRecorder::merge_shards_on_rank0() const {
     }
 
     write_final_file(all_steps, all_times, all_disp, all_vel, all_acc, all_strain);
-    for (int r = 0; r < effective_nprocs_; ++r) {
+    for (int rank = 0; rank < effective_nprocs_; ++rank) {
         std::error_code ec;
-        std::filesystem::remove(shard_path(r), ec);
+        std::filesystem::remove(shard_path(rank), ec);
     }
 }
 
-}  // namespace gf
+}  // namespace sem

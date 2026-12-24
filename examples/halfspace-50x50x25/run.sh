@@ -6,9 +6,9 @@ CASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${CASE_DIR}/../.." && pwd)"
 
 source "${PROJECT_ROOT}/scripts/env.sh" >/dev/null 2>&1 || true
-BIN_DIR="${GF_BIN_DIR:-${PROJECT_ROOT}/bin-debug}"
+BIN_DIR="${SEM_BIN_DIR:-${PROJECT_ROOT}/bin-debug}"
 
-if [ "${GF_REUSE_OUTPUT:-0}" != "1" ] && ! nvidia-smi >/dev/null 2>&1; then
+if [ "${SEM_REUSE_OUTPUT:-0}" != "1" ] && ! nvidia-smi >/dev/null 2>&1; then
 	echo "ERROR: this large validation requires an accessible CUDA device" >&2
 	exit 1
 fi
@@ -28,14 +28,14 @@ if not np.allclose(actual, expected):
     raise SystemExit(f"ERROR: preprocessed source {actual} does not match config.py {expected}")'
 }
 
-if [ "${GF_REUSE_OUTPUT:-0}" = "1" ]; then
+if [ "${SEM_REUSE_OUTPUT:-0}" = "1" ]; then
 	test -f model.h5
 	test -f config.h5
 	test -d partitions
 	check_preprocessed_source
 	test -f output/stations.h5
 	rm -f lamb_reference.npz lamb_comparison.npz lamb_distance_depth.csv
-elif [ "${GF_REUSE_PREPROCESSED:-0}" = "1" ]; then
+elif [ "${SEM_REUSE_PREPROCESSED:-0}" = "1" ]; then
 	test -f model.h5
 	test -f config.h5
 	test -d partitions
@@ -48,10 +48,10 @@ else
 	PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" -m preprocess
 fi
 
-if [ "${GF_REUSE_OUTPUT:-0}" != "1" ]; then
+if [ "${SEM_REUSE_OUTPUT:-0}" != "1" ]; then
 	echo "=== CUDA forward ==="
 	mkdir -p output
-	"${BIN_DIR}/gf_solver_elastic_cuda" --output-dir output
+	"${BIN_DIR}/sem_solver_elastic_cuda" --output-dir output
 fi
 
 test -f output/stations.h5

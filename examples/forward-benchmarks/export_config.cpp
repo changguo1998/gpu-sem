@@ -4,9 +4,9 @@
 
 #include "config_user.cpp"
 
-using namespace gf::benchmark;
+using namespace sem::benchmark;
 
-void write_material(const gf::Config& config) {
+void write_material(const sem::Config& config) {
     const auto upper = material(0);
     const auto lower = material(config.lz_m);
     std::cout << "interface_depth_m = " << interface_depth_m << '\n'
@@ -31,7 +31,7 @@ void write_material(const gf::Config& config) {
 }
 
 int main() {
-    const auto config = gf::get_config();
+    const auto config = sem::get_config();
     std::cout << std::setprecision(17)
               << "import numpy as np\ntitle = " << std::quoted(config.title) << '\n';
 #define FIELD(name) std::cout << #name " = " << config.name << '\n'

@@ -1,4 +1,4 @@
-/// gf_preprocess.cpp — unified preprocess entry point
+/// sem_preprocess.cpp — unified preprocess entry point
 ///
 /// Dispatches to stage1, stage2, or run.  The run subcommand executes the
 /// full preprocessing pipeline:
@@ -14,9 +14,9 @@
 ///     → config.h5 writer
 ///
 /// Usage:
-///   gf_preprocess stage1 <model.h5> [--N N] [--cfl-safety val] ...
-///   gf_preprocess stage2 <model.h5>
-///   gf_preprocess run    <model.h5> [--N N] [--cfl-safety val] ...
+///   sem_preprocess stage1 <model.h5> [--N N] [--cfl-safety val] ...
+///   sem_preprocess stage2 <model.h5>
+///   sem_preprocess run    <model.h5> [--N N] [--cfl-safety val] ...
 
 #include <hdf5.h>
 
@@ -28,11 +28,11 @@
 #include <vector>
 
 #include "debug.hpp"
-#include "gf_config.h"
-#include "gf_hdf5_helpers.hpp"
 #include "pml_widths.hpp"
+#include "sem_config.hpp"
+#include "sem_hdf5_helpers.hpp"
 
-#ifdef GF_HAS_USER_MATERIAL
+#ifdef SEM_HAS_USER_MATERIAL
 #include "material_sampling.hpp"
 #endif
 
@@ -48,7 +48,7 @@ extern int stage2_main(int argc, char** argv);
 static int run_main(int argc, char** argv) {
     if (argc < 1) {
         fprintf(stderr,
-                "Usage: gf_preprocess run <model.h5> [--N N] [--cfl-safety val] "
+                "Usage: sem_preprocess run <model.h5> [--N N] [--cfl-safety val] "
                 "[--nx N] [--ny N] [--n-ranks N] [--pml-* THICK]\n");
         return 1;
     }
@@ -94,15 +94,15 @@ static int run_main(int argc, char** argv) {
     //  Material evaluation
     // ═════════════════════════════════════════════════════════════════════════
 
-#ifdef GF_HAS_USER_MATERIAL
-    GF_PREPROCESS_DEBUG_LOG("=== Material evaluation (user C++ model) ===\n");
+#ifdef SEM_HAS_USER_MATERIAL
+    SEM_PREPROCESS_DEBUG_LOG("=== Material evaluation (user C++ model) ===\n");
 
-    hid_t material_fid = gf::h5::open_or_fail(model_path, H5F_ACC_RDWR);
+    hid_t material_fid = sem::h5::open_or_fail(model_path, H5F_ACC_RDWR);
 
     std::vector<double> gll_coords_local =
-        gf::h5::read_double(material_fid, "field/element/coords");
+        sem::h5::read_double(material_fid, "field/element/coords");
     std::size_t n_points = gll_coords_local.size() / 3;
-    GF_PREPROCESS_DEBUG_LOG("  GLL nodes: %zu\n", n_points);
+    SEM_PREPROCESS_DEBUG_LOG("  GLL nodes: %zu\n", n_points);
 
     // Extract coordinate arrays
     std::vector<double> x_arr(n_points), y_arr(n_points), z_arr(n_points);
@@ -112,46 +112,47 @@ static int run_main(int argc, char** argv) {
         z_arr[i] = gll_coords_local[i * 3 + 2];
     }
 
-    std::vector<hsize_t> coord_dims_local = gf::h5::get_dims(material_fid, "field/element/coords");
+    std::vector<hsize_t> coord_dims_local =
+        sem::h5::get_dims(material_fid, "field/element/coords");
 
     // Evaluate user material model
     std::vector<double> vp_flat_local(n_points), vs_flat_local(n_points),
         density_flat_local(n_points);
-    gf::evaluate_vp(n_points, x_arr.data(), y_arr.data(), z_arr.data(), vp_flat_local.data());
-    gf::evaluate_vs(n_points, x_arr.data(), y_arr.data(), z_arr.data(), vs_flat_local.data());
-    gf::evaluate_density(n_points, x_arr.data(), y_arr.data(), z_arr.data(),
-                         density_flat_local.data());
+    sem::evaluate_vp(n_points, x_arr.data(), y_arr.data(), z_arr.data(), vp_flat_local.data());
+    sem::evaluate_vs(n_points, x_arr.data(), y_arr.data(), z_arr.data(), vs_flat_local.data());
+    sem::evaluate_density(n_points, x_arr.data(), y_arr.data(), z_arr.data(),
+                          density_flat_local.data());
 
     std::vector<double> nodes, weights;
     gll_quadrature(static_cast<int>(coord_dims_local[1]) - 1, nodes, weights);
-    gf::sampling::correct_faces(
-        gll_coords_local, nodes, {gf::evaluate_vp, gf::evaluate_vs, gf::evaluate_density},
+    sem::sampling::correct_faces(
+        gll_coords_local, nodes, {sem::evaluate_vp, sem::evaluate_vs, sem::evaluate_density},
         {vp_flat_local.data(), vs_flat_local.data(), density_flat_local.data()});
 
     // Shape is [n_cell, NGLL, NGLL, NGLL, 3] → field dims = first ndims-1
     std::vector<hsize_t> field_dims_local(coord_dims_local.begin(), coord_dims_local.end() - 1);
 
-    gf::h5::write_double(material_fid, "field/element/vp", vp_flat_local, field_dims_local);
-    gf::h5::write_double(material_fid, "field/element/vs", vs_flat_local, field_dims_local);
-    gf::h5::write_double(material_fid, "field/element/density", density_flat_local,
-                         field_dims_local);
+    sem::h5::write_double(material_fid, "field/element/vp", vp_flat_local, field_dims_local);
+    sem::h5::write_double(material_fid, "field/element/vs", vs_flat_local, field_dims_local);
+    sem::h5::write_double(material_fid, "field/element/density", density_flat_local,
+                          field_dims_local);
 
     H5Fclose(material_fid);
-    GF_PREPROCESS_DEBUG_LOG("  vp/vs/density written to model.h5\n");
+    SEM_PREPROCESS_DEBUG_LOG("  vp/vs/density written to model.h5\n");
 #else
-    GF_PREPROCESS_DEBUG_LOG(
+    SEM_PREPROCESS_DEBUG_LOG(
         "=== Material evaluation ===\n"
-        "  No user material compiled in (GF_HAS_USER_MATERIAL not defined).\n"
+        "  No user material compiled in (SEM_HAS_USER_MATERIAL not defined).\n"
         "  Looking for vp/vs/density in HDF5 (Python path)...\n");
 #endif
 
     // Write /config group attributes before stage2 (stage2 reads them from HDF5)
     {
-        hid_t config_fid = gf::h5::open_or_fail(model_path, H5F_ACC_RDWR);
+        hid_t config_fid = sem::h5::open_or_fail(model_path, H5F_ACC_RDWR);
         if (H5Lexists(config_fid, "config", H5P_DEFAULT) > 0)
             H5Ldelete(config_fid, "config", H5P_DEFAULT);
         hid_t cfg_grp = H5Gcreate2(config_fid, "config", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-        gf::Config stage2_cfg = gf::get_config();
+        sem::Config stage2_cfg = sem::get_config();
         if (n_ranks_override > 0)
             stage2_cfg.n_ranks = n_ranks_override;
 
@@ -215,7 +216,7 @@ static int run_main(int argc, char** argv) {
     //  Stage 2: λ/μ, solver_dt
     // ═════════════════════════════════════════════════════════════════════════
 
-    GF_PREPROCESS_DEBUG_LOG("=== Stage 2 (λ/μ + CFL) ===\n");
+    SEM_PREPROCESS_DEBUG_LOG("=== Stage 2 (λ/μ + CFL) ===\n");
     char* stage2_args[] = {argv[0], const_cast<char*>(model_path), nullptr};
     rc = stage2_main(2, stage2_args);
     if (rc != 0) {
@@ -227,17 +228,17 @@ static int run_main(int argc, char** argv) {
     //  C-PML + STF + source location
     // ═════════════════════════════════════════════════════════════════════════
 
-    GF_PREPROCESS_DEBUG_LOG("=== Post-stage2 steps (C-PML + source + STF) ===\n");
+    SEM_PREPROCESS_DEBUG_LOG("=== Post-stage2 steps (C-PML + source + STF) ===\n");
 
-    hid_t model_fid = gf::h5::open_or_fail(model_path, H5F_ACC_RDWR);
+    hid_t model_fid = sem::h5::open_or_fail(model_path, H5F_ACC_RDWR);
 
-    gf::Config cfg = gf::get_config();
+    sem::Config cfg = sem::get_config();
     if (n_ranks_override > 0)
         cfg.n_ranks = n_ranks_override;
 
     // Read coords for element/NGLL counts
-    std::vector<double> gll_coords = gf::h5::read_double(model_fid, "field/element/coords");
-    std::vector<hsize_t> coord_dims = gf::h5::get_dims(model_fid, "field/element/coords");
+    std::vector<double> gll_coords = sem::h5::read_double(model_fid, "field/element/coords");
+    std::vector<hsize_t> coord_dims = sem::h5::get_dims(model_fid, "field/element/coords");
     int n_cell = static_cast<int>(coord_dims[0]);
     int ngll = static_cast<int>(coord_dims[1]);
 
@@ -284,8 +285,8 @@ static int run_main(int argc, char** argv) {
     int nsteps = static_cast<int>(nsteps64);
 
     // Read material and the authoritative PML element mask from stage1.
-    std::vector<double> vp_flat = gf::h5::read_double(model_fid, "field/element/vp");
-    std::vector<int64_t> is_pml_i64 = gf::h5::read_int64(model_fid, "field/element/is_pml");
+    std::vector<double> vp_flat = sem::h5::read_double(model_fid, "field/element/vp");
+    std::vector<int64_t> is_pml_i64 = sem::h5::read_int64(model_fid, "field/element/is_pml");
     std::vector<int> is_pml(is_pml_i64.begin(), is_pml_i64.end());
 
     // Read domain bounds, or derive and persist them for topology-only input files.
@@ -389,91 +390,92 @@ static int run_main(int argc, char** argv) {
 
     // Compute the complete C-PML profiles and recursive-convolution coefficients.
     std::vector<double> cpml_K, cpml_d, cpml_alpha;
-    gf::compute_cpml_profiles(gll_coords.data(), n_cell, ngll, is_pml.data(), pml_regions.data(),
-                              domain_bounds, pml_widths_m, vp_flat.data(), cfg.f0_for_pml_hz,
-                              cpml_K, cpml_d, cpml_alpha);
+    sem::compute_cpml_profiles(gll_coords.data(), n_cell, ngll, is_pml.data(), pml_regions.data(),
+                               domain_bounds, pml_widths_m, vp_flat.data(), cfg.f0_for_pml_hz,
+                               cpml_K, cpml_d, cpml_alpha);
     std::vector<double> pml_coefficient_alpha, pml_coefficient_beta, pml_coefficient_acceleration,
         pml_coefficient_strain;
-    gf::compute_cpml_coefficients(n_cell, ngll, pml_regions.data(), solver_dt, cpml_K, cpml_d,
-                                  cpml_alpha, pml_coefficient_alpha, pml_coefficient_beta,
-                                  pml_coefficient_acceleration, pml_coefficient_strain);
+    sem::compute_cpml_coefficients(n_cell, ngll, pml_regions.data(), solver_dt, cpml_K, cpml_d,
+                                   cpml_alpha, pml_coefficient_alpha, pml_coefficient_beta,
+                                   pml_coefficient_acceleration, pml_coefficient_strain);
 
-    std::vector<double> mass = gf::h5::read_double(model_fid, "field/element/mass");
-    gf::apply_cpml_mass_correction(n_cell, ngll, pml_regions.data(), solver_dt, cpml_K, cpml_d,
-                                   mass);
-    gf::h5::write_double(model_fid, "field/element/mass", mass,
-                         {static_cast<hsize_t>(n_cell), static_cast<hsize_t>(ngll),
-                          static_cast<hsize_t>(ngll), static_cast<hsize_t>(ngll)});
+    std::vector<double> mass = sem::h5::read_double(model_fid, "field/element/mass");
+    sem::apply_cpml_mass_correction(n_cell, ngll, pml_regions.data(), solver_dt, cpml_K, cpml_d,
+                                    mass);
+    sem::h5::write_double(model_fid, "field/element/mass", mass,
+                          {static_cast<hsize_t>(n_cell), static_cast<hsize_t>(ngll),
+                           static_cast<hsize_t>(ngll), static_cast<hsize_t>(ngll)});
 
     std::vector<hsize_t> pml_dims = {static_cast<hsize_t>(n_cell),
                                      static_cast<hsize_t>(ngll * ngll * ngll), 3};
-    gf::h5::write_double(model_fid, "field/element/cpml_K", cpml_K, pml_dims);
-    gf::h5::write_double(model_fid, "field/element/cpml_d", cpml_d, pml_dims);
-    gf::h5::write_double(model_fid, "field/element/cpml_alpha", cpml_alpha, pml_dims);
+    sem::h5::write_double(model_fid, "field/element/cpml_K", cpml_K, pml_dims);
+    sem::h5::write_double(model_fid, "field/element/cpml_d", cpml_d, pml_dims);
+    sem::h5::write_double(model_fid, "field/element/cpml_alpha", cpml_alpha, pml_dims);
     std::vector<hsize_t> convolution_dimensions = {static_cast<hsize_t>(n_cell),
                                                    static_cast<hsize_t>(ngll * ngll * ngll), 9};
-    gf::h5::write_double(model_fid, "field/element/pml_coef_alpha", pml_coefficient_alpha,
-                         convolution_dimensions);
-    gf::h5::write_double(model_fid, "field/element/pml_coef_beta", pml_coefficient_beta,
-                         convolution_dimensions);
-    gf::h5::write_double(
+    sem::h5::write_double(model_fid, "field/element/pml_coef_alpha", pml_coefficient_alpha,
+                          convolution_dimensions);
+    sem::h5::write_double(model_fid, "field/element/pml_coef_beta", pml_coefficient_beta,
+                          convolution_dimensions);
+    sem::h5::write_double(
         model_fid, "field/element/pml_coef_abar", pml_coefficient_acceleration,
         {static_cast<hsize_t>(n_cell), static_cast<hsize_t>(ngll * ngll * ngll), 5});
-    gf::h5::write_double(
+    sem::h5::write_double(
         model_fid, "field/element/pml_coef_strain", pml_coefficient_strain,
         {static_cast<hsize_t>(n_cell), static_cast<hsize_t>(ngll * ngll * ngll), 18});
     std::vector<int32_t> pml_regions_i32(pml_regions.begin(), pml_regions.end());
-    gf::h5::write_int32(model_fid, "field/element/pml_region", pml_regions_i32,
-                        {static_cast<hsize_t>(n_cell)});
-    GF_PREPROCESS_DEBUG_LOG("  C-PML: %zu nodes with complete convolution coefficients written\n",
-                            cpml_K.size() / 3);
+    sem::h5::write_int32(model_fid, "field/element/pml_region", pml_regions_i32,
+                         {static_cast<hsize_t>(n_cell)});
+    SEM_PREPROCESS_DEBUG_LOG("  C-PML: %zu nodes with complete convolution coefficients written\n",
+                             cpml_K.size() / 3);
 
     // STF
     std::vector<double> stf_times, stf_values;
-    gf::evaluate_stf_array(solver_dt, nsteps, stf_times, stf_values);
+    sem::evaluate_stf_array(solver_dt, nsteps, stf_times, stf_values);
 
     {
         std::vector<hsize_t> stf_shape = {static_cast<hsize_t>(nsteps)};
-        gf::h5::write_double(model_fid, "config/stf_t", stf_times, stf_shape);
-        gf::h5::write_double(model_fid, "config/stf_values", stf_values, stf_shape);
+        sem::h5::write_double(model_fid, "config/stf_t", stf_times, stf_shape);
+        sem::h5::write_double(model_fid, "config/stf_values", stf_values, stf_shape);
     }
-    GF_PREPROCESS_DEBUG_LOG("  STF: %d steps, dt=%g\n", nsteps, solver_dt);
+    SEM_PREPROCESS_DEBUG_LOG("  STF: %d steps, dt=%g\n", nsteps, solver_dt);
 
     // Source location
-    GF_PREPROCESS_DEBUG_LOG("=== Source location ===\n");
+    SEM_PREPROCESS_DEBUG_LOG("=== Source location ===\n");
 
     std::vector<int64_t> cell_to_surface =
-        gf::h5::read_int64(model_fid, "topology/cell_to_surface");
-    std::vector<hsize_t> c2s_dims = gf::h5::get_dims(model_fid, "topology/cell_to_surface");
+        sem::h5::read_int64(model_fid, "topology/cell_to_surface");
+    std::vector<hsize_t> c2s_dims = sem::h5::get_dims(model_fid, "topology/cell_to_surface");
 
     // Number of surfaces from topology/surface_to_edge
-    std::vector<hsize_t> s2e_dims = gf::h5::get_dims(model_fid, "topology/surface_to_edge");
+    std::vector<hsize_t> s2e_dims = sem::h5::get_dims(model_fid, "topology/surface_to_edge");
 
     std::vector<int64_t> boundary_tag =
-        gf::h5::read_int64(model_fid, "field/surface/boundary_tag");
+        sem::h5::read_int64(model_fid, "field/surface/boundary_tag");
 
-    gf::SourceResult source_result =
-        gf::locate_source(cfg, gll_coords.data(), n_cell, ngll, cell_to_surface.data(),
-                          static_cast<int>(s2e_dims[0]), boundary_tag.data(), is_pml.data());
+    sem::SourceResult source_result =
+        sem::locate_source(cfg, gll_coords.data(), n_cell, ngll, cell_to_surface.data(),
+                           static_cast<int>(s2e_dims[0]), boundary_tag.data(), is_pml.data());
 
-    GF_PREPROCESS_DEBUG_LOG("  Source in %d element(s)\n", source_result.n_src_cell);
+    SEM_PREPROCESS_DEBUG_LOG("  Source in %d element(s)\n", source_result.n_src_cell);
     if (!source_result.cell_ids.empty()) {
-        GF_PREPROCESS_DEBUG_LOG("  Cell %d, xi=(%g,%g,%g)\n", source_result.cell_ids[0],
-                                source_result.xi[0], source_result.eta[0], source_result.zeta[0]);
+        SEM_PREPROCESS_DEBUG_LOG("  Cell %d, xi=(%g,%g,%g)\n", source_result.cell_ids[0],
+                                 source_result.xi[0], source_result.eta[0], source_result.zeta[0]);
     }
 
-    gf::StationLocationResult station_result;
-    const gf::StationLocationResult* station_result_ptr = nullptr;
+    sem::StationLocationResult station_result;
+    const sem::StationLocationResult* station_result_ptr = nullptr;
     if (cfg.station_output.enabled && !cfg.station_output.stations.empty()) {
-        GF_PREPROCESS_DEBUG_LOG("=== Station location ===\n");
-        std::vector<double> vs_flat = gf::h5::read_double(model_fid, "field/element/vs");
-        std::vector<double> density_flat = gf::h5::read_double(model_fid, "field/element/density");
+        SEM_PREPROCESS_DEBUG_LOG("=== Station location ===\n");
+        std::vector<double> vs_flat = sem::h5::read_double(model_fid, "field/element/vs");
+        std::vector<double> density_flat =
+            sem::h5::read_double(model_fid, "field/element/density");
         station_result =
-            gf::locate_stations(cfg.station_output.stations, gll_coords.data(), vp_flat.data(),
-                                vs_flat.data(), density_flat.data(), n_cell, ngll, is_pml.data());
+            sem::locate_stations(cfg.station_output.stations, gll_coords.data(), vp_flat.data(),
+                                 vs_flat.data(), density_flat.data(), n_cell, ngll, is_pml.data());
         station_result_ptr = &station_result;
-        GF_PREPROCESS_DEBUG_LOG("  Located %d station(s), %d strain entry/entries\n",
-                                station_result.n_stations, station_result.n_strain_entries);
+        SEM_PREPROCESS_DEBUG_LOG("  Located %d station(s), %d strain entry/entries\n",
+                                 station_result.n_stations, station_result.n_strain_entries);
     }
 
     H5Fclose(model_fid);
@@ -482,18 +484,18 @@ static int run_main(int argc, char** argv) {
     //  METIS partition + global node numbering + config.h5
     // ═════════════════════════════════════════════════════════════════════════
 
-    gf::partition_metis(model_path, cfg.n_ranks);
-    gf::compute_global_node_ids(model_path, ngll);
+    sem::partition_metis(model_path, cfg.n_ranks);
+    sem::compute_global_node_ids(model_path, ngll);
 
     // Read element-to-rank and write complete solver partition files.
-    model_fid = gf::h5::open_or_fail(model_path, H5F_ACC_RDWR);
+    model_fid = sem::h5::open_or_fail(model_path, H5F_ACC_RDWR);
     std::vector<int32_t> element_to_rank;
     if (H5Lexists(model_fid, "partition", H5P_DEFAULT)) {
         hid_t part_grp = H5Gopen2(model_fid, "partition", H5P_DEFAULT);
         if (part_grp >= 0) {
             if (H5Lexists(part_grp, "element_to_rank", H5P_DEFAULT)) {
                 // Read as int64_t (hsize_t), convert to int32_t
-                std::vector<int64_t> etr64 = gf::h5::read_int64(part_grp, "element_to_rank");
+                std::vector<int64_t> etr64 = sem::h5::read_int64(part_grp, "element_to_rank");
                 element_to_rank.resize(etr64.size());
                 for (std::size_t i = 0; i < etr64.size(); ++i)
                     element_to_rank[i] = static_cast<int32_t>(etr64[i]);
@@ -504,15 +506,15 @@ static int run_main(int argc, char** argv) {
 
     H5Fclose(model_fid);
 
-    gf::write_partition_files(model_path, cfg, element_to_rank);
+    sem::write_partition_files(model_path, cfg, element_to_rank);
     int nz_elements = n_cell / std::max(cfg.nx_elements * cfg.ny_elements, 1);
     std::filesystem::path config_path =
         std::filesystem::path(model_path).parent_path() / "config.h5";
-    gf::write_config_h5(config_path.c_str(), cfg, solver_dt, snapshot_stride, nsteps, stf_times,
-                        stf_values, source_result, domain_bounds, nz_elements, station_result_ptr,
-                        wavefield_stride, station_stride);
+    sem::write_config_h5(config_path.c_str(), cfg, solver_dt, snapshot_stride, nsteps, stf_times,
+                         stf_values, source_result, domain_bounds, nz_elements, station_result_ptr,
+                         wavefield_stride, station_stride);
 
-    GF_PREPROCESS_DEBUG_LOG("=== Preprocess complete ===\n");
+    SEM_PREPROCESS_DEBUG_LOG("=== Preprocess complete ===\n");
     return 0;
 }
 
@@ -529,7 +531,7 @@ static int partition_main(int argc, char** argv) {
         if ((std::strcmp(arg, "--n-ranks") == 0 || std::strcmp(arg, "-n") == 0) && i + 1 < argc) {
             n_ranks = std::atoi(argv[++i]);
         } else if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0) {
-            fprintf(stdout, "Usage: gf_preprocess partition <model.h5> --n-ranks N\n");
+            fprintf(stdout, "Usage: sem_preprocess partition <model.h5> --n-ranks N\n");
             return 0;
         } else if (arg[0] == '-') {
             fprintf(stderr, "ERROR: unknown option for partition: %s\n", arg);
@@ -543,11 +545,11 @@ static int partition_main(int argc, char** argv) {
     }
 
     if (model_path == nullptr || n_ranks < 1) {
-        fprintf(stderr, "Usage: gf_preprocess partition <model.h5> --n-ranks N\n");
+        fprintf(stderr, "Usage: sem_preprocess partition <model.h5> --n-ranks N\n");
         return 1;
     }
 
-    gf::partition_metis(model_path, n_ranks);
+    sem::partition_metis(model_path, n_ranks);
     return 0;
 }
 
@@ -557,20 +559,20 @@ static int partition_main(int argc, char** argv) {
 
 static void usage() {
     fprintf(stderr,
-            "Usage: gf_preprocess <stage1|stage2|partition|run> [args...]\n"
+            "Usage: sem_preprocess <stage1|stage2|partition|run> [args...]\n"
             "\n"
             "  stage1     Compute GLL geometry, PML damping, CFL h_min.\n"
-            "             gf_preprocess stage1 --help\n"
+            "             sem_preprocess stage1 --help\n"
             "  stage2     Compute λ/μ, solver_dt, pre-flight statistics.\n"
-            "             gf_preprocess stage2 <model.h5>\n"
+            "             sem_preprocess stage2 <model.h5>\n"
             "  partition  Run METIS k-way partition on model.h5 topology.\n"
-            "             gf_preprocess partition <model.h5> --n-ranks N\n"
+            "             sem_preprocess partition <model.h5> --n-ranks N\n"
             "  run        Full pipeline: stage1 → material → stage2 → C-PML → source\n"
             "             → STF → METIS → partitions → config.h5\n"
-            "             gf_preprocess run <model.h5> --N N --cfl-safety val ...\n"
+            "             sem_preprocess run <model.h5> --N N --cfl-safety val ...\n"
             "\n"
             "C++ configuration:\n"
-            "  Compiled-in:  cmake -DGF_USER_CONFIG=/absolute/path/to/config_user.cpp\n"
+            "  Compiled-in:  cmake -DSEM_USER_CONFIG=/absolute/path/to/config_user.cpp\n"
             "  Python fallback:            python -m preprocess\n");
 }
 
@@ -599,7 +601,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (std::strcmp(subcommand, "--version") == 0 || std::strcmp(subcommand, "-V") == 0) {
-        fprintf(stdout, "gf_preprocess v1.0.0\n");
+        fprintf(stdout, "sem_preprocess v1.0.0\n");
         return 0;
     }
 

@@ -1,5 +1,5 @@
 [project]
-name = "gf-calculation"
+name = "gpu-sem"
 version = "0.1.0"
 description = "3D elastic and viscoelastic CG-SEM forward solver"
 requires-python = ">=3.13"
@@ -14,11 +14,11 @@ members = ["preprocess"]
 
 [tool.uv.sources]
 
-gf-preprocess = { workspace = true }
+gpu-sem-preprocess = { workspace = true }
 
 [dependency-groups]
 dev = [
-  "gf-preprocess",
+  "gpu-sem-preprocess",
   "pytest>=7.0",
   "ruff>=0.15.20",
   "mdformat>=1.0.0",

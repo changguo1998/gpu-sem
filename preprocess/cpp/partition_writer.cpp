@@ -21,10 +21,10 @@
 #include <vector>
 
 #include "debug.hpp"
-#include "gf_config.h"
-#include "gf_hdf5_helpers.hpp"
+#include "sem_config.hpp"
+#include "sem_hdf5_helpers.hpp"
 
-namespace gf {
+namespace sem {
 namespace {
 
 struct RankPartition {
@@ -347,7 +347,7 @@ void write_one_partition(hid_t model_file, const std::filesystem::path& path,
 
 void write_partition_files(const char* model_path, const Config& cfg,
                            const std::vector<int32_t>& element_to_rank) {
-    GF_PREPROCESS_DEBUG_LOG("=== Writing solver partitions ===\n");
+    SEM_PREPROCESS_DEBUG_LOG("=== Writing solver partitions ===\n");
     hid_t model_file = h5::open_or_fail(model_path, H5F_ACC_RDWR);
     std::vector<hsize_t> coordinate_dimensions = h5::get_dims(model_file, "field/element/coords");
     int n_cell = static_cast<int>(coordinate_dimensions[0]);
@@ -399,11 +399,11 @@ void write_partition_files(const char* model_path, const Config& cfg,
             partition_directory / ("partition_" + std::to_string(rank) + ".h5");
         write_one_partition(model_file, partition_path, ranks[rank], element_to_rank, cfg.n_ranks,
                             ngll);
-        GF_PREPROCESS_DEBUG_LOG("  rank %d: %zu cells, %d nodes\n", rank,
-                                ranks[rank].local_cell_ids.size(), ranks[rank].n_rank_node);
+        SEM_PREPROCESS_DEBUG_LOG("  rank %d: %zu cells, %d nodes\n", rank,
+                                 ranks[rank].local_cell_ids.size(), ranks[rank].n_rank_node);
     }
 
     H5Fclose(model_file);
 }
 
-}  // namespace gf
+}  // namespace sem

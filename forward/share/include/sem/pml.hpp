@@ -5,17 +5,16 @@
 
 // CUDA host+device portability macro
 #ifdef __CUDACC__
-#define GF_HOST_DEVICE __host__ __device__
+#define SEM_HOST_DEVICE __host__ __device__
 #else
-#define GF_HOST_DEVICE
+#define SEM_HOST_DEVICE
 #endif
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
 // ============================================================================
 // C-PML Strain Correction — named constants, structs, and enums
 // All dimension-dependent values derived from NDIM = 3.
-// See docs/_archive/specs/2026-07-21-cpml-strain-correction-design.md §2.
 // ============================================================================
 namespace CpmlStrain {
 
@@ -65,15 +64,15 @@ constexpr int OFFSET_DUZ_DZ = OFFSET_DUY_DY + DIAG_COEFS_PER_GROUP;
 
 // --- Structs ---
 struct OffDiagonalCorrection {
-    gf::Real gradient_prefactor;
-    gf::Real memory_coef_conv_dir0;
-    gf::Real memory_coef_conv_dir1;
-    gf::Real memory_coef_conv_dir2;
+    sem::Real gradient_prefactor;
+    sem::Real memory_coef_conv_dir0;
+    sem::Real memory_coef_conv_dir1;
+    sem::Real memory_coef_conv_dir2;
 };
 
 struct DiagonalCorrection {
-    gf::Real gradient_prefactor;
-    gf::Real memory_coef_local_dir;
+    sem::Real gradient_prefactor;
+    sem::Real memory_coef_local_dir;
 };
 
 struct StrainCoefficients {
@@ -102,30 +101,30 @@ enum Direction : int { DX = 0, DY = 1, DZ = 2 };
 enum ConvDir : int { CONV_X = 0, CONV_Y = 1, CONV_Z = 2 };
 
 // --- Helpers ---
-constexpr GF_HOST_DEVICE int gradient_of(int comp, int dir) {
+constexpr SEM_HOST_DEVICE int gradient_of(int comp, int dir) {
     return comp * NUM_DERIVATIVE_DIRS + dir;
 }
 
 /// Compute flat memory offset for C-PML strain memory (node, gradient, component).
-inline GF_HOST_DEVICE size_t strain_memory_offset(size_t node, int gradient, int conv_dir) {
+inline SEM_HOST_DEVICE size_t strain_memory_offset(size_t node, int gradient, int conv_dir) {
     return node * MEMORY_PER_NODE + gradient * MEMORY_PER_GRADIENT + conv_dir;
 }
 
 // --- LX/LY/LZ alpha-convolved memory offsets (after 27 lijk entries) ---
 // LX (alpha_x): gradients 4(DUY_DY), 5(DUY_DZ), 7(DUZ_DY), 8(DUZ_DZ)
-inline GF_HOST_DEVICE size_t lx_memory_offset(size_t node, int slot) {
+inline SEM_HOST_DEVICE size_t lx_memory_offset(size_t node, int slot) {
     return node * MEMORY_PER_NODE + LIJK_MEMORY_PER_NODE + slot;
 }
 // LY (alpha_y): gradients 0(DUX_DX), 2(DUX_DZ), 6(DUZ_DX), 8(DUZ_DZ)
-inline GF_HOST_DEVICE size_t ly_memory_offset(size_t node, int slot) {
+inline SEM_HOST_DEVICE size_t ly_memory_offset(size_t node, int slot) {
     return node * MEMORY_PER_NODE + LIJK_MEMORY_PER_NODE + 4 + slot;
 }
 // LZ (alpha_z): gradients 0(DUX_DX), 1(DUX_DY), 3(DUY_DX), 4(DUY_DY)
-inline GF_HOST_DEVICE size_t lz_memory_offset(size_t node, int slot) {
+inline SEM_HOST_DEVICE size_t lz_memory_offset(size_t node, int slot) {
     return node * MEMORY_PER_NODE + LIJK_MEMORY_PER_NODE + 8 + slot;
 }
 // Mapping from gradient component to lx/ly/lz slot (returns -1 if not used)
-inline GF_HOST_DEVICE int lx_slot_for_grad(int gradient) {
+inline SEM_HOST_DEVICE int lx_slot_for_grad(int gradient) {
     switch (gradient) {
         case DUY_DY:
             return 0;
@@ -140,7 +139,7 @@ inline GF_HOST_DEVICE int lx_slot_for_grad(int gradient) {
     }
 }
 /// Map strain gradient index (0..8) to C-PML lx/lz memory slot.
-inline GF_HOST_DEVICE int ly_slot_for_grad(int gradient) {
+inline SEM_HOST_DEVICE int ly_slot_for_grad(int gradient) {
     switch (gradient) {
         case DUX_DX:
             return 0;
@@ -155,7 +154,7 @@ inline GF_HOST_DEVICE int ly_slot_for_grad(int gradient) {
     }
 }
 /// Map strain gradient index (0..8) to C-PML ly/lz memory slot (z-reduced).
-inline GF_HOST_DEVICE int lz_slot_for_grad(int gradient) {
+inline SEM_HOST_DEVICE int lz_slot_for_grad(int gradient) {
     switch (gradient) {
         case DUX_DX:
             return 0;
@@ -170,21 +169,21 @@ inline GF_HOST_DEVICE int lz_slot_for_grad(int gradient) {
     }
 }
 // Direction for lx/ly/lz alpha convolution
-inline GF_HOST_DEVICE int lx_conv_dir() {
+inline SEM_HOST_DEVICE int lx_conv_dir() {
     return CONV_X;
 }
 /// Return ly direction index for C-PML strain convolution group.
-inline GF_HOST_DEVICE int ly_conv_dir() {
+inline SEM_HOST_DEVICE int ly_conv_dir() {
     return CONV_Y;
 }
 /// Return lz direction index for C-PML strain convolution group.
-inline GF_HOST_DEVICE int lz_conv_dir() {
+inline SEM_HOST_DEVICE int lz_conv_dir() {
     return CONV_Z;
 }
 
-inline GF_HOST_DEVICE StrainCoefficients load_strain_coefficients(const gf::Real* flat,
-                                                                  size_t node) {
-    const gf::Real* base = flat + node * COEFS_PER_NODE;
+inline SEM_HOST_DEVICE StrainCoefficients load_strain_coefficients(const sem::Real* flat,
+                                                                   size_t node) {
+    const sem::Real* base = flat + node * COEFS_PER_NODE;
     StrainCoefficients c;
     c.grad_wrt_x = {base[OFFSET_GRAD_WRT_X + 0], base[OFFSET_GRAD_WRT_X + 1],
                     base[OFFSET_GRAD_WRT_X + 2], base[OFFSET_GRAD_WRT_X + 3]};
@@ -200,7 +199,7 @@ inline GF_HOST_DEVICE StrainCoefficients load_strain_coefficients(const gf::Real
 
 }  // namespace CpmlStrain
 
-namespace gf {
+namespace sem {
 
 // ---------------------------------------------------------------------------
 // C-PML functions (recursive convolution, Wang et al. 2006)
@@ -227,11 +226,12 @@ void cpml_initialize(RankData& part, int n_node);
 /// @param[in] displacement Global displacement array [n_rank_dof] (old)
 /// @param[in] velocity     Global velocity array [n_rank_dof] (old)
 /// @param[in] acceleration Global acceleration array [n_rank_dof] (old)
-/// @param[in] dt           Solver timestep
+/// @param[in] solver_dt    Solver timestep
 /// @param[in] n_node       NGLL^3
-void cpml_save_displ_old(RankData& part, const std::vector<gf::Real>& displacement,
-                         const std::vector<gf::Real>& velocity,
-                         const std::vector<gf::Real>& acceleration, gf::Real dt, int n_node);
+void cpml_save_displ_old(RankData& part, const std::vector<sem::Real>& displacement,
+                         const std::vector<sem::Real>& velocity,
+                         const std::vector<sem::Real>& acceleration, sem::Real solver_dt,
+                         int n_node);
 
 /// Save PML displacement field AFTER Newmark predictor (uses predicted fields).
 ///
@@ -248,11 +248,12 @@ void cpml_save_displ_old(RankData& part, const std::vector<gf::Real>& displaceme
 /// @param[in] displacement_tilde    Predicted displacement [n_rank_dof]
 /// @param[in] velocity              Global velocity array [n_rank_dof] (old)
 /// @param[in] acceleration          Global acceleration array [n_rank_dof] (old)
-/// @param[in] dt                    Solver timestep
+/// @param[in] solver_dt             Solver timestep
 /// @param[in] n_node                NGLL^3
-void cpml_save_displ_new(RankData& part, const std::vector<gf::Real>& displacement_tilde,
-                         const std::vector<gf::Real>& velocity,
-                         const std::vector<gf::Real>& acceleration, gf::Real dt, int n_node);
+void cpml_save_displ_new(RankData& part, const std::vector<sem::Real>& displacement_tilde,
+                         const std::vector<sem::Real>& velocity,
+                         const std::vector<sem::Real>& acceleration, sem::Real solver_dt,
+                         int n_node);
 
 /// Update C-PML displacement memory variables.
 ///
@@ -273,12 +274,12 @@ void cpml_update_displ_memory(RankData& part, int n_node);
 ///   2. Transform to physical gradients using the inverse Jacobian dxi_dx.
 ///   3. Update rmemory_strain using β convolution coefficients.
 ///
-/// @param[in,out] part     RankData with memory variables and coefficients
-/// @param[in]     D        GLL derivative matrix [NGLL * NGLL]
-/// @param[in]     weights  GLL quadrature weights [NGLL]
-/// @param[in]     NGLL     Number of GLL points per axis
-void cpml_update_strain_memory(RankData& part, const gf::Real* D, const gf::Real* weights,
-                               int NGLL);
+/// @param[in,out] part               RankData with memory variables and coefficients
+/// @param[in]     derivative_matrix  GLL derivative matrix [NGLL * NGLL]
+/// @param[in]     weights            GLL quadrature weights [NGLL]
+/// @param[in]     NGLL               Number of GLL points per axis
+void cpml_update_strain_memory(RankData& part, const sem::Real* derivative_matrix,
+                               const sem::Real* weights, int NGLL);
 
 /// Compute C-PML acceleration contribution and add to element-local residual.
 ///
@@ -293,17 +294,18 @@ void cpml_update_strain_memory(RankData& part, const gf::Real* D, const gf::Real
 /// @param[in] displacement_tilde Predicted displacement [n_rank_dof]
 /// @param[in] velocity           Global velocity array [n_rank_dof] (old)
 /// @param[in] acceleration       Global acceleration array [n_rank_dof] (old)
-/// @param[in] dt                 Solver timestep
+/// @param[in] solver_dt          Solver timestep
 /// @param[in] local_cell2rank_node  Element-to-rank-node mapping
 /// @param[in] gll_weights        GLL quadrature weights [NGLL]
 /// @param[in,out] residual       Element-local residual [n_local_cell * n_node * 3]
 /// @param[in] n_local_cell       Number of local elements
 /// @param[in] n_node             NGLL^3
-void cpml_accel_contribution(const RankData& part, const std::vector<gf::Real>& displacement_tilde,
-                             const std::vector<gf::Real>& velocity,
-                             const std::vector<gf::Real>& acceleration, gf::Real dt,
+void cpml_accel_contribution(const RankData& part,
+                             const std::vector<sem::Real>& displacement_tilde,
+                             const std::vector<sem::Real>& velocity,
+                             const std::vector<sem::Real>& acceleration, sem::Real solver_dt,
                              const std::vector<int32_t>& local_cell2rank_node,
-                             const std::vector<gf::Real>& gll_weights,
-                             std::vector<gf::Real>& residual, int n_local_cell, int n_node);
+                             const std::vector<sem::Real>& gll_weights,
+                             std::vector<sem::Real>& residual, int n_local_cell, int n_node);
 
-}  // namespace gf
+}  // namespace sem

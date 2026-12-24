@@ -1,5 +1,5 @@
 // forward/share/src/restart.cpp
-#include "gf/restart.hpp"
+#include "sem/restart.hpp"
 
 #include <hdf5.h>
 
@@ -9,9 +9,9 @@
 #include <string>
 #include <vector>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 namespace {
 
@@ -36,12 +36,12 @@ void write_scalar_attr(hid_t loc_id, const std::string& name, hid_t type_id, con
         throw std::runtime_error("H5Awrite failed for attr: " + name);
 }
 
-void write_dset(hid_t loc_id, const std::string& name, const std::vector<gf::Real>& data, int ndim,
-                const hsize_t* dims) {
+void write_dset(hid_t loc_id, const std::string& name, const std::vector<sem::Real>& data,
+                int ndim, const hsize_t* dims) {
     hid_t space = H5Screate_simple(ndim, dims, nullptr);
     if (space < 0)
         throw std::runtime_error("H5Screate_simple failed for " + name);
-    const hid_t native_type = gf::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE;
+    const hid_t native_type = sem::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE;
     hid_t dset = H5Dcreate2(loc_id, name.c_str(), native_type, space, H5P_DEFAULT, H5P_DEFAULT,
                             H5P_DEFAULT);
     if (dset < 0) {
@@ -75,10 +75,10 @@ RestartWriter::~RestartWriter() {
     }
 }
 
-void RestartWriter::write(int step, double time_s, const std::vector<gf::Real>& displacement,
-                          const std::vector<gf::Real>& velocity,
-                          const std::vector<gf::Real>& acceleration,
-                          const std::vector<gf::Real>& pml_damping, const RankData* cpml_part) {
+void RestartWriter::write(int step, double time_s, const std::vector<sem::Real>& displacement,
+                          const std::vector<sem::Real>& velocity,
+                          const std::vector<sem::Real>& acceleration,
+                          const std::vector<sem::Real>& pml_damping, const RankData* cpml_part) {
     const std::string tmp_path = filepath_ + ".tmp";
     std::filesystem::create_directories(std::filesystem::path(filepath_).parent_path());
 
@@ -192,14 +192,14 @@ RestartState read_restart(const std::string& output_dir, int rank) {
     }
 
     // Helper lambda to read a dataset
-    auto read_dset = [&](const std::string& name, std::vector<gf::Real>& out) {
+    auto read_dset = [&](const std::string& name, std::vector<sem::Real>& out) {
         hid_t dset = H5Dopen2(fid, name.c_str(), H5P_DEFAULT);
         if (dset < 0)
             return;
         hid_t space = H5Dget_space(dset);
         hssize_t nel = H5Sget_select_npoints(space);
         out.resize(static_cast<size_t>(nel));
-        H5Dread(dset, gf::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE, H5S_ALL,
+        H5Dread(dset, sem::single_precision ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE, H5S_ALL,
                 H5S_ALL, H5P_DEFAULT, out.data());
         H5Dclose(dset);
         H5Sclose(space);
@@ -239,4 +239,4 @@ RestartState read_restart(const std::string& output_dir, int rank) {
     return state;
 }
 
-}  // namespace gf
+}  // namespace sem

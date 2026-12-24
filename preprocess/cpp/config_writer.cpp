@@ -11,9 +11,9 @@
 #include <vector>
 
 #include "debug.hpp"
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 namespace {
 
 hid_t create_config_file(const char* path) {
@@ -119,7 +119,7 @@ void write_config_h5(const char* config_path, const Config& cfg, double solver_d
     const int effective_wf_stride = wavefield_stride >= 0
                                         ? wavefield_stride
                                         : (cfg.wavefield_output.enabled ? snapshot_stride : 0);
-    GF_PREPROCESS_DEBUG_LOG("=== Writing config.h5 ===\n");
+    SEM_PREPROCESS_DEBUG_LOG("=== Writing config.h5 ===\n");
     hid_t config_file = create_config_file(config_path);
 
     // Simulation metadata uses the same schema as preprocess/config_writer.py.
@@ -264,7 +264,7 @@ void write_config_h5(const char* config_path, const Config& cfg, double solver_d
     H5Gclose(output_grp);
 
     H5Fclose(config_file);
-    GF_PREPROCESS_DEBUG_LOG("  %s written\n", config_path);
+    SEM_PREPROCESS_DEBUG_LOG("  %s written\n", config_path);
 }
 
-}  // namespace gf
+}  // namespace sem

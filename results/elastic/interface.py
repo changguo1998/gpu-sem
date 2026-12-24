@@ -44,7 +44,7 @@ def run(axis, count):
         x = field["coords"][..., 0].ravel()
     Path("output").mkdir(parents=True, exist_ok=True)
     Path("log").mkdir(exist_ok=True)
-    subprocess.run([root / "bin/gf_solver_elastic_cuda", "--output-dir", "output"], check=True)
+    subprocess.run([root / "bin/sem_solver_elastic_cuda", "--output-dir", "output"], check=True)
 
     # Subtract the initial interface displacement from each travelling wave.
     distance = x - args.length / 2

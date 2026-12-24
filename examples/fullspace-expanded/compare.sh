@@ -5,7 +5,7 @@ CASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$CASE_DIR/../.." && pwd)"
 BIN="${PROJECT_ROOT}/bin"
 MEMLIMIT="${PROJECT_ROOT}/scripts/with_mem_limit.sh"
-MEMORY_LIMIT_GB="${GF_MEM_LIMIT_GB:-60}"
+MEMORY_LIMIT_GB="${SEM_MEM_LIMIT_GB:-60}"
 
 source "${PROJECT_ROOT}/scripts/env.sh" >/dev/null 2>&1 || true
 
@@ -14,10 +14,10 @@ cd "${CASE_DIR}"
 PYTHONPATH="${PROJECT_ROOT}" python3 mesh_gen.py
 
 cmake -S "${PROJECT_ROOT}" -B "${PROJECT_ROOT}/build" \
-    -DGF_DEVICE_BACKEND=CPU \
-    -DGF_USER_CONFIG="${CASE_DIR}/config_user_fullspace.cpp" \
+    -DSEM_DEVICE_BACKEND=CPU \
+    -DSEM_USER_CONFIG="${CASE_DIR}/config_user_fullspace.cpp" \
     >/dev/null 2>&1
-cmake --build "${PROJECT_ROOT}/build" --target gf_preprocess -j"$(nproc)" >/dev/null 2>&1
+cmake --build "${PROJECT_ROOT}/build" --target sem_preprocess -j"$(nproc)" >/dev/null 2>&1
 
 export PYTHONPATH="${PROJECT_ROOT}"
 "${PROJECT_ROOT}/.venv/bin/python" -m preprocess
@@ -26,7 +26,7 @@ python3 "${PROJECT_ROOT}/examples/_shared/check_sem_consistency.py" "${CASE_DIR}
 rm -rf output
 mkdir -p output
 echo "=== CUDA forward ==="
-"${MEMLIMIT}" "${MEMORY_LIMIT_GB}" -- "${BIN}/gf_solver_elastic_cuda" --output-dir output
+"${MEMLIMIT}" "${MEMORY_LIMIT_GB}" -- "${BIN}/sem_solver_elastic_cuda" --output-dir output
 
 [ -f output/wavefield_map_0.h5 ] || {
     echo "FAIL: output/wavefield_map_0.h5 missing"

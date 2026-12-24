@@ -2,7 +2,7 @@
  * @file test_element_cuda.cu
  * @brief CUDA element residual tests — compare CUDA result against CPU reference.
  *
- * Builds only when GF_WITH_CUDA is enabled.
+ * Builds only when SEM_WITH_CUDA is enabled.
  * Each test generates random input, runs the CUDA backend and compares against
  * an inline CPU reference implementation.
  */
@@ -14,28 +14,28 @@
 #include <limits>
 #include <vector>
 
-#include "gf/cuda_step.hpp"
-#include "gf/element.hpp"
-#include "gf/gll.hpp"
-#include "gf/kernel_helpers.hpp"
-#include "gf/pml.hpp"
-#include "gf/types.hpp"
+#include "sem/cuda_step.hpp"
+#include "sem/element.hpp"
+#include "sem/gll.hpp"
+#include "sem/kernel_helpers.hpp"
+#include "sem/pml.hpp"
+#include "sem/types.hpp"
 
-using namespace gf;
+using namespace sem;
 using Catch::Matchers::WithinAbs;
 
 namespace {
 
 // Atomic accumulation and FMA can differ by a few rounding units.
 // Scale FP32 absolute errors by the peak to handle near-zero components.
-void check_residual(const std::vector<gf::Real>& cpu, const std::vector<gf::Real>& gpu) {
+void check_residual(const std::vector<sem::Real>& cpu, const std::vector<sem::Real>& gpu) {
     REQUIRE(cpu.size() == gpu.size());
     double peak = 0;
     for (auto value : cpu)
         peak = std::max<double>(peak, std::abs(value));
     REQUIRE(peak > 0);
     for (size_t i = 0; i < cpu.size(); ++i) {
-        const double tolerance = gf::single_precision
+        const double tolerance = sem::single_precision
                                      ? 32 * std::numeric_limits<float>::epsilon() * peak
                                      : 1e-12 * std::max<double>(std::abs(cpu[i]), 1e-14);
         REQUIRE_THAT(gpu[i], WithinAbs(cpu[i], tolerance));
@@ -43,7 +43,7 @@ void check_residual(const std::vector<gf::Real>& cpu, const std::vector<gf::Real
 }
 
 /// Fill a vector with random uniform values in [-1, 1].
-void random_fill(std::vector<gf::Real>& v, unsigned seed = 42) {
+void random_fill(std::vector<sem::Real>& v, unsigned seed = 42) {
     std::srand(seed);
     for (auto& x : v) {
         x = 2.0 * static_cast<double>(std::rand()) / RAND_MAX - 1.0;
@@ -53,49 +53,51 @@ void random_fill(std::vector<gf::Real>& v, unsigned seed = 42) {
 /// Inline CPU reference for element residual (elastic, no SLS/PML).
 ///
 /// Duplicates the elastic CPU kernel algorithm so that CUDA-only builds
-/// (where libgf_cuda_nompi provides only the CUDA implementation of
+/// (where sem_elastic_cuda_nompi provides only the CUDA implementation of
 /// compute_element_residual) can still cross-validate the result.
-void reference_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Real* jacobian,
-                                const gf::Real* lambda_, const gf::Real* mu_, const gf::Real* D,
-                                const gf::Real* weights, int NGLL, const gf::Real* u,
-                                gf::Real* r) {
+void reference_element_residual(int n_elem, const sem::Real* dxi_dx, const sem::Real* jacobian,
+                                const sem::Real* lambda_, const sem::Real* mu_,
+                                const sem::Real* derivative_matrix, const sem::Real* weights,
+                                int NGLL, const sem::Real* displacement, sem::Real* residual) {
     const int n_node = NGLL * NGLL * NGLL;
     for (int elem = 0; elem < n_elem; ++elem) {
-        const gf::Real* dd_all = dxi_dx + elem * n_node * 9;
-        const gf::Real* elem_lambda = lambda_ + elem * n_node;
-        const gf::Real* elem_mu = mu_ + elem * n_node;
-        const gf::Real* elem_u = u + elem * n_node * 3;
-        gf::Real* elem_r = r + elem * n_node * 3;
+        const sem::Real* elem_dxi_dx = dxi_dx + elem * n_node * 9;
+        const sem::Real* elem_lambda = lambda_ + elem * n_node;
+        const sem::Real* elem_mu = mu_ + elem * n_node;
+        const sem::Real* element_displacement = displacement + elem * n_node * 3;
+        sem::Real* element_residual = residual + elem * n_node * 3;
 
         for (int i = 0; i < NGLL; ++i) {
             for (int j = 0; j < NGLL; ++j) {
                 for (int k = 0; k < NGLL; ++k) {
                     const int n = (i * NGLL + j) * NGLL + k;
-                    const gf::Real lambda = elem_lambda[n];
-                    const gf::Real mu = elem_mu[n];
+                    const sem::Real lambda = elem_lambda[n];
+                    const sem::Real mu = elem_mu[n];
                     if (mu <= 0.0)
                         continue;
-                    const gf::Real* dd = &dd_all[9 * n];
+                    const sem::Real* node_dxi_dx = &elem_dxi_dx[9 * n];
 
-                    gf::Real dudxi[3], dudeta[3], dudzeta[3];
-                    compute_reference_gradient(i, j, k, NGLL, D, elem_u, dudxi, dudeta, dudzeta);
+                    sem::Real dudxi[3], dudeta[3], dudzeta[3];
+                    compute_reference_gradient(i, j, k, NGLL, derivative_matrix,
+                                               element_displacement, dudxi, dudeta, dudzeta);
 
-                    gf::Real du_dx[3][3];
-                    transform_to_physical(dudxi, dudeta, dudzeta, dd, du_dx);
+                    sem::Real displacement_gradient[3][3];
+                    transform_to_physical(dudxi, dudeta, dudzeta, node_dxi_dx,
+                                          displacement_gradient);
 
-                    gf::Real eps[3][3];
-                    compute_strain_tensor(du_dx, eps);
-                    gf::Real eps_kk = eps[0][0] + eps[1][1] + eps[2][2];
+                    sem::Real strain[3][3];
+                    compute_strain_tensor(displacement_gradient, strain);
+                    sem::Real strain_trace = strain[0][0] + strain[1][1] + strain[2][2];
 
-                    gf::Real sigma[3][3];
+                    sem::Real stress[3][3];
                     for (int l = 0; l < 3; ++l) {
                         for (int m = 0; m < 3; ++m) {
-                            sigma[l][m] = 2.0 * mu * eps[l][m];
+                            stress[l][m] = 2.0 * mu * strain[l][m];
                         }
-                        sigma[l][l] += lambda * eps_kk;
+                        stress[l][l] += lambda * strain_trace;
                     }
-                    scatter_residual(i, j, k, NGLL, sigma, dd, D, weights,
-                                     jacobian[elem * n_node + n], elem_r);
+                    scatter_residual(i, j, k, NGLL, stress, node_dxi_dx, derivative_matrix,
+                                     weights, jacobian[elem * n_node + n], element_residual);
                 }
             }
         }
@@ -106,21 +108,21 @@ void reference_element_residual(int n_elem, const gf::Real* dxi_dx, const gf::Re
 struct RandomElement {
     int ngll;
     int n_node;
-    std::vector<gf::Real> dxi_dx;
-    std::vector<gf::Real> jacobian;
-    std::vector<gf::Real> vp;
-    std::vector<gf::Real> vs;
-    std::vector<gf::Real> lambda_;
-    std::vector<gf::Real> mu_;
-    std::vector<gf::Real> density;
-    std::vector<gf::Real> D;
-    std::vector<gf::Real> w;
-    std::vector<gf::Real> nodes;
+    std::vector<sem::Real> dxi_dx;
+    std::vector<sem::Real> jacobian;
+    std::vector<sem::Real> vp;
+    std::vector<sem::Real> vs;
+    std::vector<sem::Real> lambda_;
+    std::vector<sem::Real> mu_;
+    std::vector<sem::Real> density;
+    std::vector<sem::Real> derivative_matrix;
+    std::vector<sem::Real> weights;
+    std::vector<sem::Real> nodes;
 
     RandomElement(int N, unsigned seed = 123) : ngll(N + 1), n_node((N + 1) * (N + 1) * (N + 1)) {
         nodes = gll_nodes(N);
-        w = gll_weights(N, nodes);
-        D = gll_derivative_matrix(N, nodes);
+        weights = gll_weights(N, nodes);
+        derivative_matrix = gll_derivative_matrix(N, nodes);
 
         dxi_dx.resize(n_node * 9);
         jacobian.resize(n_node);
@@ -171,44 +173,44 @@ TEST_CASE("CUDA element residual matches CPU reference — N=3 random", "[elemen
     int N = 3;
     RandomElement elem(N, 42);
 
-    std::vector<gf::Real> u(elem.n_node * 3, 0.0);
-    random_fill(u, 99);
+    std::vector<sem::Real> displacement(elem.n_node * 3, 0.0);
+    random_fill(displacement, 99);
 
-    std::vector<gf::Real> r_cpu(elem.n_node * 3, 0.0);
-    std::vector<gf::Real> r_cuda(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> residual_cpu(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> residual_cuda(elem.n_node * 3, 0.0);
 
     // CPU reference (inline)
     reference_element_residual(1, elem.dxi_dx.data(), elem.jacobian.data(), elem.lambda_.data(),
-                               elem.mu_.data(), elem.D.data(), elem.w.data(), elem.ngll, u.data(),
-                               r_cpu.data());
+                               elem.mu_.data(), elem.derivative_matrix.data(), elem.weights.data(),
+                               elem.ngll, displacement.data(), residual_cpu.data());
 
     // CUDA result
     compute_element_residual(1, elem.dxi_dx.data(), elem.jacobian.data(), elem.lambda_.data(),
-                             elem.mu_.data(), elem.D.data(), elem.w.data(), elem.ngll, u.data(),
-                             r_cuda.data());
+                             elem.mu_.data(), elem.derivative_matrix.data(), elem.weights.data(),
+                             elem.ngll, displacement.data(), residual_cuda.data());
 
-    check_residual(r_cpu, r_cuda);
+    check_residual(residual_cpu, residual_cuda);
 }
 
 TEST_CASE("CUDA element residual matches CPU reference — N=5 random", "[element][cuda]") {
     int N = 5;
     RandomElement elem(N, 123);
 
-    std::vector<gf::Real> u(elem.n_node * 3, 0.0);
-    random_fill(u, 456);
+    std::vector<sem::Real> displacement(elem.n_node * 3, 0.0);
+    random_fill(displacement, 456);
 
-    std::vector<gf::Real> r_cpu(elem.n_node * 3, 0.0);
-    std::vector<gf::Real> r_cuda(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> residual_cpu(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> residual_cuda(elem.n_node * 3, 0.0);
 
     reference_element_residual(1, elem.dxi_dx.data(), elem.jacobian.data(), elem.lambda_.data(),
-                               elem.mu_.data(), elem.D.data(), elem.w.data(), elem.ngll, u.data(),
-                               r_cpu.data());
+                               elem.mu_.data(), elem.derivative_matrix.data(), elem.weights.data(),
+                               elem.ngll, displacement.data(), residual_cpu.data());
 
     compute_element_residual(1, elem.dxi_dx.data(), elem.jacobian.data(), elem.lambda_.data(),
-                             elem.mu_.data(), elem.D.data(), elem.w.data(), elem.ngll, u.data(),
-                             r_cuda.data());
+                             elem.mu_.data(), elem.derivative_matrix.data(), elem.weights.data(),
+                             elem.ngll, displacement.data(), residual_cuda.data());
 
-    check_residual(r_cpu, r_cuda);
+    check_residual(residual_cpu, residual_cuda);
 }
 
 TEST_CASE("CUDA element residual — rigid body translation zero", "[element][cuda]") {
@@ -216,20 +218,20 @@ TEST_CASE("CUDA element residual — rigid body translation zero", "[element][cu
     RandomElement elem(N, 77);
 
     // Uniform translation
-    std::vector<gf::Real> u(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> displacement(elem.n_node * 3, 0.0);
     for (int i = 0; i < elem.n_node; ++i) {
-        u[i * 3 + 0] = 1.0;
-        u[i * 3 + 1] = 2.0;
-        u[i * 3 + 2] = 3.0;
+        displacement[i * 3 + 0] = 1.0;
+        displacement[i * 3 + 1] = 2.0;
+        displacement[i * 3 + 2] = 3.0;
     }
 
-    std::vector<gf::Real> r(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> residual(elem.n_node * 3, 0.0);
     compute_element_residual(1, elem.dxi_dx.data(), elem.jacobian.data(), elem.lambda_.data(),
-                             elem.mu_.data(), elem.D.data(), elem.w.data(), elem.ngll, u.data(),
-                             r.data());
+                             elem.mu_.data(), elem.derivative_matrix.data(), elem.weights.data(),
+                             elem.ngll, displacement.data(), residual.data());
 
-    for (size_t i = 0; i < r.size(); ++i) {
-        REQUIRE_THAT(r[i], WithinAbs(0.0, 1e-5));
+    for (size_t i = 0; i < residual.size(); ++i) {
+        REQUIRE_THAT(residual[i], WithinAbs(0.0, 1e-5));
     }
 }
 
@@ -240,16 +242,16 @@ TEST_CASE("CUDA C-PML timestep updates match CPU reference", "[pml][cpml][cuda]"
     constexpr int n_dof = n_node * 3;
     constexpr double solver_dt = 0.002;
 
-    std::vector<gf::Real> nodes = gll_nodes(polynomial_order);
-    std::vector<gf::Real> weights = gll_weights(polynomial_order, nodes);
-    std::vector<gf::Real> derivative = gll_derivative_matrix(polynomial_order, nodes);
-    std::vector<gf::Real> mass(n_node, 1.0);
-    std::vector<gf::Real> damping(n_node, 0.0);
-    std::vector<gf::Real> dxi_dx(n_node * 9, 0.0);
-    std::vector<gf::Real> jacobian(n_node, 1.25);
-    std::vector<gf::Real> lambda(n_node, 2.0);
-    std::vector<gf::Real> mu(n_node, 1.0);
-    std::vector<gf::Real> density(n_node, 2.5);
+    std::vector<sem::Real> nodes = gll_nodes(polynomial_order);
+    std::vector<sem::Real> weights = gll_weights(polynomial_order, nodes);
+    std::vector<sem::Real> derivative = gll_derivative_matrix(polynomial_order, nodes);
+    std::vector<sem::Real> mass(n_node, 1.0);
+    std::vector<sem::Real> damping(n_node, 0.0);
+    std::vector<sem::Real> dxi_dx(n_node * 9, 0.0);
+    std::vector<sem::Real> jacobian(n_node, 1.25);
+    std::vector<sem::Real> lambda(n_node, 2.0);
+    std::vector<sem::Real> mu(n_node, 1.0);
+    std::vector<sem::Real> density(n_node, 2.5);
     std::vector<int32_t> local_cell2rank_node(n_node);
     for (int node_index = 0; node_index < n_node; ++node_index) {
         dxi_dx[node_index * 9 + 0] = 1.0;
@@ -290,10 +292,10 @@ TEST_CASE("CUDA C-PML timestep updates match CPU reference", "[pml][cpml][cuda]"
     cpml_initialize(cpu_part, n_node);
     RankData gpu_part = cpu_part;
 
-    std::vector<gf::Real> displacement(n_dof);
-    std::vector<gf::Real> velocity(n_dof);
-    std::vector<gf::Real> acceleration(n_dof);
-    std::vector<gf::Real> displacement_tilde(n_dof);
+    std::vector<sem::Real> displacement(n_dof);
+    std::vector<sem::Real> velocity(n_dof);
+    std::vector<sem::Real> acceleration(n_dof);
+    std::vector<sem::Real> displacement_tilde(n_dof);
     for (int dof_index = 0; dof_index < n_dof; ++dof_index) {
         displacement[dof_index] = 0.01 * static_cast<double>(dof_index + 1);
         velocity[dof_index] = -0.02 * static_cast<double>((dof_index % 7) + 1);
@@ -306,7 +308,7 @@ TEST_CASE("CUDA C-PML timestep updates match CPU reference", "[pml][cpml][cuda]"
     cpml_save_displ_new(cpu_part, displacement_tilde, velocity, acceleration, solver_dt, n_node);
     cpml_update_displ_memory(cpu_part, n_node);
     cpml_update_strain_memory(cpu_part, derivative.data(), weights.data(), ngll);
-    std::vector<gf::Real> cpu_residual(n_dof, 0.0);
+    std::vector<sem::Real> cpu_residual(n_dof, 0.0);
     cpml_accel_contribution(cpu_part, displacement_tilde, velocity, acceleration, solver_dt,
                             local_cell2rank_node, weights, cpu_residual, 1, n_node);
 
@@ -325,18 +327,18 @@ TEST_CASE("CUDA C-PML timestep updates match CPU reference", "[pml][cpml][cuda]"
     cuda_cpml_accel_contribution(gpu_state, solver_dt, ngll, n_node);
     cuda_copy_cpml_to_host(gpu_state, gpu_part);
 
-    std::vector<gf::Real> gpu_residual(n_dof);
+    std::vector<sem::Real> gpu_residual(n_dof);
     cudaMemcpy(gpu_residual.data(), gpu_state.d_local_cell_residual,
-               gpu_residual.size() * sizeof(gf::Real), cudaMemcpyDeviceToHost);
+               gpu_residual.size() * sizeof(sem::Real), cudaMemcpyDeviceToHost);
     cuda_free_state(gpu_state);
 
-    auto require_vectors_equal = [](const std::vector<gf::Real>& cpu_values,
-                                    const std::vector<gf::Real>& gpu_values) {
+    auto require_vectors_equal = [](const std::vector<sem::Real>& cpu_values,
+                                    const std::vector<sem::Real>& gpu_values) {
         REQUIRE(cpu_values.size() == gpu_values.size());
         for (size_t value_index = 0; value_index < cpu_values.size(); ++value_index) {
             REQUIRE_THAT(
                 gpu_values[value_index],
-                WithinAbs(cpu_values[value_index], gf::single_precision ? 2e-6 : 1.0e-12));
+                WithinAbs(cpu_values[value_index], sem::single_precision ? 2e-6 : 1.0e-12));
         }
     };
     require_vectors_equal(cpu_part.pml_displ_old, gpu_part.pml_displ_old);

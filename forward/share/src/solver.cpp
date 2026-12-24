@@ -1,7 +1,7 @@
 // forward/share/src/solver.cpp
-#include "gf/solver.hpp"
+#include "sem/solver.hpp"
 
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
 #include <mpi.h>
 #endif
 
@@ -21,31 +21,31 @@
 #include <string>
 #include <vector>
 
-#include "gf/assembly.hpp"
-#ifdef GF_WITH_CUDA
+#include "sem/assembly.hpp"
+#ifdef SEM_WITH_CUDA
 #include <cuda_runtime.h>
 
-#include "gf/cuda_step.hpp"
+#include "sem/cuda_step.hpp"
 #endif
-#include "gf/attenuation.hpp"
-#include "gf/element.hpp"
-#include "gf/exchange.hpp"
-#include "gf/gll.hpp"
-#include "gf/io.hpp"
-#include "gf/logger.hpp"
-#include "gf/pml.hpp"
-#include "gf/record.hpp"
-#include "gf/restart.hpp"
-#include "gf/station.hpp"
-#include "gf/types.hpp"
+#include "sem/attenuation.hpp"
+#include "sem/element.hpp"
+#include "sem/exchange.hpp"
+#include "sem/gll.hpp"
+#include "sem/io.hpp"
+#include "sem/logger.hpp"
+#include "sem/pml.hpp"
+#include "sem/record.hpp"
+#include "sem/restart.hpp"
+#include "sem/station.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 namespace {
 
-#if defined(GF_ENABLE_DIAGNOSTICS) || defined(DEBUG)
+#if defined(SEM_ENABLE_DIAGNOSTICS) || defined(DEBUG)
 struct ForwardProfile {
-    bool enabled = std::getenv("GF_FORWARD_PROFILE") != nullptr;
+    bool enabled = std::getenv("SEM_FORWARD_PROFILE") != nullptr;
     std::chrono::steady_clock::time_point total_start = std::chrono::steady_clock::now();
     double config_read_s = 0.0;
     double partition_read_s = 0.0;
@@ -122,13 +122,13 @@ static void print_profile(Logger& logger, const ForwardProfile& profile) {
     logger.info("[profile] total seconds=" + std::to_string(total_s));
 }
 
-#ifdef GF_WITH_CUDA
+#ifdef SEM_WITH_CUDA
 struct CudaStepProfile {
     explicit CudaStepProfile(bool is_enabled) : enabled(is_enabled) {
         if (!enabled)
             return;
         for (auto& event : events)
-            GF_CUDA_CHECK(cudaEventCreate(&event));
+            SEM_CUDA_CHECK(cudaEventCreate(&event));
     }
 
     ~CudaStepProfile() {
@@ -140,17 +140,17 @@ struct CudaStepProfile {
 
     void record(size_t boundary) {
         if (enabled)
-            GF_CUDA_CHECK(cudaEventRecord(events[boundary]));
+            SEM_CUDA_CHECK(cudaEventRecord(events[boundary]));
     }
 
     void accumulate(ForwardProfile& profile, bool has_displacement_exchange,
                     bool has_residual_exchange) {
         if (!enabled)
             return;
-        GF_CUDA_CHECK(cudaEventSynchronize(events.back()));
+        SEM_CUDA_CHECK(cudaEventSynchronize(events.back()));
         const auto seconds = [&](size_t begin, size_t end) {
             float elapsed_ms = 0.0f;
-            GF_CUDA_CHECK(cudaEventElapsedTime(&elapsed_ms, events[begin], events[end]));
+            SEM_CUDA_CHECK(cudaEventElapsedTime(&elapsed_ms, events[begin], events[end]));
             return static_cast<double>(elapsed_ms) / 1000.0;
         };
         profile.newmark_predict_s += seconds(0, 1);
@@ -174,36 +174,37 @@ struct CudaStepProfile {
 };
 #endif
 
-#define GF_PROFILE_ENABLED(profile) ((profile).enabled)
-#define GF_PROFILE_START(name) auto name = std::chrono::steady_clock::now()
-#define GF_PROFILE_RESTART(name) name = std::chrono::steady_clock::now()
-#define GF_PROFILE_ACCUMULATE(field, started_at) field += elapsed_since(started_at)
-#ifdef GF_WITH_CUDA
-#define GF_CUDA_PROFILE_CREATE(name, profile) CudaStepProfile name((profile).enabled)
-#define GF_CUDA_PROFILE_RECORD(name, boundary) name.record(boundary)
-#define GF_CUDA_PROFILE_ACCUMULATE(name, profile, displacement_exchange, residual_exchange) \
+#define SEM_PROFILE_ENABLED(profile) ((profile).enabled)
+#define SEM_PROFILE_START(name) auto name = std::chrono::steady_clock::now()
+#define SEM_PROFILE_RESTART(name) name = std::chrono::steady_clock::now()
+#define SEM_PROFILE_ACCUMULATE(field, started_at) field += elapsed_since(started_at)
+#ifdef SEM_WITH_CUDA
+#define SEM_CUDA_PROFILE_CREATE(name, profile) CudaStepProfile name((profile).enabled)
+#define SEM_CUDA_PROFILE_RECORD(name, boundary) name.record(boundary)
+#define SEM_CUDA_PROFILE_ACCUMULATE(name, profile, displacement_exchange, residual_exchange) \
     name.accumulate(profile, displacement_exchange, residual_exchange)
 #endif
 #else
 struct ForwardProfile {};
 inline void print_profile(Logger&, const ForwardProfile&) {}
-#define GF_PROFILE_ENABLED(profile) false
-#define GF_PROFILE_START(name)
-#define GF_PROFILE_RESTART(name)
-#define GF_PROFILE_ACCUMULATE(field, started_at)
-#ifdef GF_WITH_CUDA
-#define GF_CUDA_PROFILE_CREATE(name, profile)
-#define GF_CUDA_PROFILE_RECORD(name, boundary)
-#define GF_CUDA_PROFILE_ACCUMULATE(name, profile, displacement_exchange, residual_exchange)
+#define SEM_PROFILE_ENABLED(profile) false
+#define SEM_PROFILE_START(name)
+#define SEM_PROFILE_RESTART(name)
+#define SEM_PROFILE_ACCUMULATE(field, started_at)
+#ifdef SEM_WITH_CUDA
+#define SEM_CUDA_PROFILE_CREATE(name, profile)
+#define SEM_CUDA_PROFILE_RECORD(name, boundary)
+#define SEM_CUDA_PROFILE_ACCUMULATE(name, profile, displacement_exchange, residual_exchange)
 #endif
 #endif
 
-// Newmark explicit predict step: ũ = u + dt·v + (dt²/2)·(1-2β)·a
-inline void newmark_predict(gf::Real solver_dt, gf::Real beta,
-                            const std::vector<gf::Real>& displacement,
-                            const std::vector<gf::Real>& velocity,
-                            const std::vector<gf::Real>& acceleration,
-                            std::vector<gf::Real>& displacement_tilde) {
+// Newmark explicit predict step: predicted = displacement + dt*velocity +
+// (dt^2/2)*(1-2*beta)*acceleration
+inline void newmark_predict(sem::Real solver_dt, sem::Real beta,
+                            const std::vector<sem::Real>& displacement,
+                            const std::vector<sem::Real>& velocity,
+                            const std::vector<sem::Real>& acceleration,
+                            std::vector<sem::Real>& displacement_tilde) {
     for (size_t i = 0; i < displacement.size(); ++i) {
         displacement_tilde[i] =
             displacement[i] + solver_dt * velocity[i] +
@@ -211,23 +212,25 @@ inline void newmark_predict(gf::Real solver_dt, gf::Real beta,
     }
 }
 
-// Newmark correct: a_new = M⁻¹·r; commit predictor and update velocity
-inline void newmark_correct(gf::Real solver_dt, gf::Real beta, gf::Real gamma,
-                            const std::vector<gf::Real>& mass, std::vector<gf::Real>& displacement,
-                            std::vector<gf::Real>& velocity, std::vector<gf::Real>& acceleration,
-                            std::vector<gf::Real>& residual) {
+// Newmark correct: acceleration_new = mass^-1 * residual; commit predictor and update velocity
+inline void newmark_correct(sem::Real solver_dt, sem::Real beta, sem::Real gamma,
+                            const std::vector<sem::Real>& mass,
+                            std::vector<sem::Real>& displacement, std::vector<sem::Real>& velocity,
+                            std::vector<sem::Real>& acceleration,
+                            std::vector<sem::Real>& residual) {
     for (size_t i = 0; i < residual.size(); ++i) {
-        gf::Real m = mass[i / 3];
-        if (m <= 0.0f) {
+        sem::Real node_mass = mass[i / 3];
+        if (node_mass <= 0.0f) {
             acceleration[i] = 0.0f;
             continue;
         }
-        gf::Real a_old = acceleration[i];
-        gf::Real a_new = residual[i] / m;
-        displacement[i] += solver_dt * velocity[i] +
-                           solver_dt * solver_dt * ((0.5f - beta) * a_old + beta * a_new);
-        velocity[i] += solver_dt * ((1.0f - gamma) * a_old + gamma * a_new);
-        acceleration[i] = a_new;
+        sem::Real acceleration_old = acceleration[i];
+        sem::Real acceleration_new = residual[i] / node_mass;
+        displacement[i] +=
+            solver_dt * velocity[i] +
+            solver_dt * solver_dt * ((0.5f - beta) * acceleration_old + beta * acceleration_new);
+        velocity[i] += solver_dt * ((1.0f - gamma) * acceleration_old + gamma * acceleration_new);
+        acceleration[i] = acceleration_new;
     }
 }
 
@@ -242,7 +245,7 @@ int run_forward(const RunOptions& options) {
     const int effective_nprocs = options.effective_nprocs;
     int rank = 0;
     int nprocs = 1;
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
 #endif
@@ -252,9 +255,9 @@ int run_forward(const RunOptions& options) {
 
     Logger logger(rank);
     ForwardProfile profile;
-    if (GF_PROFILE_ENABLED(profile))
-        logger.info("Performance profiling enabled (GF_FORWARD_PROFILE=1)");
-#ifdef GF_NO_MPI
+    if (SEM_PROFILE_ENABLED(profile))
+        logger.info("Performance profiling enabled (SEM_FORWARD_PROFILE=1)");
+#ifdef SEM_NO_MPI
     logger.info("single process, output_dir=" + output_dir);
 #else
     if (eff_nprocs < nprocs) {
@@ -276,14 +279,15 @@ int run_forward(const RunOptions& options) {
         int ngll = cfg.polynomial_order + 1;
         auto io_elapsed =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_io).count();
-        GF_PROFILE_ACCUMULATE(profile.config_read_s, t_io);
-        GF_FORWARD_DEBUG_LOG(logger, "  config read: " + std::to_string(io_elapsed) + "s");
-        GF_FORWARD_DEBUG_LOG(logger, "  polynomial_order=" + std::to_string(cfg.polynomial_order) +
-                                         " ngll=" + std::to_string(ngll));
-        GF_FORWARD_DEBUG_LOG(logger, "  solver_dt=" + std::to_string(cfg.solver_dt) +
-                                         " nsteps=" + std::to_string(cfg.nsteps));
-        GF_FORWARD_DEBUG_LOG(logger, "  snapshot_stride=" + std::to_string(cfg.snapshot_stride) +
-                                         " precision=" + cfg.snapshot_precision);
+        SEM_PROFILE_ACCUMULATE(profile.config_read_s, t_io);
+        SEM_FORWARD_DEBUG_LOG(logger, "  config read: " + std::to_string(io_elapsed) + "s");
+        SEM_FORWARD_DEBUG_LOG(logger,
+                              "  polynomial_order=" + std::to_string(cfg.polynomial_order) +
+                                  " ngll=" + std::to_string(ngll));
+        SEM_FORWARD_DEBUG_LOG(logger, "  solver_dt=" + std::to_string(cfg.solver_dt) +
+                                          " nsteps=" + std::to_string(cfg.nsteps));
+        SEM_FORWARD_DEBUG_LOG(logger, "  snapshot_stride=" + std::to_string(cfg.snapshot_stride) +
+                                          " precision=" + cfg.snapshot_precision);
 
         // === Read partition(s) for this rank ===
         t_io = std::chrono::steady_clock::now();
@@ -291,14 +295,14 @@ int run_forward(const RunOptions& options) {
         if (eff_nprocs == 1) {
             // Single effective rank: merge all partitions into full domain
             part = read_partition_all(partition_dir);
-            GF_FORWARD_DEBUG_LOG(logger, "  merged " + std::to_string(part.n_local_cell) +
-                                             " elements from all partitions");
+            SEM_FORWARD_DEBUG_LOG(logger, "  merged " + std::to_string(part.n_local_cell) +
+                                              " elements from all partitions");
         } else if (eff_nprocs < nprocs) {
             // Reduced effective ranks: block-distribute partitions
             int eff_rank = rank % eff_nprocs;
             part = read_partition_range(partition_dir, eff_rank, eff_nprocs);
-            GF_FORWARD_DEBUG_LOG(logger, "  effective rank " + std::to_string(eff_rank) + ": " +
-                                             std::to_string(part.n_local_cell) + " elements");
+            SEM_FORWARD_DEBUG_LOG(logger, "  effective rank " + std::to_string(eff_rank) + ": " +
+                                              std::to_string(part.n_local_cell) + " elements");
         } else {
             std::string partition_path =
                 partition_dir + "/partition_" + std::to_string(rank) + ".h5";
@@ -306,9 +310,9 @@ int run_forward(const RunOptions& options) {
         }
         io_elapsed =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_io).count();
-        GF_PROFILE_ACCUMULATE(profile.partition_read_s, t_io);
-        GF_FORWARD_DEBUG_LOG(logger, "  partition read: " + std::to_string(io_elapsed) + "s");
-        GF_PROFILE_START(setup_start);
+        SEM_PROFILE_ACCUMULATE(profile.partition_read_s, t_io);
+        SEM_FORWARD_DEBUG_LOG(logger, "  partition read: " + std::to_string(io_elapsed) + "s");
+        SEM_PROFILE_START(setup_start);
 
         int n_local_cell = part.n_local_cell;
         int n_node = ngll * ngll * ngll;
@@ -330,32 +334,33 @@ int run_forward(const RunOptions& options) {
 
         // Memory estimate
         size_t mem_bytes =
-            n_rank_dof * 4 * sizeof(gf::Real);  // displacement, velocity, acceleration, residual
+            n_rank_dof * 4 * sizeof(sem::Real);  // displacement, velocity, acceleration, residual
         mem_bytes +=
             n_local_cell_dof * 4 *
-            sizeof(gf::Real);  // element-local displacement/velocity/acceleration/residual
+            sizeof(sem::Real);  // element-local displacement/velocity/acceleration/residual
         double mem_mb = static_cast<double>(mem_bytes) / (1024.0 * 1024.0);
-        GF_FORWARD_DEBUG_LOG(logger, "  est memory (state): " + std::to_string(mem_mb) + " MB");
+        SEM_FORWARD_DEBUG_LOG(logger, "  est memory (state): " + std::to_string(mem_mb) + " MB");
 
         // === GLL quadrature ===
-        std::vector<gf::Real> gll_pts = gll_nodes(cfg.polynomial_order);
-        std::vector<gf::Real> gll_wts = gll_weights(cfg.polynomial_order, gll_pts);
-        std::vector<gf::Real> D_mat = gll_derivative_matrix(cfg.polynomial_order, gll_pts);
+        std::vector<sem::Real> gll_pts = gll_nodes(cfg.polynomial_order);
+        std::vector<sem::Real> gll_wts = gll_weights(cfg.polynomial_order, gll_pts);
+        std::vector<sem::Real> derivative_matrix =
+            gll_derivative_matrix(cfg.polynomial_order, gll_pts);
 
         // === Allocate state vectors ===
         // Global-sized arrays for CG-SEM (or element-local for backward compat).
         // Element-local temp arrays for the element kernel.
 
-        std::vector<gf::Real> displacement(n_rank_dof, 0.0);
-        std::vector<gf::Real> velocity(n_rank_dof, 0.0);
-        std::vector<gf::Real> acceleration(n_rank_dof, 0.0);
-        std::vector<gf::Real> residual(n_rank_dof, 0.0);            // global residual
-        std::vector<gf::Real> displacement_tilde(n_rank_dof, 0.0);  // predicted displacement
+        std::vector<sem::Real> displacement(n_rank_dof, 0.0);
+        std::vector<sem::Real> velocity(n_rank_dof, 0.0);
+        std::vector<sem::Real> acceleration(n_rank_dof, 0.0);
+        std::vector<sem::Real> residual(n_rank_dof, 0.0);            // global residual
+        std::vector<sem::Real> displacement_tilde(n_rank_dof, 0.0);  // predicted displacement
 
         // Element-local temp arrays for kernel (always element-local)
-        std::vector<gf::Real> local_cell_displacement(n_local_cell_dof, 0.0);
-        std::vector<gf::Real> local_cell_residual(n_local_cell_dof, 0.0);
-#ifdef GF_WITH_CUDA
+        std::vector<sem::Real> local_cell_displacement(n_local_cell_dof, 0.0);
+        std::vector<sem::Real> local_cell_residual(n_local_cell_dof, 0.0);
+#ifdef SEM_WITH_CUDA
         CudaDeviceState gpu_state;
 #endif
 
@@ -375,8 +380,8 @@ int run_forward(const RunOptions& options) {
         // every rank use that same value at shared nodes (without it, each
         // rank damps its own copy of a shared node differently and the
         // copies diverge).
-        std::vector<gf::Real> rank_node_mass(n_rank_dof / 3, 0.0);  // [n_rank_node] — node-sized
-        std::vector<gf::Real> rank_node_damping(n_rank_dof / 3, 0.0);     // [n_rank_node]
+        std::vector<sem::Real> rank_node_mass(n_rank_dof / 3, 0.0);  // [n_rank_node] — node-sized
+        std::vector<sem::Real> rank_node_damping(n_rank_dof / 3, 0.0);    // [n_rank_node]
         std::vector<int64_t> rank_node_damping_cell(n_rank_dof / 3, -1);  // winning cell id
         if (use_global_dof) {
             for (int e = 0; e < n_local_cell; ++e) {
@@ -392,12 +397,12 @@ int run_forward(const RunOptions& options) {
             }
 
             if (!exchange_patterns.empty()) {
-                std::vector<gf::Real> mass_exchange(n_rank_dof, 0.0);
+                std::vector<sem::Real> mass_exchange(n_rank_dof, 0.0);
                 for (int node_id = 0; node_id < part.n_rank_node; ++node_id) {
-                    gf::Real m = rank_node_mass[node_id];
-                    mass_exchange[node_id * 3 + 0] = m;
-                    mass_exchange[node_id * 3 + 1] = m;
-                    mass_exchange[node_id * 3 + 2] = m;
+                    sem::Real node_mass = rank_node_mass[node_id];
+                    mass_exchange[node_id * 3 + 0] = node_mass;
+                    mass_exchange[node_id * 3 + 1] = node_mass;
+                    mass_exchange[node_id * 3 + 2] = node_mass;
                 }
                 exchange_halo(exchange_patterns, mass_exchange, 3);
                 for (int node_id = 0; node_id < part.n_rank_node; ++node_id) {
@@ -443,9 +448,9 @@ int run_forward(const RunOptions& options) {
         // === Initialize C-PML memory state ===
         if (part.has_cpml) {
             cpml_initialize(part, n_node);
-            GF_FORWARD_DEBUG_LOG(logger,
-                                 "  C-PML initialized: " + std::to_string(part.n_local_cell) +
-                                     " elements, memory vars allocated");
+            SEM_FORWARD_DEBUG_LOG(logger,
+                                  "  C-PML initialized: " + std::to_string(part.n_local_cell) +
+                                      " elements, memory vars allocated");
         }
 
         // === Initialize SLS attenuation memory state ===
@@ -463,7 +468,7 @@ int run_forward(const RunOptions& options) {
                 n_total_nodes, cfg.solver_dt, part.sls_decay.data(), part.sls_forcing_mu.data(),
                 part.sls_forcing_kappa.data());
 
-            GF_FORWARD_DEBUG_LOG(
+            SEM_FORWARD_DEBUG_LOG(
                 logger, "  SLS attenuation initialized: " + std::to_string(n_total_nodes) +
                             " nodes, n_sls=" + std::to_string(SLS::N_SLS));
         }
@@ -472,9 +477,9 @@ int run_forward(const RunOptions& options) {
         std::vector<int32_t> output_cell_local;
         std::vector<int64_t> output_cell_global_ids;
         std::unique_ptr<RecordWriter> record_writer;
-        std::vector<gf::Real> wavefield_displacement;
-        std::vector<gf::Real> wavefield_velocity;
-        std::vector<gf::Real> wavefield_acceleration;
+        std::vector<sem::Real> wavefield_displacement;
+        std::vector<sem::Real> wavefield_velocity;
+        std::vector<sem::Real> wavefield_acceleration;
         const auto& wf_cfg = cfg.wavefield_output;
         if (wf_cfg.enabled) {
             output_cell_local.reserve(n_local_cell);
@@ -526,7 +531,7 @@ int run_forward(const RunOptions& options) {
                         std::to_string(expected_strain));
                 }
             }
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
             else {
                 int global_counts[2] = {0, 0};
                 MPI_Allreduce(owned_counts, global_counts, 2, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
@@ -558,78 +563,85 @@ int run_forward(const RunOptions& options) {
             }
         }
         if (cfg.n_src_cell > 0) {
-            GF_FORWARD_DEBUG_LOG(logger, "  source elements: " + std::to_string(cfg.n_src_cell));
+            SEM_FORWARD_DEBUG_LOG(logger, "  source elements: " + std::to_string(cfg.n_src_cell));
         }
 
-#ifdef GF_WITH_CUDA
+#ifdef SEM_WITH_CUDA
         // === Allocate GPU state (single-GPU native path) ===
         {
-            gpu_state = cuda_allocate_state(
-                n_local_cell, ngll, part.mass, part.pml_damping, part.dxi_dx, part.jacobian,
-                part.lambda_, part.mu_, D_mat.data(), gll_wts.data(), cfg, n_local_cell_dof,
-                part.local_cell2rank_node, part.n_rank_node, rank_node_mass, rank_node_damping);
+            gpu_state = cuda_allocate_state(n_local_cell, ngll, part.mass, part.pml_damping,
+                                            part.dxi_dx, part.jacobian, part.lambda_, part.mu_,
+                                            derivative_matrix.data(), gll_wts.data(), cfg,
+                                            n_local_cell_dof, part.local_cell2rank_node,
+                                            part.n_rank_node, rank_node_mass, rank_node_damping);
             // Copy source element offsets to device
             std::vector<int> src_offsets(cfg.n_src_cell, -1);
             for (int si = 0; si < cfg.n_src_cell; ++si) {
                 src_offsets[si] = src_elem_to_local[si];
             }
             if (cfg.n_src_cell > 0)
-                GF_CUDA_CHECK(cudaMemcpy(gpu_state.d_src_elem_offsets, src_offsets.data(),
-                                         cfg.n_src_cell * sizeof(int), cudaMemcpyHostToDevice));
+                SEM_CUDA_CHECK(cudaMemcpy(gpu_state.d_src_elem_offsets, src_offsets.data(),
+                                          cfg.n_src_cell * sizeof(int), cudaMemcpyHostToDevice));
         }
 #endif
 
         // Shared helper: compute strain ONLY on output_cell_local cells.
-        auto compute_subset_strain = [&](const gf::Real* subset_disp) -> std::vector<gf::Real> {
+        auto compute_subset_strain = [&](const sem::Real* subset_disp) -> std::vector<sem::Real> {
             const size_t n_output_cell = output_cell_local.size();
-            std::vector<gf::Real> subset_strain(n_output_cell * n_node * 6, 0.0);
+            std::vector<sem::Real> subset_strain(n_output_cell * n_node * 6, 0.0);
             for (size_t out_idx = 0; out_idx < n_output_cell; ++out_idx) {
                 const int elem = output_cell_local[out_idx];
-                const gf::Real* disp_ptr = &subset_disp[out_idx * n_node * 3];
+                const sem::Real* disp_ptr = &subset_disp[out_idx * n_node * 3];
                 for (int i = 0; i < ngll; ++i) {
                     for (int j = 0; j < ngll; ++j) {
                         for (int k = 0; k < ngll; ++k) {
                             const int node_idx = (i * ngll + j) * ngll + k;
-                            const gf::Real* dxi_dx_ptr =
+                            const sem::Real* dxi_dx_ptr =
                                 &part.dxi_dx[static_cast<size_t>(elem) * n_node * 9 +
                                              node_idx * 9];
-                            gf::Real dudxi[3] = {0.0, 0.0, 0.0};
-                            gf::Real dudeta[3] = {0.0, 0.0, 0.0};
-                            gf::Real dudzeta[3] = {0.0, 0.0, 0.0};
+                            sem::Real dudxi[3] = {0.0, 0.0, 0.0};
+                            sem::Real dudeta[3] = {0.0, 0.0, 0.0};
+                            sem::Real dudzeta[3] = {0.0, 0.0, 0.0};
                             for (int s = 0; s < ngll; ++s) {
-                                gf::Real Di_s = D_mat[i * ngll + s];
-                                gf::Real Dj_s = D_mat[j * ngll + s];
-                                gf::Real Dk_s = D_mat[k * ngll + s];
+                                sem::Real Di_s = derivative_matrix[i * ngll + s];
+                                sem::Real Dj_s = derivative_matrix[j * ngll + s];
+                                sem::Real Dk_s = derivative_matrix[k * ngll + s];
                                 int node_sjk = (s * ngll + j) * ngll + k;
                                 int node_isk = (i * ngll + s) * ngll + k;
                                 int node_ijs = (i * ngll + j) * ngll + s;
                                 for (int d = 0; d < 3; ++d) {
-                                    const gf::Real ptr_center =
-                                        gf::single_precision ? disp_ptr[3 * node_idx + d] : 0;
+                                    const sem::Real ptr_center =
+                                        sem::single_precision ? disp_ptr[3 * node_idx + d] : 0;
                                     dudxi[d] += Di_s * (disp_ptr[3 * node_sjk + d] - ptr_center);
                                     dudeta[d] += Dj_s * (disp_ptr[3 * node_isk + d] - ptr_center);
                                     dudzeta[d] += Dk_s * (disp_ptr[3 * node_ijs + d] - ptr_center);
                                 }
                             }
-                            gf::Real du_dx[3][3];
+                            sem::Real displacement_gradient[3][3];
                             for (int component = 0; component < 3; ++component) {
-                                du_dx[component][0] = dudxi[component] * dxi_dx_ptr[0] +
-                                                      dudeta[component] * dxi_dx_ptr[1] +
-                                                      dudzeta[component] * dxi_dx_ptr[2];
-                                du_dx[component][1] = dudxi[component] * dxi_dx_ptr[3] +
-                                                      dudeta[component] * dxi_dx_ptr[4] +
-                                                      dudzeta[component] * dxi_dx_ptr[5];
-                                du_dx[component][2] = dudxi[component] * dxi_dx_ptr[6] +
-                                                      dudeta[component] * dxi_dx_ptr[7] +
-                                                      dudzeta[component] * dxi_dx_ptr[8];
+                                displacement_gradient[component][0] =
+                                    dudxi[component] * dxi_dx_ptr[0] +
+                                    dudeta[component] * dxi_dx_ptr[1] +
+                                    dudzeta[component] * dxi_dx_ptr[2];
+                                displacement_gradient[component][1] =
+                                    dudxi[component] * dxi_dx_ptr[3] +
+                                    dudeta[component] * dxi_dx_ptr[4] +
+                                    dudzeta[component] * dxi_dx_ptr[5];
+                                displacement_gradient[component][2] =
+                                    dudxi[component] * dxi_dx_ptr[6] +
+                                    dudeta[component] * dxi_dx_ptr[7] +
+                                    dudzeta[component] * dxi_dx_ptr[8];
                             }
                             const size_t strain_offset = (out_idx * n_node + node_idx) * 6;
-                            subset_strain[strain_offset + 0] = du_dx[0][0];
-                            subset_strain[strain_offset + 1] = du_dx[1][1];
-                            subset_strain[strain_offset + 2] = du_dx[2][2];
-                            subset_strain[strain_offset + 3] = 0.5f * (du_dx[0][1] + du_dx[1][0]);
-                            subset_strain[strain_offset + 4] = 0.5f * (du_dx[0][2] + du_dx[2][0]);
-                            subset_strain[strain_offset + 5] = 0.5f * (du_dx[1][2] + du_dx[2][1]);
+                            subset_strain[strain_offset + 0] = displacement_gradient[0][0];
+                            subset_strain[strain_offset + 1] = displacement_gradient[1][1];
+                            subset_strain[strain_offset + 2] = displacement_gradient[2][2];
+                            subset_strain[strain_offset + 3] =
+                                0.5f * (displacement_gradient[0][1] + displacement_gradient[1][0]);
+                            subset_strain[strain_offset + 4] =
+                                0.5f * (displacement_gradient[0][2] + displacement_gradient[2][0]);
+                            subset_strain[strain_offset + 5] =
+                                0.5f * (displacement_gradient[1][2] + displacement_gradient[2][1]);
                         }
                     }
                 }
@@ -638,24 +650,25 @@ int run_forward(const RunOptions& options) {
         };
 
         // === Newmark parameters ===
-        gf::Real beta = 0.0;  // explicit central difference
-        gf::Real gamma = 0.5;
+        sem::Real beta = 0.0;  // explicit central difference
+        sem::Real gamma = 0.5;
         if (periodic) {
             if (!use_global_dof || part.has_cpml || part.has_attenuation ||
                 part.coords.size() != static_cast<size_t>(n_local_cell_dof) ||
                 part.vp.size() != part.local_cell2rank_node.size() ||
                 part.vs.size() != part.vp.size() ||
                 std::any_of(part.pml_damping.begin(), part.pml_damping.end(),
-                            [](gf::Real damping) { return damping != 0; }))
+                            [](sem::Real damping) { return damping != 0; }))
                 throw std::runtime_error("Incompatible periodic partition");
 
-            const gf::Real wavenumber =
+            const sem::Real wavenumber =
                 2 * std::acos(-1.0) * cfg.periodic_mode / cfg.periodic_length_m;
-            const gf::Real speed = cfg.periodic_component == 0 ? part.vp.front() : part.vs.front();
-            const gf::Real frequency_rad_s = speed * std::abs(wavenumber);
+            const sem::Real speed =
+                cfg.periodic_component == 0 ? part.vp.front() : part.vs.front();
+            const sem::Real frequency_rad_s = speed * std::abs(wavenumber);
             for (size_t node = 0; node < part.local_cell2rank_node.size(); ++node) {
                 const auto index = 3 * part.local_cell2rank_node[node] + cfg.periodic_component;
-                const gf::Real phase =
+                const sem::Real phase =
                     wavenumber * std::fmod(part.coords[3 * node], cfg.periodic_length_m);
                 displacement.at(index) = cfg.periodic_amplitude_m * std::cos(phase);
                 velocity.at(index) = cfg.periodic_amplitude_m * frequency_rad_s * std::sin(phase);
@@ -684,7 +697,7 @@ int run_forward(const RunOptions& options) {
         if (do_restart) {
             logger.info("  restart stride: " + std::to_string(restart_stride));
         } else {
-            GF_FORWARD_DEBUG_LOG(logger, "  restart: disabled");
+            SEM_FORWARD_DEBUG_LOG(logger, "  restart: disabled");
         }
 
         // === Main time loop ===
@@ -757,7 +770,7 @@ int run_forward(const RunOptions& options) {
             restart_writer = std::make_unique<RestartWriter>(output_dir, rank, n_local_cell, ngll,
                                                              use_global_dof, part.n_rank_node);
         }
-#ifdef GF_WITH_CUDA
+#ifdef SEM_WITH_CUDA
         cuda_upload_cpml_data(gpu_state, part, n_node);
         cuda_upload_sls_data(gpu_state, part, n_node);
         if (station_recorder) {
@@ -770,69 +783,70 @@ int run_forward(const RunOptions& options) {
                                             use_global_dof ? rank_node_damping : part.pml_damping);
             }
         }
-        GF_CUDA_PROFILE_CREATE(cuda_step_profile, profile);
+        SEM_CUDA_PROFILE_CREATE(cuda_step_profile, profile);
 #endif
-        GF_PROFILE_ACCUMULATE(profile.setup_s, setup_start);
+        SEM_PROFILE_ACCUMULATE(profile.setup_s, setup_start);
         for (int step = start_step; step < cfg.nsteps; ++step) {
             // A zero-length Newmark step assembles acceleration from the initial field.
-            const gf::Real solver_dt = periodic && step == 0 ? 0.0 : cfg.solver_dt;
-#ifdef GF_WITH_CUDA
+            const sem::Real solver_dt = periodic && step == 0 ? 0.0 : cfg.solver_dt;
+#ifdef SEM_WITH_CUDA
             // === GPU-native path (single-GPU, no MPI) ===
             // All state vectors live on device. Only copy for I/O.
             if (gpu_state.use_global_dof) {
                 // ---- CG-SEM global assembly on GPU ----
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 0);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 0);
                 cuda_newmark_predict(gpu_state, solver_dt, beta);
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 1);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 1);
 
                 // Sync predicted displacement at shared interface nodes (multi-rank).
                 // Mirrors CPU CG-SEM step 2: exchange u_tilde, average by share count.
                 // No-op for single-GPU (exchange_patterns empty; exchange_halo is no-op
-                // under GF_NO_MPI).
+                // under SEM_NO_MPI).
                 if (!exchange_patterns.empty()) {
-                    GF_PROFILE_START(stage_start);
-                    cuda_copy_utilde_to_host(gpu_state, displacement_tilde.data());
-                    std::vector<gf::Real> ut_avg(displacement_tilde);
-                    exchange_halo(exchange_patterns, ut_avg, 3);
+                    SEM_PROFILE_START(stage_start);
+                    cuda_copy_predicted_displacement_to_host(gpu_state, displacement_tilde.data());
+                    std::vector<sem::Real> predicted_displacement_avg(displacement_tilde);
+                    exchange_halo(exchange_patterns, predicted_displacement_avg, 3);
                     for (const auto& pat : exchange_patterns) {
                         for (int dof_idx : pat.recv_dof_indices) {
                             int node_id = dof_idx / 3;
                             displacement_tilde[dof_idx] =
-                                ut_avg[dof_idx] / node_share_count[node_id];
+                                predicted_displacement_avg[dof_idx] / node_share_count[node_id];
                         }
                     }
-                    cuda_copy_utilde_from_host(gpu_state, displacement_tilde.data());
-                    GF_PROFILE_ACCUMULATE(profile.displacement_exchange_s, stage_start);
+                    cuda_copy_predicted_displacement_from_host(gpu_state,
+                                                               displacement_tilde.data());
+                    SEM_PROFILE_ACCUMULATE(profile.displacement_exchange_s, stage_start);
                 }
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 2);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 2);
 
                 if (part.has_cpml) {
                     cuda_cpml_update_displ_fields(gpu_state, solver_dt, n_node);
                 }
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 3);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 3);
                 if (part.has_cpml) {
                     cuda_cpml_update_displ_memory(gpu_state, n_node);
                 }
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 4);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 4);
                 if (part.has_cpml) {
                     cuda_cpml_update_strain_memory(gpu_state, ngll, n_node);
                 }
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 5);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 5);
 
                 // Gather predicted displacement → element-local for kernel
                 cuda_gather_predicted(gpu_state);
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 6);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 6);
 
                 cuda_launch_element_residual(gpu_state, ngll, n_local_cell);
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 7);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 7);
                 if (part.has_cpml) {
                     cuda_cpml_accel_contribution(gpu_state, solver_dt, ngll, n_node);
                 } else {
                     cuda_pml_damping(gpu_state);
                 }
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 8);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 8);
                 {
-                    gf::Real stf_val = 0.0;
+                    sem::Real stf_val = 0.0;
                     if (step < static_cast<int>(cfg.stf_t.size())) {
                         stf_val = cfg.stf_values[step];
                     }
@@ -843,33 +857,33 @@ int run_forward(const RunOptions& options) {
                                               cfg.n_src_cell);
                     }
                 }
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 9);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 9);
                 // Scatter element-local → global (atomicAdd at shared nodes)
                 cuda_scatter_to_rank(gpu_state);
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 10);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 10);
 
                 // MPI halo exchange on global residual (multi-rank CG-SEM).
                 // Mirrors CPU CG-SEM step 6: accumulate neighbor contributions at
                 // shared nodes. No-op for single-GPU (exchange_patterns empty).
                 if (!exchange_patterns.empty()) {
-                    GF_PROFILE_START(stage_start);
+                    SEM_PROFILE_START(stage_start);
                     cuda_copy_residual_to_host(gpu_state, residual.data());
                     exchange_halo(exchange_patterns, residual, 3);
                     cuda_copy_residual_from_host(gpu_state, residual.data());
-                    GF_PROFILE_ACCUMULATE(profile.residual_exchange_s, stage_start);
+                    SEM_PROFILE_ACCUMULATE(profile.residual_exchange_s, stage_start);
                 }
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 11);
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 11);
                 cuda_newmark_correct(gpu_state, solver_dt, beta, gamma);
-                GF_CUDA_PROFILE_RECORD(cuda_step_profile, 12);
-                GF_CUDA_PROFILE_ACCUMULATE(cuda_step_profile, profile, !exchange_patterns.empty(),
-                                           !exchange_patterns.empty());
+                SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 12);
+                SEM_CUDA_PROFILE_ACCUMULATE(cuda_step_profile, profile, !exchange_patterns.empty(),
+                                            !exchange_patterns.empty());
             }
 
             // 1. Sample stations BEFORE restart checkpoint so shard stays aligned with restart.
             const double step_time_s =
                 static_cast<double>(step) * static_cast<double>(cfg.solver_dt);
             if (station_recorder && st_cfg.stride > 0 && step % st_cfg.stride == 0) {
-                std::vector<gf::Real> st_disp, st_vel, st_acc, st_strain;
+                std::vector<sem::Real> st_disp, st_vel, st_acc, st_strain;
                 cuda_sample_stations(gpu_state, st_cfg.fields, st_disp, st_vel, st_acc, st_strain);
                 station_recorder->append_sample(step, step_time_s, st_disp, st_vel, st_acc,
                                                 st_strain);
@@ -877,7 +891,7 @@ int run_forward(const RunOptions& options) {
 
             // 2. Write restart (every restart_stride solver steps)
             if (do_restart && step > 0 && step % restart_stride == 0) {
-                GF_PROFILE_START(stage_start);
+                SEM_PROFILE_START(stage_start);
                 cuda_copy_state_to_host(gpu_state, displacement, velocity, acceleration);
                 cuda_copy_cpml_to_host(gpu_state, part);
                 cuda_copy_sls_to_host(gpu_state, part);
@@ -887,13 +901,13 @@ int run_forward(const RunOptions& options) {
                 if (station_recorder) {
                     station_recorder->flush_shard();
                 }
-                GF_PROFILE_ACCUMULATE(profile.restart_io_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.restart_io_s, stage_start);
             }
 
             // 3. Write wavefield snapshot (selective D2H copy + compact gather + strain)
             if (record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0 &&
                 !output_cell_local.empty()) {
-                GF_PROFILE_START(stage_start);
+                SEM_PROFILE_START(stage_start);
                 const bool need_disp = wf_cfg.fields.displacement || wf_cfg.fields.strain;
                 if (need_disp)
                     cuda_copy_displacement_to_host(gpu_state, displacement);
@@ -901,9 +915,9 @@ int run_forward(const RunOptions& options) {
                     cuda_copy_velocity_to_host(gpu_state, velocity);
                 if (wf_cfg.fields.acceleration)
                     cuda_copy_acceleration_to_host(gpu_state, acceleration);
-                GF_PROFILE_ACCUMULATE(profile.snapshot_state_copy_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.snapshot_state_copy_s, stage_start);
 
-                GF_PROFILE_RESTART(stage_start);
+                SEM_PROFILE_RESTART(stage_start);
                 if (need_disp)
                     gather_cells_from_rank(displacement, part.local_cell2rank_node,
                                            output_cell_local, n_node, wavefield_displacement);
@@ -913,23 +927,23 @@ int run_forward(const RunOptions& options) {
                 if (wf_cfg.fields.acceleration)
                     gather_cells_from_rank(acceleration, part.local_cell2rank_node,
                                            output_cell_local, n_node, wavefield_acceleration);
-                GF_PROFILE_ACCUMULATE(profile.snapshot_gather_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.snapshot_gather_s, stage_start);
 
-                std::vector<gf::Real> subset_strain;
+                std::vector<sem::Real> subset_strain;
                 if (wf_cfg.fields.strain) {
-                    GF_PROFILE_RESTART(stage_start);
+                    SEM_PROFILE_RESTART(stage_start);
                     subset_strain = compute_subset_strain(wavefield_displacement.data());
-                    GF_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
+                    SEM_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
                 }
 
-                GF_PROFILE_START(write_start);
+                SEM_PROFILE_START(write_start);
                 record_writer->write_step(
                     step, step_time_s,
                     wf_cfg.fields.displacement ? wavefield_displacement.data() : nullptr,
                     wf_cfg.fields.velocity ? wavefield_velocity.data() : nullptr,
                     wf_cfg.fields.acceleration ? wavefield_acceleration.data() : nullptr,
                     wf_cfg.fields.strain ? subset_strain.data() : nullptr);
-                GF_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
+                SEM_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
             }
 #else
             // --- CPU path ---
@@ -939,17 +953,17 @@ int run_forward(const RunOptions& options) {
                 // 0. C-PML: Save PML_displ_old BEFORE predictor (uses old fields)
                 //    Matches SPECFEM3D update_displ_elastic_PML called before predictor
                 if (part.has_cpml) {
-                    GF_PROFILE_START(stage_start);
+                    SEM_PROFILE_START(stage_start);
                     cpml_save_displ_old(part, displacement, velocity, acceleration, solver_dt,
                                         n_node);
-                    GF_PROFILE_ACCUMULATE(profile.cpml_displacement_state_s, stage_start);
+                    SEM_PROFILE_ACCUMULATE(profile.cpml_displacement_state_s, stage_start);
                 }
 
                 // 1. Newmark predictor (global arrays)
-                GF_PROFILE_START(stage_start);
+                SEM_PROFILE_START(stage_start);
                 newmark_predict(solver_dt, beta, displacement, velocity, acceleration,
                                 displacement_tilde);
-                GF_PROFILE_ACCUMULATE(profile.newmark_predict_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.newmark_predict_s, stage_start);
 
                 // 2. Sync predicted displacement at shared interface nodes.
                 //    Each rank's predictor uses its own (u,v,a) which may differ
@@ -960,51 +974,52 @@ int run_forward(const RunOptions& options) {
                 //    hardcoded 0.5, so nodes shared by 3+ ranks are averaged
                 //    correctly.
                 if (!exchange_patterns.empty()) {
-                    GF_PROFILE_RESTART(stage_start);
-                    std::vector<gf::Real> ut_avg(displacement_tilde);
-                    exchange_halo(exchange_patterns, ut_avg, 3);
+                    SEM_PROFILE_RESTART(stage_start);
+                    std::vector<sem::Real> predicted_displacement_avg(displacement_tilde);
+                    exchange_halo(exchange_patterns, predicted_displacement_avg, 3);
                     for (const auto& pat : exchange_patterns) {
                         for (int dof_idx : pat.recv_dof_indices) {
                             int node_id = dof_idx / 3;
                             displacement_tilde[dof_idx] =
-                                ut_avg[dof_idx] / node_share_count[node_id];
+                                predicted_displacement_avg[dof_idx] / node_share_count[node_id];
                         }
                     }
-                    GF_PROFILE_ACCUMULATE(profile.displacement_exchange_s, stage_start);
+                    SEM_PROFILE_ACCUMULATE(profile.displacement_exchange_s, stage_start);
                 }
 
                 // 3. Gather predicted displacement → element-local for kernel
-                GF_PROFILE_RESTART(stage_start);
+                SEM_PROFILE_RESTART(stage_start);
                 gather_from_rank(displacement_tilde, part.local_cell2rank_node, n_local_cell,
                                  n_node, local_cell_displacement);
-                GF_PROFILE_ACCUMULATE(profile.gather_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.gather_s, stage_start);
 
                 // 3a. C-PML: Save PML_displ_new AFTER predictor (uses predicted fields)
                 if (part.has_cpml) {
-                    GF_PROFILE_RESTART(stage_start);
+                    SEM_PROFILE_RESTART(stage_start);
                     cpml_save_displ_new(part, displacement_tilde, velocity, acceleration,
                                         solver_dt, n_node);
-                    GF_PROFILE_ACCUMULATE(profile.cpml_displacement_state_s, stage_start);
+                    SEM_PROFILE_ACCUMULATE(profile.cpml_displacement_state_s, stage_start);
                 }
 
                 // 3b. C-PML: Update memory variables BEFORE kernel (matches SPECFEM3D
                 //     where rmemory update is inside pml_compute_accel_contribution,
                 //     before the accel contribution is computed)
                 if (part.has_cpml) {
-                    GF_PROFILE_RESTART(stage_start);
+                    SEM_PROFILE_RESTART(stage_start);
                     cpml_update_displ_memory(part, n_node);
-                    GF_PROFILE_ACCUMULATE(profile.cpml_displacement_memory_s, stage_start);
-                    GF_PROFILE_RESTART(stage_start);
-                    cpml_update_strain_memory(part, D_mat.data(), gll_wts.data(), ngll);
-                    GF_PROFILE_ACCUMULATE(profile.cpml_strain_memory_s, stage_start);
+                    SEM_PROFILE_ACCUMULATE(profile.cpml_displacement_memory_s, stage_start);
+                    SEM_PROFILE_RESTART(stage_start);
+                    cpml_update_strain_memory(part, derivative_matrix.data(), gll_wts.data(),
+                                              ngll);
+                    SEM_PROFILE_ACCUMULATE(profile.cpml_strain_memory_s, stage_start);
                 }
 
                 // 3. Zero element-local residual, compute element kernel
-                GF_PROFILE_RESTART(stage_start);
+                SEM_PROFILE_RESTART(stage_start);
                 std::fill(local_cell_residual.begin(), local_cell_residual.end(), 0.0);
                 compute_element_residual(
                     n_local_cell, part.dxi_dx.data(), part.jacobian.data(), part.lambda_.data(),
-                    part.mu_.data(), D_mat.data(), gll_wts.data(), ngll,
+                    part.mu_.data(), derivative_matrix.data(), gll_wts.data(), ngll,
                     local_cell_displacement.data(), local_cell_residual.data(),
                     part.pml_region.empty() ? nullptr : part.pml_region.data(),
                     part.pml_coef_strain.empty() ? nullptr : part.pml_coef_strain.data(),
@@ -1015,10 +1030,10 @@ int run_forward(const RunOptions& options) {
                     part.has_attenuation ? part.sls_forcing_mu.data() : nullptr,
                     part.has_attenuation ? part.sls_forcing_kappa.data() : nullptr,
                     part.has_attenuation);
-                GF_PROFILE_ACCUMULATE(profile.element_residual_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.element_residual_s, stage_start);
 
                 // 4. PML damping / C-PML accel contribution
-                GF_PROFILE_RESTART(stage_start);
+                SEM_PROFILE_RESTART(stage_start);
                 if (part.has_cpml) {
                     // C-PML: Add acceleration correction to element-local residual
                     // Uses PREDICTED displacement (displacement_tilde) and velocity
@@ -1028,7 +1043,7 @@ int run_forward(const RunOptions& options) {
                 } else {
                     // Legacy: linear-ramp velocity damping (backward compat)
                     for (int node_id = 0; node_id < part.n_rank_node; ++node_id) {
-                        gf::Real d = rank_node_damping[node_id];
+                        sem::Real d = rank_node_damping[node_id];
                         if (d > 0.0) {
                             int base = node_id * 3;
                             velocity[base + 0] -= d * velocity[base + 0];
@@ -1037,17 +1052,17 @@ int run_forward(const RunOptions& options) {
                         }
                     }
                 }
-                GF_PROFILE_ACCUMULATE(profile.cpml_acceleration_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.cpml_acceleration_s, stage_start);
 
                 // 5. Source injection into element-local residual
-                GF_PROFILE_RESTART(stage_start);
+                SEM_PROFILE_RESTART(stage_start);
                 {
-                    gf::Real stf_val = 0.0;
+                    sem::Real stf_val = 0.0;
                     if (step < static_cast<int>(cfg.stf_t.size())) {
                         stf_val = cfg.stf_values[step];
                     }
                     if (stf_val != 0.0) {
-                        const gf::Real force_components[3] = {
+                        const sem::Real force_components[3] = {
                             stf_val * cfg.source_force_vector[0],
                             stf_val * cfg.source_force_vector[1],
                             stf_val * cfg.source_force_vector[2]};
@@ -1058,7 +1073,7 @@ int run_forward(const RunOptions& options) {
                             int weight_off = si * n_node;
                             int dof_base_elem = elem_idx * n_node * 3;
                             for (int n = 0; n < n_node; ++n) {
-                                gf::Real w = cfg.src_weights[weight_off + n];
+                                sem::Real w = cfg.src_weights[weight_off + n];
                                 if (w == 0.0)
                                     continue;
                                 for (int d = 0; d < 3; ++d) {
@@ -1071,24 +1086,24 @@ int run_forward(const RunOptions& options) {
                         }
                     }
                 }
-                GF_PROFILE_ACCUMULATE(profile.source_injection_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.source_injection_s, stage_start);
 
                 // 6. Scatter element-local → global (accumulates at shared nodes)
-                GF_PROFILE_RESTART(stage_start);
+                SEM_PROFILE_RESTART(stage_start);
                 scatter_to_rank(local_cell_residual, part.local_cell2rank_node, n_local_cell,
                                 n_node, residual);
-                GF_PROFILE_ACCUMULATE(profile.scatter_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.scatter_s, stage_start);
 
                 // 6. MPI halo exchange on global residual
-                GF_PROFILE_RESTART(stage_start);
+                SEM_PROFILE_RESTART(stage_start);
                 exchange_halo(exchange_patterns, residual, 3);
-                GF_PROFILE_ACCUMULATE(profile.residual_exchange_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.residual_exchange_s, stage_start);
 
                 // 7. Newmark corrector (global arrays, global mass)
-                GF_PROFILE_RESTART(stage_start);
+                SEM_PROFILE_RESTART(stage_start);
                 newmark_correct(solver_dt, beta, gamma, rank_node_mass, displacement, velocity,
                                 acceleration, residual);
-                GF_PROFILE_ACCUMULATE(profile.newmark_correct_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.newmark_correct_s, stage_start);
 
                 // 8. C-PML memory updates moved to step 3b (before kernel)
             }
@@ -1103,20 +1118,20 @@ int run_forward(const RunOptions& options) {
 
             // 2. Write restart (every restart_stride solver steps)
             if (do_restart && step > 0 && step % restart_stride == 0) {
-                GF_PROFILE_START(stage_start);
+                SEM_PROFILE_START(stage_start);
                 restart_writer->write(step, step_time_s, displacement, velocity, acceleration,
                                       use_global_dof ? rank_node_damping : part.pml_damping,
                                       &part);
                 if (station_recorder) {
                     station_recorder->flush_shard();
                 }
-                GF_PROFILE_ACCUMULATE(profile.restart_io_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.restart_io_s, stage_start);
             }
 
             // 3. Write wavefield snapshot (compact gather + strain only on enabled fields)
             if (record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0 &&
                 !output_cell_local.empty()) {
-                GF_PROFILE_START(stage_start);
+                SEM_PROFILE_START(stage_start);
                 const bool need_disp = wf_cfg.fields.displacement || wf_cfg.fields.strain;
                 if (need_disp)
                     gather_cells_from_rank(displacement, part.local_cell2rank_node,
@@ -1127,23 +1142,23 @@ int run_forward(const RunOptions& options) {
                 if (wf_cfg.fields.acceleration)
                     gather_cells_from_rank(acceleration, part.local_cell2rank_node,
                                            output_cell_local, n_node, wavefield_acceleration);
-                GF_PROFILE_ACCUMULATE(profile.snapshot_gather_s, stage_start);
+                SEM_PROFILE_ACCUMULATE(profile.snapshot_gather_s, stage_start);
 
-                std::vector<gf::Real> subset_strain;
+                std::vector<sem::Real> subset_strain;
                 if (wf_cfg.fields.strain) {
-                    GF_PROFILE_RESTART(stage_start);
+                    SEM_PROFILE_RESTART(stage_start);
                     subset_strain = compute_subset_strain(wavefield_displacement.data());
-                    GF_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
+                    SEM_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
                 }
 
-                GF_PROFILE_START(write_start);
+                SEM_PROFILE_START(write_start);
                 record_writer->write_step(
                     step, step_time_s,
                     wf_cfg.fields.displacement ? wavefield_displacement.data() : nullptr,
                     wf_cfg.fields.velocity ? wavefield_velocity.data() : nullptr,
                     wf_cfg.fields.acceleration ? wavefield_acceleration.data() : nullptr,
                     wf_cfg.fields.strain ? subset_strain.data() : nullptr);
-                GF_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
+                SEM_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
             }
 #endif
 
@@ -1177,8 +1192,8 @@ int run_forward(const RunOptions& options) {
 
         logger.progress_done();
 
-        GF_PROFILE_START(close_start);
-#ifdef GF_WITH_CUDA
+        SEM_PROFILE_START(close_start);
+#ifdef SEM_WITH_CUDA
         cuda_free_state(gpu_state);
 #endif
 
@@ -1187,7 +1202,7 @@ int run_forward(const RunOptions& options) {
             if (eff_nprocs == 1) {
                 station_recorder->write_final_single_rank();
             }
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
             else {
                 station_recorder->flush_shard();
                 MPI_Barrier(MPI_COMM_WORLD);
@@ -1204,7 +1219,7 @@ int run_forward(const RunOptions& options) {
         if (restart_writer) {
             restart_writer->close();
         }
-        GF_PROFILE_ACCUMULATE(profile.output_close_s, close_start);
+        SEM_PROFILE_ACCUMULATE(profile.output_close_s, close_start);
 
         auto t_end = std::chrono::steady_clock::now();
         double total_elapsed = std::chrono::duration<double>(t_end - t_start).count();
@@ -1220,18 +1235,18 @@ int run_forward(const RunOptions& options) {
 }
 
 int run_cli(int argc, char** argv, const char* solver_name) {
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
     MPI_Init(&argc, &argv);
 #endif
     int rank = 0;
     int nprocs = 1;
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
 #endif
 
     int effective_nprocs_pass = 0;
-#ifdef GF_WITH_CUDA
+#ifdef SEM_WITH_CUDA
     {
         int n_devices = 0;
         cudaError_t cerr = cudaGetDeviceCount(&n_devices);
@@ -1241,13 +1256,13 @@ int run_cli(int argc, char** argv, const char* solver_name) {
         if (n_devices == 0) {
             if (rank == 0)
                 std::cerr << "Error: no CUDA-capable GPU found.\n";
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
             MPI_Finalize();
 #endif
             return 1;
         }
 
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
         MPI_Comm shm_comm;
         MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &shm_comm);
         int shm_size = 0;
@@ -1310,7 +1325,7 @@ int run_cli(int argc, char** argv, const char* solver_name) {
                     std::cerr << "Error: --direction has been removed; configure "
                                  "source_force_vector in config.py / config.h5 instead.\n";
                 }
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
                 MPI_Finalize();
 #endif
                 return 1;
@@ -1324,7 +1339,7 @@ int run_cli(int argc, char** argv, const char* solver_name) {
                               << "    --partitions-dir partitions\n"
                               << "    --output-dir     output\n";
                 }
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
                 MPI_Finalize();
 #endif
                 return 0;
@@ -1335,7 +1350,7 @@ int run_cli(int argc, char** argv, const char* solver_name) {
                               << " [--config PATH] [--partitions-dir DIR] [--output-dir DIR]"
                                  " [--resume]\n";
                 }
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
                 MPI_Finalize();
 #endif
                 return 1;
@@ -1353,18 +1368,18 @@ int run_cli(int argc, char** argv, const char* solver_name) {
 
         int result = run_forward(options);
 
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
         MPI_Finalize();
 #endif
         return result;
 
     } catch (const std::exception& ex) {
         std::cerr << "[Rank " << rank << "] Fatal error: " << ex.what() << std::endl;
-#ifndef GF_NO_MPI
+#ifndef SEM_NO_MPI
         MPI_Finalize();
 #endif
         return 1;
     }
 }
 
-}  // namespace gf
+}  // namespace sem

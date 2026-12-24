@@ -11,9 +11,9 @@
 #include <limits>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 namespace {
 
 using Vec3 = Eigen::Vector3d;
@@ -293,4 +293,4 @@ SourceResult locate_source(const Config& cfg, const double* gll_coords_flat, int
     return result;
 }
 
-}  // namespace gf
+}  // namespace sem

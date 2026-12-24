@@ -1,14 +1,14 @@
 /// config_user_fullspace20.cpp — meshsize study case fullspace20
 ///
-/// Build: cmake -B build -DGF_USER_CONFIG=examples/fullspace20/config_user_fullspace.cpp
+/// Build: cmake -B build -DSEM_USER_CONFIG=examples/fullspace20/config_user_fullspace.cpp
 /// (examples/meshsize/fullspace20/config_user_fullspace.cpp via CASE_DIR)
 
 #include <cmath>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 
 Config get_config() {
     Config c;
@@ -83,4 +83,4 @@ void evaluate_density(std::size_t n, const double* /*x*/, const double* /*y*/, c
         result[i] = 2700.0;
 }
 
-}  // namespace gf
+}  // namespace sem

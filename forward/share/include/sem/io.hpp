@@ -6,9 +6,9 @@
 #include <string>
 #include <vector>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 /// Read partition_{r}.h5 for this MPI rank.
 ///
@@ -54,7 +54,7 @@ RankData read_partition_range(const std::string& partition_dir, int effective_ra
 ConfigData read_config(const std::string& path);
 
 /// Helper: read a double-precision dataset from an open HDF5 file.
-std::vector<gf::Real> read_dataset_double(hid_t file_id, const std::string& name);
+std::vector<sem::Real> read_dataset_double(hid_t file_id, const std::string& name);
 
 /// Helper: read an int64_t dataset from an open HDF5 file.
 std::vector<int64_t> read_dataset_int64(hid_t file_id, const std::string& name);
@@ -65,4 +65,4 @@ std::vector<int32_t> read_dataset_int32(hid_t file_id, const std::string& name);
 // Read int64 dataset, return as std::vector<int> (narrowing conversion).
 std::vector<int> read_dataset_int(hid_t file_id, const std::string& name);
 
-}  // namespace gf
+}  // namespace sem

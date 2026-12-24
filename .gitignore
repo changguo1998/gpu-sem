@@ -14,7 +14,7 @@ tmp/
 *.pyfk-venv/
 
 # Compiled C++ binaries
-preprocess/cpp/gf_preprocess
+preprocess/cpp/sem_preprocess
 *.o
 *_nothread
 bin/
@@ -26,14 +26,12 @@ wavefields/
 restart/
 
 # Example regeneratable artifacts (from running run.sh)
-examples/*/greenfun/
 examples/*/partitions/
 examples/*/model.h5
 examples/*/vtk/
 examples/*/record_*.h5
 examples/*/output_*.h5
 examples/*/config.h5
-examples/*/*/greenfun/
 examples/*/*/partitions/
 examples/*/*/model.h5
 examples/*/*/vtk/
@@ -41,9 +39,6 @@ examples/*/*/record_*.h5
 examples/*/*/output_*.h5
 examples/*/*/config.h5
 examples/halfspace-50x50x25/depth_sweep/
-
-# Rebuildable greenfun cache
-_greenfun_index.h5
 
 # Local agent/runtime artifacts
 /.hypa/

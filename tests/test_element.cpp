@@ -5,11 +5,11 @@
 #include <cmath>
 #include <vector>
 
-#include "gf/element.hpp"
-#include "gf/gll.hpp"
-#include "gf/types.hpp"
+#include "sem/element.hpp"
+#include "sem/gll.hpp"
+#include "sem/types.hpp"
 
-using namespace gf;
+using namespace sem;
 using Catch::Matchers::WithinAbs;
 
 // Helper: build element arrays for a unit cube [0,1]^3 at polynomial order N
@@ -17,17 +17,17 @@ using Catch::Matchers::WithinAbs;
 struct UnitCubeElement {
     int ngll;
     int n_node;
-    std::vector<gf::Real> coords;
-    std::vector<gf::Real> dxi_dx;
-    std::vector<gf::Real> jacobian;
-    std::vector<gf::Real> vp;
-    std::vector<gf::Real> vs;
-    std::vector<gf::Real> density;
-    std::vector<gf::Real> lambda_;
-    std::vector<gf::Real> mu_;
-    std::vector<gf::Real> D;      // 1D derivative matrix
-    std::vector<gf::Real> w;      // 1D GLL weights
-    std::vector<gf::Real> nodes;  // 1D GLL nodes
+    std::vector<sem::Real> coords;
+    std::vector<sem::Real> dxi_dx;
+    std::vector<sem::Real> jacobian;
+    std::vector<sem::Real> vp;
+    std::vector<sem::Real> vs;
+    std::vector<sem::Real> density;
+    std::vector<sem::Real> lambda_;
+    std::vector<sem::Real> mu_;
+    std::vector<sem::Real> D;      // 1D derivative matrix
+    std::vector<sem::Real> w;      // 1D GLL weights
+    std::vector<sem::Real> nodes;  // 1D GLL nodes
 
     UnitCubeElement(int N) : ngll(N + 1), n_node((N + 1) * (N + 1) * (N + 1)) {
         nodes = gll_nodes(N);
@@ -81,14 +81,14 @@ TEST_CASE("Rigid-body translation gives zero residual", "[element]") {
     UnitCubeElement elem(N);
 
     // Uniform translation u = (1, 2, 3)
-    std::vector<gf::Real> u(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> u(elem.n_node * 3, 0.0);
     for (int i = 0; i < elem.n_node; ++i) {
         u[i * 3 + 0] = 1.0;
         u[i * 3 + 1] = 2.0;
         u[i * 3 + 2] = 3.0;
     }
 
-    std::vector<gf::Real> r(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> r(elem.n_node * 3, 0.0);
 
     compute_element_residual(1 /* n_elem */, elem.dxi_dx.data(), elem.jacobian.data(),
                              elem.lambda_.data(), elem.mu_.data(), elem.D.data(), elem.w.data(),
@@ -106,7 +106,7 @@ TEST_CASE("Rigid-body rotation gives near-zero residual", "[element]") {
 
     // Small rotation about z-axis: u_x = -theta*y, u_y = theta*x, u_z = 0
     double theta = 1e-6;
-    std::vector<gf::Real> u(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> u(elem.n_node * 3, 0.0);
     for (int i = 0; i < elem.n_node; ++i) {
         double x = elem.coords[i * 3 + 0];
         double y = elem.coords[i * 3 + 1];
@@ -114,17 +114,17 @@ TEST_CASE("Rigid-body rotation gives near-zero residual", "[element]") {
         u[i * 3 + 1] = theta * x;
     }
 
-    std::vector<gf::Real> r(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> r(elem.n_node * 3, 0.0);
     compute_element_residual(1 /* n_elem */, elem.dxi_dx.data(), elem.jacobian.data(),
                              elem.lambda_.data(), elem.mu_.data(), elem.D.data(), elem.w.data(),
                              elem.ngll, u.data(), r.data());
 
     // Residual should be near zero for rigid rotation (only antisymmetric strain gradient)
     for (size_t i = 0; i < r.size(); ++i) {
-        REQUIRE_THAT(
-            r[i], WithinAbs(0.0, gf::single_precision ? 8 * std::numeric_limits<float>::epsilon() *
-                                                            elem.mu_[0] * theta
-                                                      : 1e-6));
+        REQUIRE_THAT(r[i], WithinAbs(0.0, sem::single_precision
+                                              ? 8 * std::numeric_limits<float>::epsilon() *
+                                                    elem.mu_[0] * theta
+                                              : 1e-6));
     }
 }
 
@@ -134,13 +134,13 @@ TEST_CASE("Uniform uniaxial strain produces correct residual", "[element]") {
 
     // Apply ε_xx = 0.001 -> u_x = ε*x, u_y = 0, u_z = 0
     double eps = 0.001;
-    std::vector<gf::Real> u(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> u(elem.n_node * 3, 0.0);
     for (int i = 0; i < elem.n_node; ++i) {
         double x = elem.coords[i * 3 + 0];
         u[i * 3 + 0] = eps * x;
     }
 
-    std::vector<gf::Real> r(elem.n_node * 3, 0.0);
+    std::vector<sem::Real> r(elem.n_node * 3, 0.0);
     compute_element_residual(1 /* n_elem */, elem.dxi_dx.data(), elem.jacobian.data(),
                              elem.lambda_.data(), elem.mu_.data(), elem.D.data(), elem.w.data(),
                              elem.ngll, u.data(), r.data());
@@ -156,8 +156,8 @@ TEST_CASE("Uniform uniaxial strain produces correct residual", "[element]") {
     for (int i = 0; i < elem.n_node; ++i) {
         sum_rx += r[i * 3 + 0];
     }
-    REQUIRE_THAT(
-        sum_rx, WithinAbs(0.0, gf::single_precision ? 8 * std::numeric_limits<float>::epsilon() *
-                                                          (elem.lambda_[0] + 2 * elem.mu_[0]) * eps
-                                                    : 1e-8));
+    REQUIRE_THAT(sum_rx, WithinAbs(0.0, sem::single_precision
+                                            ? 8 * std::numeric_limits<float>::epsilon() *
+                                                  (elem.lambda_[0] + 2 * elem.mu_[0]) * eps
+                                            : 1e-8));
 }

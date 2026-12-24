@@ -7,7 +7,7 @@ url = "https://mirrors.cernet.edu.cn/pypi/web/simple"
 default = true
 
 [project]
-name = "gf-preprocess"
+name = "gpu-sem-preprocess"
 version = "0.1.0"
 description = "SEM preprocessor — GLL geometry, 3D model interpolation, partition"
 requires-python = ">=3.10"

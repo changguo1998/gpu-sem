@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _resolve_bin_dir() -> Path:
-    configured = os.environ.get("GF_BIN_DIR")
+    configured = os.environ.get("SEM_BIN_DIR")
     if configured:
         return Path(configured)
     debug_dir = PROJECT_ROOT / "bin-debug"
@@ -56,7 +56,7 @@ def _run_preprocess(case_dir: Path, config_text: str, nx: int, ny: int, nz: int,
 
 def _run_solver(case_dir: Path, backend: str = "mpi", n_ranks: int = 2):
     bin_dir = _resolve_bin_dir()
-    solver = bin_dir / f"gf_solver_elastic_{backend}"
+    solver = bin_dir / f"sem_solver_elastic_{backend}"
     if not solver.is_file():
         pytest.skip(f"solver not built: {solver}")
     if backend == "cuda" and not _cuda_gpu_available():
@@ -272,7 +272,7 @@ def test_interface_station_strain_jump_and_cpu_cuda_consistency(tmp_path: Path) 
         cpu_strain = strain
 
     bin_dir = _resolve_bin_dir()
-    if (bin_dir / "gf_solver_elastic_cuda").is_file() and _cuda_gpu_available():
+    if (bin_dir / "sem_solver_elastic_cuda").is_file() and _cuda_gpu_available():
         cuda_dir = tmp_path / "cuda"
         _run_preprocess(cuda_dir, cfg_text, 4, 4, 4, (4000.0, 4000.0, 4000.0))
         _run_solver(cuda_dir, backend="cuda", n_ranks=1)

@@ -1,7 +1,7 @@
-// forward/share/include/gf/logger.hpp
+// forward/share/include/sem/logger.hpp
 //
 // Simple timestamped file logger for forward solver.
-// Writes to log/forward_{direction}_{rank}.log, also echoes to stdout (rank 0).
+// Writes to log/forward_{rank}.log, also echoes to stdout (rank 0).
 
 #pragma once
 
@@ -15,12 +15,12 @@
 #include <sstream>
 #include <string>
 
-namespace gf {
+namespace sem {
 
-#if defined(GF_ENABLE_DIAGNOSTICS) || defined(DEBUG)
-#define GF_FORWARD_DEBUG_LOG(logger, message) (logger).debug(message)
+#if defined(SEM_ENABLE_DIAGNOSTICS) || defined(DEBUG)
+#define SEM_FORWARD_DEBUG_LOG(logger, message) (logger).debug(message)
 #else
-#define GF_FORWARD_DEBUG_LOG(logger, message) ((void)0)
+#define SEM_FORWARD_DEBUG_LOG(logger, message) ((void)0)
 #endif
 
 class Logger {
@@ -43,12 +43,12 @@ public:
     void info(const std::string& msg) {
         write("INFO", msg);
         if (rank_ == 0) {
-            std::cout << "gf_solver: " << msg << std::endl;
+            std::cout << "sem_solver: " << msg << std::endl;
         }
     }
 
     /// Log a debug-level message (rank 0 only).
-#if defined(GF_ENABLE_DIAGNOSTICS) || defined(DEBUG)
+#if defined(SEM_ENABLE_DIAGNOSTICS) || defined(DEBUG)
     void debug(const std::string& msg) { write("DEBUG", msg); }
 #endif
 
@@ -148,4 +148,4 @@ private:
     }
 };
 
-}  // namespace gf
+}  // namespace sem

@@ -4,9 +4,9 @@
 #include <string>
 #include <vector>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 /// MPI-free per-rank station recorder with atomic shard persistence,
 /// resume truncation, and rank-0 merging into <output_dir>/stations.h5.
@@ -18,15 +18,15 @@ public:
 
     /// Sample enabled fields on CPU directly from global rank-node state vectors.
     void sample_cpu(int step, double time_s, const RankData& part,
-                    const std::vector<gf::Real>& displacement,
-                    const std::vector<gf::Real>& velocity,
-                    const std::vector<gf::Real>& acceleration);
+                    const std::vector<sem::Real>& displacement,
+                    const std::vector<sem::Real>& velocity,
+                    const std::vector<sem::Real>& acceleration);
 
     /// Append one precomputed sample (e.g. from GPU-native station kernels).
-    void append_sample(int step, double time_s, const std::vector<gf::Real>& displacement_sample,
-                       const std::vector<gf::Real>& velocity_sample,
-                       const std::vector<gf::Real>& acceleration_sample,
-                       const std::vector<gf::Real>& strain_sample);
+    void append_sample(int step, double time_s, const std::vector<sem::Real>& displacement_sample,
+                       const std::vector<sem::Real>& velocity_sample,
+                       const std::vector<sem::Real>& acceleration_sample,
+                       const std::vector<sem::Real>& strain_sample);
 
     /// Atomically flush this rank's samples to <output_dir>/.stations_rank_{rank}.h5.
     void flush_shard() const;
@@ -45,11 +45,11 @@ public:
     int local_strain_count() const { return static_cast<int>(local_strain_entry_indices_.size()); }
     int n_node() const { return n_node_; }
     const std::vector<int32_t>& local_continuous_cells() const { return local_continuous_cells_; }
-    const std::vector<gf::Real>& local_continuous_weights() const {
+    const std::vector<sem::Real>& local_continuous_weights() const {
         return local_continuous_weights_;
     }
     const std::vector<int32_t>& local_strain_cells() const { return local_strain_cells_; }
-    const std::vector<gf::Real>& local_strain_grad_weights() const {
+    const std::vector<sem::Real>& local_strain_grad_weights() const {
         return local_strain_grad_weights_;
     }
     const StationOutputSettings& settings() const { return settings_; }
@@ -74,13 +74,13 @@ private:
     bool use_float32_;
 
     // Local ownership bindings (subset of global station/strain entries)
-    std::vector<int32_t> local_station_indices_;      // [n_local_cont]
-    std::vector<int32_t> local_continuous_cells_;     // [n_local_cont] local cell idx
-    std::vector<gf::Real> local_continuous_weights_;  // [n_local_cont * n_node]
+    std::vector<int32_t> local_station_indices_;       // [n_local_cont]
+    std::vector<int32_t> local_continuous_cells_;      // [n_local_cont] local cell idx
+    std::vector<sem::Real> local_continuous_weights_;  // [n_local_cont * n_node]
 
-    std::vector<int32_t> local_strain_entry_indices_;  // [n_local_strain]
-    std::vector<int32_t> local_strain_cells_;          // [n_local_strain] local cell idx
-    std::vector<gf::Real> local_strain_grad_weights_;  // [n_local_strain * n_node * 3]
+    std::vector<int32_t> local_strain_entry_indices_;   // [n_local_strain]
+    std::vector<int32_t> local_strain_cells_;           // [n_local_strain] local cell idx
+    std::vector<sem::Real> local_strain_grad_weights_;  // [n_local_strain * n_node * 3]
 
     // Accumulated time-series buffers (stored in double to preserve full precision on merge)
     std::vector<int32_t> steps_;
@@ -91,4 +91,4 @@ private:
     std::vector<double> strain_samples_;  // [n_samples * n_local_strain * 6]
 };
 
-}  // namespace gf
+}  // namespace sem

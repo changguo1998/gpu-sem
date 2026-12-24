@@ -1,13 +1,13 @@
 /// config_user_layer.cpp — layer example user config for static linking
 ///
-/// Build: cmake -B build -DGF_USER_CONFIG=preprocess/cpp/config_user_layer.cpp
+/// Build: cmake -B build -DSEM_USER_CONFIG=preprocess/cpp/config_user_layer.cpp
 
 #include <cmath>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 
 /// Return the simulation configuration for this example.
 Config get_config() {
@@ -92,4 +92,4 @@ void evaluate_density(std::size_t n, const double* /*x*/, const double* /*y*/, c
         result[i] = (z[i] <= k_interface_z_m + 1.0e-6) ? 2200.0 : 2700.0;
 }
 
-}  // namespace gf
+}  // namespace sem

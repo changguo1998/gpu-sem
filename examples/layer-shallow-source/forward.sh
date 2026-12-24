@@ -22,39 +22,39 @@ source "${SCRIPT_DIR}/preprocess.sh"
 # With Q→∞ (elastic limit — the config default) the visco solver output
 # is bit-identical to elastic, so any solver below is valid.
 #
-#   gf_solver_viscoelastic_*   SLS viscoelastic solver (recommended)
-#   gf_solver_elastic_*        elastic solver (tolerates Q→∞ tau fields)
+#   sem_solver_viscoelastic_*   SLS viscoelastic solver (recommended)
+#   sem_solver_elastic_*        elastic solver (tolerates Q→∞ tau fields)
 #   *_mpi           CPU OpenMPI (ranks from config.py:n_ranks)
 #   *_cuda          CUDA single-GPU, no MPI
 #   *_mpi_cuda      CUDA + MPI (multi-GPU cluster)
 #
-PROJECT_BIN="${PROJECT_BIN:-${GF_BIN_DIR:-${PROJECT_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}/bin}}"
-MEMLIMIT="$(cd "${SCRIPT_DIR}/../.." && pwd)/scripts/with_mem_limit.sh"  # host RAM cap (GF_MEM_LIMIT_GB, 0=off)
+PROJECT_BIN="${PROJECT_BIN:-${SEM_BIN_DIR:-${PROJECT_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}/bin}}"
+MEMLIMIT="$(cd "${SCRIPT_DIR}/../.." && pwd)/scripts/with_mem_limit.sh"  # host RAM cap (SEM_MEM_LIMIT_GB, 0=off)
 
 # (A) VISCOELASTIC — CPU + MPI (default, Q→∞ elastic limit)
-SOLVER="${PROJECT_BIN}/gf_solver_viscoelastic_mpi"
+SOLVER="${PROJECT_BIN}/sem_solver_viscoelastic_mpi"
 
 # (B) VISCOELASTIC — CUDA single GPU (no MPI)
-# SOLVER="${PROJECT_BIN}/gf_solver_viscoelastic_cuda"
+# SOLVER="${PROJECT_BIN}/sem_solver_viscoelastic_cuda"
 
 # (C) VISCOELASTIC — CUDA + MPI (multi-GPU cluster)
-# SOLVER="${PROJECT_BIN}/gf_solver_viscoelastic_mpi_cuda"
+# SOLVER="${PROJECT_BIN}/sem_solver_viscoelastic_mpi_cuda"
 
 # (D) ELASTIC — CPU + MPI
-# SOLVER="${PROJECT_BIN}/gf_solver_elastic_mpi"
+# SOLVER="${PROJECT_BIN}/sem_solver_elastic_mpi"
 
 # (E) ELASTIC — CUDA single GPU (no MPI)
-# SOLVER="${PROJECT_BIN}/gf_solver_elastic_cuda"
+# SOLVER="${PROJECT_BIN}/sem_solver_elastic_cuda"
 
 # (F) ELASTIC — CUDA + MPI (multi-GPU cluster)
-# SOLVER="${PROJECT_BIN}/gf_solver_elastic_mpi_cuda"
+# SOLVER="${PROJECT_BIN}/sem_solver_elastic_mpi_cuda"
 
 # (G) Custom rank count (overrides config.py:n_ranks)
-# SOLVER="${PROJECT_BIN}/gf_solver_viscoelastic_mpi"
+# SOLVER="${PROJECT_BIN}/sem_solver_viscoelastic_mpi"
 # MPIRUN="mpirun -n 4"
 
 # (H) Custom path / build variant
-# SOLVER="${PROJECT_DIR}/build/forward/viscoelastic/gf_solver_viscoelastic_mpi"
+# SOLVER="${PROJECT_DIR}/build/forward/viscoelastic/sem_solver_viscoelastic_mpi"
 # ──────────────────────────────────────────────────────
 
 # ── Forward solver (single 3D force vector run) ───
@@ -74,12 +74,12 @@ fi
 
 echo ""
 echo "--- wavefield2vtk ---"
-GF_WVTK="${PROJECT_BIN}/gf_wavefield2vtk"
-if [ -x "${GF_WVTK}" ]; then
+SEM_WVTK="${PROJECT_BIN}/sem_wavefield2vtk"
+if [ -x "${SEM_WVTK}" ]; then
 	LAST_STEP=$(ls output/record_*_*.h5 2>/dev/null | sed -E 's/.*record_[0-9]+_([0-9]+)\.h5/\1/' | sort -n | tail -n 1)
 	if [ -n "${LAST_STEP}" ]; then
-		echo "  C++ gf_wavefield2vtk (step=${LAST_STEP})"
-		"${GF_WVTK}" --model model.h5 --input-dir output --vtk-dir vtk --step "${LAST_STEP}"
+		echo "  C++ sem_wavefield2vtk (step=${LAST_STEP})"
+		"${SEM_WVTK}" --model model.h5 --input-dir output --vtk-dir vtk --step "${LAST_STEP}"
 	fi
 fi
 cd "${SCRIPT_DIR}"

@@ -10,7 +10,7 @@
 
 void gll_quadrature(int order, std::vector<double>& points, std::vector<double>& weights);
 
-namespace gf::sampling {
+namespace sem::sampling {
 using Point = std::array<double, 3>;
 using Weights = std::array<double, 8>;
 using Evaluate = void (*)(std::size_t, const double*, const double*, const double*, double*);
@@ -170,4 +170,4 @@ inline std::size_t correct_faces(const std::vector<double>& coordinates,
                      "Warning: retained original values for unresolved material samples\n");
     return corrected;
 }
-}  // namespace gf::sampling
+}  // namespace sem::sampling

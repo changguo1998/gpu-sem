@@ -5,7 +5,7 @@
  * Computes λ, μ, solver timestep, nsteps, and pre-flight statistics.
  *
  * Usage:
- *   gf_preprocess stage2 <model.h5>
+ *   sem_preprocess stage2 <model.h5>
  *
  * Reads from model.h5:
  *   /topology/                     — n_cell, connectivity
@@ -175,7 +175,7 @@ static void write_4d_double(hid_t loc, const char* name, hsize_t n_cell, hsize_t
 
 int stage2_main(int argc, char** argv) {
     if (argc < 2) {
-        fprintf(stderr, "Usage: gf_preprocess_stage2 <model.h5>\n");
+        fprintf(stderr, "Usage: sem_preprocess stage2 <model.h5>\n");
         return 1;
     }
     const char* model_path = argv[1];
@@ -491,7 +491,7 @@ int stage2_main(int argc, char** argv) {
     printf("STAT_N_RANKS=%lld\n", (long long)n_ranks);
     fflush(stdout);
 
-    GF_PREPROCESS_DEBUG_LOG("Stage2 done: λ/μ, solver_dt=%.6e, nsteps=%lld, nsnapshots=%lld\n",
-                            solver_dt, (long long)nsteps, (long long)n_snapshots);
+    SEM_PREPROCESS_DEBUG_LOG("Stage2 done: λ/μ, solver_dt=%.6e, nsteps=%lld, nsnapshots=%lld\n",
+                             solver_dt, (long long)nsteps, (long long)n_snapshots);
     return 0;
 }

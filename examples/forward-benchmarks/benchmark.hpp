@@ -2,9 +2,9 @@
 
 #include <cmath>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf::benchmark {
+namespace sem::benchmark {
 
 struct Material {
     double vp_m_s, vs_m_s, density_kg_m3;
@@ -67,4 +67,4 @@ constexpr Material layered_material(double depth_m) {
     return depth_m <= interface_depth_m ? Material{4000, 2000, 2600} : Material{6000, 3464, 2700};
 }
 
-}  // namespace gf::benchmark
+}  // namespace sem::benchmark

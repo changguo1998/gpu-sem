@@ -2,7 +2,7 @@
 
 #include "material_sampling.hpp"
 
-using namespace gf::sampling;
+using namespace sem::sampling;
 
 template <int field>
 void evaluate(std::size_t count, const double* x, const double* y, const double* z,

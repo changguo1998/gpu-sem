@@ -32,7 +32,7 @@ pml_thickness = {"xmin": 5, "xmax": 5, "ymin": 5, "ymax": 5, "zmin": 0, "zmax": 
 
 source_x_m = 18500.0
 source_y_m = 25500.0
-source_depth_m = float(os.environ.get("GF_SOURCE_DEPTH_M", "100.0"))
+source_depth_m = float(os.environ.get("SEM_SOURCE_DEPTH_M", "100.0"))
 source_z_m = None if source_depth_m < 0.0 else source_depth_m
 source_force_vector = [0.0, 0.0, 1.0]
 

@@ -1,7 +1,7 @@
 #pragma once
 
 // Include in exactly one case translation unit after defining benchmark::material.
-namespace gf {
+namespace sem {
 
 double stf_func(double time_s) {
     constexpr double pi = 3.141592653589793;
@@ -37,4 +37,4 @@ void evaluate_density(std::size_t count, const double*, const double*, const dou
         result[index] = benchmark::material(depth_m[index]).density_kg_m3;
 }
 
-}  // namespace gf
+}  // namespace sem

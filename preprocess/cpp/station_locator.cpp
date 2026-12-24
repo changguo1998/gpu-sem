@@ -10,9 +10,9 @@
 #include <limits>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 namespace {
 
 using Vec3 = Eigen::Vector3d;
@@ -332,4 +332,4 @@ StationLocationResult locate_stations(const std::vector<StationSpec>& stations,
     return result;
 }
 
-}  // namespace gf
+}  // namespace sem

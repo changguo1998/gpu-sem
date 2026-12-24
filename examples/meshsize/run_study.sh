@@ -18,7 +18,7 @@ run_case() { # $1 = 18|20|22|24|28
 	echo "======== fullspace$g pipeline ========"
 	cd "$case"
 	CAP_GB=64
-	GF_SKIP_STAGE6=1 GF_MEM_LIMIT_GB=$CAP_GB bash compare.sh >"$RES/compare.$g.log" 2>&1 &
+	SEM_SKIP_STAGE6=1 SEM_MEM_LIMIT_GB=$CAP_GB bash compare.sh >"$RES/compare.$g.log" 2>&1 &
 	local cpid=$!
 	python3 - "$cpid" "$RES/peak.$g.txt" <<'PYEOF' &
 import os, sys, subprocess, time

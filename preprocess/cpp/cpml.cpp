@@ -15,9 +15,9 @@
 #include <stdexcept>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 namespace {
 
 // ── Constants (SPECFEM3D defaults) ──────────────────────────────────────────
@@ -784,4 +784,4 @@ void apply_cpml_mass_correction(int n_cell, int ngll, const int* pml_regions, do
     }
 }
 
-}  // namespace gf
+}  // namespace sem

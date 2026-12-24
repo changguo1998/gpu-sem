@@ -1,5 +1,5 @@
-#ifndef GF_VTK_WRITER_HH
-#define GF_VTK_WRITER_HH
+#ifndef SEM_VTK_WRITER_HPP
+#define SEM_VTK_WRITER_HPP
 
 #include <cstdint>
 #include <cstdio>
@@ -13,7 +13,7 @@
 //
 // Thread-safe: each call writes to a separate file handle.
 
-namespace gf_vtk {
+namespace sem_vtk {
 
 inline void write_big_endian(FILE* fp, const void* data, size_t nbytes) {
     fwrite(data, 1, nbytes, fp);
@@ -120,6 +120,6 @@ private:
     FILE* fp_ = nullptr;
 };
 
-}  // namespace gf_vtk
+}  // namespace sem_vtk
 
-#endif  // GF_VTK_WRITER_HH
+#endif  // SEM_VTK_WRITER_HPP

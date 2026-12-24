@@ -392,21 +392,21 @@ def compute_per_rank(
 
 
 def _find_preprocess_binary() -> str | None:
-    """Locate the compiled gf_preprocess binary."""
+    """Locate the compiled sem_preprocess binary."""
     this_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(this_dir)
     candidates: list[str] = []
-    bin_dir_env = os.environ.get("GF_BIN_DIR")
+    bin_dir_env = os.environ.get("SEM_BIN_DIR")
     if bin_dir_env:
-        candidates.append(os.path.join(bin_dir_env, "gf_preprocess"))
+        candidates.append(os.path.join(bin_dir_env, "sem_preprocess"))
     candidates.extend(
         [
-            os.path.join(project_root, "bin", "gf_preprocess"),
-            os.path.join(project_root, "bin-debug", "gf_preprocess"),
-            os.path.join(this_dir, "cpp", "gf_preprocess"),
+            os.path.join(project_root, "bin", "sem_preprocess"),
+            os.path.join(project_root, "bin-debug", "sem_preprocess"),
+            os.path.join(this_dir, "cpp", "sem_preprocess"),
         ]
     )
-    which_bin = shutil.which("gf_preprocess")
+    which_bin = shutil.which("sem_preprocess")
     if which_bin:
         candidates.append(which_bin)
     for cand in candidates:
@@ -418,7 +418,7 @@ def _find_preprocess_binary() -> str | None:
 def _partition_with_cpp(
     topology: TopologyData, n_ranks: int, model_path: str | None = None
 ) -> npt.NDArray[np.int64] | None:
-    """Partition via C++ gf_preprocess partition (libmetis); return None if unavailable."""
+    """Partition via C++ sem_preprocess partition (libmetis); return None if unavailable."""
     binary = _find_preprocess_binary()
     if binary is None:
         return None
@@ -429,7 +429,7 @@ def _partition_with_cpp(
         with h5py.File(target_path, "r") as model_file:
             return np.asarray(model_file["partition/element_to_rank"], dtype=np.int64)
 
-    with tempfile.TemporaryDirectory(prefix="gf_metis_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="sem_metis_") as tmp_dir:
         tmp_model = os.path.join(tmp_dir, "model.h5")
         with h5py.File(tmp_model, "w") as model_file:
             topo_grp = model_file.create_group("topology")
@@ -485,7 +485,7 @@ def partition(
                 import pymetis
             except ImportError as exc:
                 raise RuntimeError(
-                    "Multi-rank partitioning requires built 'gf_preprocess' "
+                    "Multi-rank partitioning requires built 'sem_preprocess' "
                     "(run scripts/build.sh) or installed 'pymetis'"
                 ) from exc
             part_result = pymetis.part_graph(n_ranks, adjacency=adjacency_list, recursive=True)

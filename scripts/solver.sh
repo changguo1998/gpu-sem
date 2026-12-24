@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-# scripts/solver.sh — gf-calculation solver selector and launcher
+# scripts/solver.sh — gpu-sem solver selector and launcher
 # ===========================================================================
 #
 # Selects the correct solver executable (elastic/viscoelastic × CPU/CUDA
@@ -23,8 +23,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-BIN_DIR="${GF_BIN_DIR:-${PROJECT_ROOT}/bin}"
-MEMLIMIT="${SCRIPT_DIR}/with_mem_limit.sh" # host RAM cap (GF_MEM_LIMIT_GB, default 60, 0=off)
+BIN_DIR="${SEM_BIN_DIR:-${PROJECT_ROOT}/bin}"
+MEMLIMIT="${SCRIPT_DIR}/with_mem_limit.sh" # host RAM cap (SEM_MEM_LIMIT_GB, default 60, 0=off)
 
 # ── Colors ────────────────────────────────────────────────────────────────
 
@@ -50,7 +50,7 @@ INTERACTIVE_SOLVER_ARGS=()
 usage() {
 	local code="${1:-0}"
 	cat <<EOF
-${BOLD}gf-calculation solver selector${NC}
+${BOLD}gpu-sem solver selector${NC}
 
 Usage: $0 [--physics PHYSICS] [--backend BACKEND] [--mpi] [--n-ranks N] [--bin-dir DIR] [-- SOLVER_ARGS...]
 
@@ -59,7 +59,7 @@ ${BOLD}Options:${NC}
   --backend  cpu|cuda              Device backend
   --mpi                             Force MPI mode (auto-detected if omitted)
   --n-ranks N                       Number of MPI ranks (default: from config.py)
-  --bin-dir DIR                     Directory containing solver binaries (default: \$GF_BIN_DIR or bin/)
+  --bin-dir DIR                     Directory containing solver binaries (default: \$SEM_BIN_DIR or bin/)
   -h, --help                        Show this help
 
 ${BOLD}Examples:${NC}
@@ -73,12 +73,12 @@ EOF
 	find_binaries | while read -r b; do
 		local tag=""
 		case "$(basename "$b")" in
-		gf_solver_viscoelastic_mpi) tag="${YELLOW}[visco CPU+MPI]${NC}" ;;
-		gf_solver_viscoelastic_cuda) tag="${YELLOW}[visco CUDA]${NC}" ;;
-		gf_solver_viscoelastic_mpi_cuda) tag="${YELLOW}[visco CUDA+MPI]${NC}" ;;
-		gf_solver_elastic_mpi) tag="${GREEN}[elastic CPU+MPI]${NC}" ;;
-		gf_solver_elastic_cuda) tag="${CYAN}[elastic CUDA]${NC}" ;;
-		gf_solver_elastic_mpi_cuda) tag="${CYAN}[elastic CUDA+MPI]${NC}" ;;
+		sem_solver_viscoelastic_mpi) tag="${YELLOW}[visco CPU+MPI]${NC}" ;;
+		sem_solver_viscoelastic_cuda) tag="${YELLOW}[visco CUDA]${NC}" ;;
+		sem_solver_viscoelastic_mpi_cuda) tag="${YELLOW}[visco CUDA+MPI]${NC}" ;;
+		sem_solver_elastic_mpi) tag="${GREEN}[elastic CPU+MPI]${NC}" ;;
+		sem_solver_elastic_cuda) tag="${CYAN}[elastic CUDA]${NC}" ;;
+		sem_solver_elastic_mpi_cuda) tag="${CYAN}[elastic CUDA+MPI]${NC}" ;;
 		esac
 		printf "  %-45s %b\n" "$b" "$tag"
 	done
@@ -92,7 +92,7 @@ EOF
 
 find_binaries() {
 	if [ -d "$BIN_DIR" ]; then
-		ls -1 "$BIN_DIR"/gf_solver_* 2>/dev/null || true
+		ls -1 "$BIN_DIR"/sem_solver_* 2>/dev/null || true
 	fi
 }
 
@@ -111,7 +111,7 @@ resolve_solver() {
 	cuda | gpu | g) backend="cuda" ;;
 	esac
 
-	local name="gf_solver_${physics}"
+	local name="sem_solver_${physics}"
 	if [ "$backend" = "cuda" ]; then
 		if [ "$mpi" = "mpi" ]; then
 			name="${name}_mpi_cuda"
@@ -138,7 +138,7 @@ resolve_solver() {
 # ── Interactive mode ──────────────────────────────────────────────────────
 
 interactive() {
-	echo -e "${BOLD}=== gf-calculation solver selector ===${NC}"
+	echo -e "${BOLD}=== gpu-sem solver selector ===${NC}"
 	echo ""
 
 	local bins=()
@@ -146,12 +146,12 @@ interactive() {
 	while IFS= read -r b; do
 		bins+=("$b")
 		case "$(basename "$b")" in
-		gf_solver_viscoelastic_mpi) labels+=("viscoelastic | CPU + MPI") ;;
-		gf_solver_viscoelastic_cuda) labels+=("viscoelastic | CUDA (single GPU)") ;;
-		gf_solver_viscoelastic_mpi_cuda) labels+=("viscoelastic | CUDA + MPI (multi-GPU)") ;;
-		gf_solver_elastic_mpi) labels+=("elastic  | CPU + MPI") ;;
-		gf_solver_elastic_cuda) labels+=("elastic  | CUDA (single GPU)") ;;
-		gf_solver_elastic_mpi_cuda) labels+=("elastic  | CUDA + MPI (multi-GPU)") ;;
+		sem_solver_viscoelastic_mpi) labels+=("viscoelastic | CPU + MPI") ;;
+		sem_solver_viscoelastic_cuda) labels+=("viscoelastic | CUDA (single GPU)") ;;
+		sem_solver_viscoelastic_mpi_cuda) labels+=("viscoelastic | CUDA + MPI (multi-GPU)") ;;
+		sem_solver_elastic_mpi) labels+=("elastic  | CPU + MPI") ;;
+		sem_solver_elastic_cuda) labels+=("elastic  | CUDA (single GPU)") ;;
+		sem_solver_elastic_mpi_cuda) labels+=("elastic  | CUDA + MPI (multi-GPU)") ;;
 		*) labels+=("$(basename "$b")") ;;
 		esac
 	done < <(find_binaries)

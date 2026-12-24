@@ -19,8 +19,8 @@
 #include "topology.hpp"
 #include "vtk_writer.hpp"
 
-using namespace gf_topology;
-using namespace gf_h5io;
+using namespace sem_topology;
+using namespace sem_h5io;
 
 static void print_usage(const char* prog) {
     std::fprintf(stderr,
@@ -170,7 +170,7 @@ int main(int argc, char** argv) {
         const auto& rd = rank_data[fi];
         std::string out_path = vtk_dir + "/partition_" + std::to_string(rd.rank) + ".vtk";
         try {
-            gf_vtk::VtkWriter vtk(out_path, "partition file converted to VTK (C++)");
+            sem_vtk::VtkWriter vtk(out_path, "partition file converted to VTK (C++)");
             vtk.write_points(vtx_coords);
 
             int64_t n_cells = rd.n_local;

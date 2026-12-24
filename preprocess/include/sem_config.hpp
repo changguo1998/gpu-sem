@@ -1,5 +1,5 @@
 #pragma once
-/// gf_config.h — user-defined simulation configuration and material model
+/// sem_config.hpp — user-defined simulation configuration and material model
 
 #include <array>
 #include <cstddef>
@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace gf {
+namespace sem {
 
 struct StationSpec {
     std::string name;
@@ -48,7 +48,7 @@ struct Config {
     double source_force_amplitude_n = 1.0e20, f0_for_pml_hz = 2.0;
     WavefieldOutputConfig wavefield_output;
     StationOutputConfig station_output;
-    std::string title = "gf_calculation";
+    std::string title = "gpu_sem";
 };
 
 struct SourceResult {
@@ -128,4 +128,4 @@ void write_config_h5(const char* config_path, const Config& cfg, double solver_d
                      const StationLocationResult* station_result = nullptr,
                      int wavefield_stride = -1, int station_stride = 0);
 
-}  // namespace gf
+}  // namespace sem

@@ -32,7 +32,7 @@ def _cuda_gpu_available() -> bool:
 
 
 def _resolve_bin_dir() -> Path:
-    configured = os.environ.get("GF_BIN_DIR")
+    configured = os.environ.get("SEM_BIN_DIR")
     if configured:
         return Path(configured)
     debug_dir = PROJECT_ROOT / "bin-debug"
@@ -227,7 +227,7 @@ def _record_map(record_dir: Path) -> dict[tuple[int, int], Path]:
 def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, backend: str) -> None:
     """Resuming from a mid-run C-PML (+ SLS) checkpoint reproduces the continuous run."""
     bin_dir = _resolve_bin_dir()
-    solver_path = bin_dir / f"gf_solver_{physics}_{backend}"
+    solver_path = bin_dir / f"sem_solver_{physics}_{backend}"
     if not solver_path.is_file():
         pytest.skip(f"solver binary not built: {solver_path}")
     if backend == "cuda" and not _cuda_gpu_available():

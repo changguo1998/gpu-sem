@@ -1,13 +1,13 @@
 /// config_user_fullspace.cpp — fullspace cubic example user config
 ///
-/// Build: cmake -B build -DGF_USER_CONFIG=preprocess/cpp/config_user_fullspace.cpp
+/// Build: cmake -B build -DSEM_USER_CONFIG=preprocess/cpp/config_user_fullspace.cpp
 
 #include <cmath>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 
 /// Return the simulation configuration for this example.
 Config get_config() {
@@ -26,7 +26,7 @@ Config get_config() {
     c.restart_dt_s = 0.5;
     c.snapshot_precision_bytes = 4;
     c.storage_limit_gb = 20.0;
-    c.n_ranks = 16;  // default only — the CLI (`gf_preprocess run --n-ranks`)
+    c.n_ranks = 16;  // default only — the CLI (`sem_preprocess run --n-ranks`)
                      // overrides this from config.py:n_ranks, the single source of truth
     c.pml_xmin = 5;
     c.pml_xmax = 5;
@@ -85,4 +85,4 @@ void evaluate_density(std::size_t n, const double* /*x*/, const double* /*y*/, c
         result[i] = 2700.0;
 }
 
-}  // namespace gf
+}  // namespace sem

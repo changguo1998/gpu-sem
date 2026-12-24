@@ -1,5 +1,5 @@
 // forward/share/src/io.cpp
-#include "gf/io.hpp"
+#include "sem/io.hpp"
 
 #include <hdf5.h>
 
@@ -13,9 +13,9 @@
 #include <string>
 #include <unordered_map>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 namespace {
 
@@ -235,8 +235,8 @@ OutputFieldMask parse_output_fields(const std::string& csv) {
 
 // --- Public API implementations ---
 
-std::vector<gf::Real> read_dataset_double(hid_t file_id, const std::string& name) {
-    return read_dataset_impl<gf::Real>(file_id, name);
+std::vector<sem::Real> read_dataset_double(hid_t file_id, const std::string& name) {
+    return read_dataset_impl<sem::Real>(file_id, name);
 }
 
 /// Read dataset int64 from HDF5.
@@ -309,16 +309,16 @@ RankData read_partition(const std::string& path, int rank) {
 
     // --- Read geometry and material fields ---
     // All stored under /field/cell/ with shape [n_local_cell, NGLL, NGLL, NGLL, ...]
-    data.coords = try_read_dataset<gf::Real>(fid, "/field/cell/coords");
-    data.jacobian = try_read_dataset<gf::Real>(fid, "/field/cell/jacobian");
-    data.dxi_dx = try_read_dataset<gf::Real>(fid, "/field/cell/dxi_dx");
-    data.mass = try_read_dataset<gf::Real>(fid, "/field/cell/mass");
-    data.vp = try_read_dataset<gf::Real>(fid, "/field/cell/vp");
-    data.vs = try_read_dataset<gf::Real>(fid, "/field/cell/vs");
-    data.density = try_read_dataset<gf::Real>(fid, "/field/cell/density");
-    data.lambda_ = try_read_dataset<gf::Real>(fid, "/field/cell/lambda");
-    data.mu_ = try_read_dataset<gf::Real>(fid, "/field/cell/mu");
-    data.pml_damping = try_read_dataset<gf::Real>(fid, "/field/cell/damping");
+    data.coords = try_read_dataset<sem::Real>(fid, "/field/cell/coords");
+    data.jacobian = try_read_dataset<sem::Real>(fid, "/field/cell/jacobian");
+    data.dxi_dx = try_read_dataset<sem::Real>(fid, "/field/cell/dxi_dx");
+    data.mass = try_read_dataset<sem::Real>(fid, "/field/cell/mass");
+    data.vp = try_read_dataset<sem::Real>(fid, "/field/cell/vp");
+    data.vs = try_read_dataset<sem::Real>(fid, "/field/cell/vs");
+    data.density = try_read_dataset<sem::Real>(fid, "/field/cell/density");
+    data.lambda_ = try_read_dataset<sem::Real>(fid, "/field/cell/lambda");
+    data.mu_ = try_read_dataset<sem::Real>(fid, "/field/cell/mu");
+    data.pml_damping = try_read_dataset<sem::Real>(fid, "/field/cell/damping");
     data.is_pml = try_read_dataset<int8_t>(fid, "/field/cell/is_pml");
 
     // --- Read C-PML data (optional, falls back to legacy damping if absent) ---
@@ -330,10 +330,10 @@ RankData read_partition(const std::string& path, int rank) {
                 data.is_pml[e] = data.pml_region[e] != 0 ? 1 : 0;
         }
     }
-    data.pml_coef_alpha = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_alpha");
-    data.pml_coef_beta = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_beta");
-    data.pml_coef_abar = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_abar");
-    data.pml_coef_strain = try_read_dataset<gf::Real>(fid, "/field/cell/pml_coef_strain");
+    data.pml_coef_alpha = try_read_dataset<sem::Real>(fid, "/field/cell/pml_coef_alpha");
+    data.pml_coef_beta = try_read_dataset<sem::Real>(fid, "/field/cell/pml_coef_beta");
+    data.pml_coef_abar = try_read_dataset<sem::Real>(fid, "/field/cell/pml_coef_abar");
+    data.pml_coef_strain = try_read_dataset<sem::Real>(fid, "/field/cell/pml_coef_strain");
     const bool has_any_cpml = !data.pml_region.empty() || !data.pml_coef_alpha.empty() ||
                               !data.pml_coef_beta.empty() || !data.pml_coef_abar.empty() ||
                               !data.pml_coef_strain.empty();
@@ -347,9 +347,9 @@ RankData read_partition(const std::string& path, int rank) {
     }
 
     // --- Read SLS attenuation data (optional) ---
-    data.tau_sigma = try_read_dataset<gf::Real>(fid, "/field/cell/tau_sigma");
-    data.tau_epsilon_mu = try_read_dataset<gf::Real>(fid, "/field/cell/tau_epsilon_mu");
-    data.tau_epsilon_kappa = try_read_dataset<gf::Real>(fid, "/field/cell/tau_epsilon_kappa");
+    data.tau_sigma = try_read_dataset<sem::Real>(fid, "/field/cell/tau_sigma");
+    data.tau_epsilon_mu = try_read_dataset<sem::Real>(fid, "/field/cell/tau_epsilon_mu");
+    data.tau_epsilon_kappa = try_read_dataset<sem::Real>(fid, "/field/cell/tau_epsilon_kappa");
     const bool has_any_attenuation =
         !data.tau_sigma.empty() || !data.tau_epsilon_mu.empty() || !data.tau_epsilon_kappa.empty();
     data.has_attenuation =
@@ -821,7 +821,7 @@ ConfigData read_config(const std::string& path) {
             cfg.station_output.canonical_cell_ids =
                 read_dataset_impl<int64_t>(st_grp, "canonical_cell_ids");
             cfg.station_output.canonical_weights =
-                read_dataset_impl<gf::Real>(st_grp, "canonical_weights");
+                read_dataset_impl<sem::Real>(st_grp, "canonical_weights");
         }
         if (cfg.station_output.n_strain_entries > 0) {
             cfg.station_output.strain_station_index =
@@ -829,7 +829,7 @@ ConfigData read_config(const std::string& path) {
             cfg.station_output.strain_cell_ids =
                 read_dataset_impl<int64_t>(st_grp, "strain_cell_ids");
             cfg.station_output.strain_grad_weights =
-                read_dataset_impl<gf::Real>(st_grp, "strain_grad_weights");
+                read_dataset_impl<sem::Real>(st_grp, "strain_grad_weights");
             cfg.station_output.strain_cell_centroids =
                 read_dataset_impl<double>(st_grp, "strain_cell_centroids");
             cfg.station_output.strain_vp_m_s = read_dataset_impl<double>(st_grp, "strain_vp_m_s");
@@ -852,8 +852,8 @@ ConfigData read_config(const std::string& path) {
     hid_t source_grp = H5Gopen2(fid, "/source", H5P_DEFAULT);
     if (source_grp >= 0) {
         H5FileGuard source_guard(source_grp);
-        cfg.stf_t = try_read_dataset<gf::Real>(fid, "/source/stf_t");
-        cfg.stf_values = try_read_dataset<gf::Real>(fid, "/source/stf_values");
+        cfg.stf_t = try_read_dataset<sem::Real>(fid, "/source/stf_t");
+        cfg.stf_values = try_read_dataset<sem::Real>(fid, "/source/stf_values");
         read_attr_double(source_grp, "x", cfg.source_x);
         read_attr_double(source_grp, "y", cfg.source_y);
         read_attr_double(source_grp, "z", cfg.source_z);
@@ -868,13 +868,13 @@ ConfigData read_config(const std::string& path) {
                 !std::isfinite(force_vec[2]) || !(norm > 0.0)) {
                 throw std::runtime_error("/source/force_vector must be finite and non-zero");
             }
-            cfg.source_force_vector = {static_cast<gf::Real>(force_vec[0]),
-                                       static_cast<gf::Real>(force_vec[1]),
-                                       static_cast<gf::Real>(force_vec[2])};
+            cfg.source_force_vector = {static_cast<sem::Real>(force_vec[0]),
+                                       static_cast<sem::Real>(force_vec[1]),
+                                       static_cast<sem::Real>(force_vec[2])};
         }
     } else {
-        cfg.stf_t = try_read_dataset<gf::Real>(fid, "stf_t");
-        cfg.stf_values = try_read_dataset<gf::Real>(fid, "stf_values");
+        cfg.stf_t = try_read_dataset<sem::Real>(fid, "stf_t");
+        cfg.stf_values = try_read_dataset<sem::Real>(fid, "stf_values");
         auto src_x = try_read_dataset<double>(fid, "source_x");
         auto src_y = try_read_dataset<double>(fid, "source_y");
         auto src_z = try_read_dataset<double>(fid, "source_z");
@@ -888,7 +888,7 @@ ConfigData read_config(const std::string& path) {
 
     // Source element location data (precomputed by source_locator.py)
     cfg.src_cell_ids = try_read_dataset<int64_t>(fid, "/source/cells/cell_ids");
-    cfg.src_weights = try_read_dataset<gf::Real>(fid, "/source/cells/weights");
+    cfg.src_weights = try_read_dataset<sem::Real>(fid, "/source/cells/weights");
     cfg.n_src_cell = static_cast<int>(cfg.src_cell_ids.size());
 
     read_wavefield_output(false);
@@ -896,4 +896,4 @@ ConfigData read_config(const std::string& path) {
     return cfg;
 }
 
-}  // namespace gf
+}  // namespace sem

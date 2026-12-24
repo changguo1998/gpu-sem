@@ -8,7 +8,7 @@
 #
 # Usage:
 #   scripts/with_mem_limit.sh [LIMIT_GB] -- CMD [ARGS...]
-#   LIMIT_GB omitted → $GF_MEM_LIMIT_GB (default 60); 0 = no limit.
+#   LIMIT_GB omitted → $SEM_MEM_LIMIT_GB (default 60); 0 = no limit.
 #
 # Mechanism:
 #   1. systemd-run --user --scope (cgroup MemoryMax) — preferred
@@ -16,7 +16,7 @@
 # ===========================================================================
 set -u
 
-LIMIT="${GF_MEM_LIMIT_GB:-60}"
+LIMIT="${SEM_MEM_LIMIT_GB:-60}"
 
 # Optional numeric first argument overrides the limit
 if [ $# -ge 1 ] && [[ "$1" =~ ^[0-9]+$ ]]; then

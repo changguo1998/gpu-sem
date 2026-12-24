@@ -9,5 +9,5 @@ if [[ ${1:-cuda} != cuda ]]; then
     echo "CUDA required" >&2
     exit 2
 fi
-export GF_BIN_DIR="${GF_BIN_DIR:-$case_dir/../../bin-debug}"
+export SEM_BIN_DIR="${SEM_BIN_DIR:-$case_dir/../../bin-debug}"
 exec bash "$case_dir/run.sh" --forward-only

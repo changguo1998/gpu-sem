@@ -7,20 +7,20 @@
 #include <string>
 #include <vector>
 
-#include "gf/restart.hpp"
-#include "gf/types.hpp"
+#include "sem/restart.hpp"
+#include "sem/types.hpp"
 
-using namespace gf;
+using namespace sem;
 
 TEST_CASE("Restart round-trip preserves C-PML state", "[restart][cpml]") {
     const std::filesystem::path output_dir = "test_restart_cpml_output";
     std::filesystem::remove_all(output_dir);
     std::filesystem::create_directory(output_dir);
 
-    std::vector<gf::Real> displacement = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
-    std::vector<gf::Real> velocity = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6};
-    std::vector<gf::Real> acceleration = {-1.0, -2.0, -3.0, -4.0, -5.0, -6.0};
-    std::vector<gf::Real> damping = {0.01, 0.02};
+    std::vector<sem::Real> displacement = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+    std::vector<sem::Real> velocity = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6};
+    std::vector<sem::Real> acceleration = {-1.0, -2.0, -3.0, -4.0, -5.0, -6.0};
+    std::vector<sem::Real> damping = {0.01, 0.02};
 
     RankData part;
     part.has_cpml = true;
@@ -59,10 +59,10 @@ TEST_CASE("Restart round-trip preserves SLS attenuation state", "[restart][sls]"
     std::filesystem::remove_all(output_dir);
     std::filesystem::create_directory(output_dir);
 
-    std::vector<gf::Real> displacement = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
-    std::vector<gf::Real> velocity = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6};
-    std::vector<gf::Real> acceleration = {-1.0, -2.0, -3.0, -4.0, -5.0, -6.0};
-    std::vector<gf::Real> damping = {0.01, 0.02};
+    std::vector<sem::Real> displacement = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+    std::vector<sem::Real> velocity = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6};
+    std::vector<sem::Real> acceleration = {-1.0, -2.0, -3.0, -4.0, -5.0, -6.0};
+    std::vector<sem::Real> damping = {0.01, 0.02};
 
     RankData part;
     part.has_attenuation = true;

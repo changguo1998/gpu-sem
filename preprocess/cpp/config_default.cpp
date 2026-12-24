@@ -1,17 +1,17 @@
-/// config_default.cpp — default implementations of gf::Config functions
+/// config_default.cpp — default implementations of sem::Config functions
 
 #include <cmath>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 
 // ── Config ─────────────────────────────────────────────────────────────────
 
 Config get_config() {
     Config cfg;
-    cfg.title = "gf_calculation (default config)";
+    cfg.title = "gpu_sem (default config)";
     return cfg;
 }
 
@@ -55,4 +55,4 @@ void evaluate_density(std::size_t n, const double* /*x*/, const double* /*y*/, c
         result[i] = 2500.0;
 }
 
-}  // namespace gf
+}  // namespace sem

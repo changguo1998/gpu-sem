@@ -13,7 +13,7 @@ import pytest
 
 @pytest.mark.parametrize("depth,expected", [("-1", None), ("1", 1.0), ("1000", 1000.0)])
 def test_depth_environment_matches_cpp_surface_convention(monkeypatch, depth, expected):
-    monkeypatch.setenv("GF_SOURCE_DEPTH_M", depth)
+    monkeypatch.setenv("SEM_SOURCE_DEPTH_M", depth)
     path = Path(__file__).resolve().parents[1] / "examples/halfspace-50x50x25/config.py"
     assert runpy.run_path(str(path))["source_z_m"] == expected
 

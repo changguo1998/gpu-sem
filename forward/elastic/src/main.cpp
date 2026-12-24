@@ -1,8 +1,8 @@
 // forward/elastic/src/main.cpp
 //
-// gf_solver_elastic_* [--config PATH] [--partitions-dir DIR] [--output-dir DIR] [--resume]
-#include "gf/solver.hpp"
+// sem_solver_elastic_* [--config PATH] [--partitions-dir DIR] [--output-dir DIR] [--resume]
+#include "sem/solver.hpp"
 
 int main(int argc, char** argv) {
-    return gf::run_cli(argc, argv, "gf_solver");
+    return sem::run_cli(argc, argv, "sem_solver");
 }

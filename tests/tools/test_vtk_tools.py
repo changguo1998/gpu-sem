@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _resolve_bin_dir() -> Path:
-    configured = os.environ.get("GF_BIN_DIR")
+    configured = os.environ.get("SEM_BIN_DIR")
     if configured:
         return Path(configured)
     debug_dir = PROJECT_ROOT / "bin-debug"
@@ -91,10 +91,10 @@ def test_all_four_vtk_tools_end_to_end(tmp_path: Path) -> None:
     """Verify model2vtk, partition2vtk, wavefield2vtk, wavefield2vtk_detail on N=2, 2-rank run."""
     bin_dir = _resolve_bin_dir()
     tools = {
-        name: bin_dir / f"gf_{name}"
+        name: bin_dir / f"sem_{name}"
         for name in ("model2vtk", "partition2vtk", "wavefield2vtk", "wavefield2vtk_detail")
     }
-    solver = bin_dir / "gf_solver_elastic_mpi"
+    solver = bin_dir / "sem_solver_elastic_mpi"
     mpirun = shutil.which("mpirun")
     if not solver.is_file() or mpirun is None or not all(p.is_file() for p in tools.values()):
         pytest.skip("VTK tools, MPI solver, or mpirun unavailable")

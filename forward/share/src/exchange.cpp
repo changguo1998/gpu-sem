@@ -1,13 +1,13 @@
 // forward/share/src/exchange.cpp
-#include "gf/exchange.hpp"
+#include "sem/exchange.hpp"
 
 #include <mpi.h>
 
 #include <stdexcept>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 namespace {
 
@@ -98,7 +98,7 @@ void exchange_halo_impl(const std::vector<RankData::ExchangePattern>& patterns,
 }  // namespace
 
 void exchange_halo(const std::vector<RankData::ExchangePattern>& patterns,
-                   std::vector<gf::Real>& field, int n_dof_per_node) {
+                   std::vector<sem::Real>& field, int n_dof_per_node) {
     (void)n_dof_per_node;  // reserved for validation if needed
     exchange_halo_impl(patterns, field, HaloReduce::kSum);
 }
@@ -109,4 +109,4 @@ void exchange_halo_max(const std::vector<RankData::ExchangePattern>& patterns,
     exchange_halo_impl(patterns, field, HaloReduce::kMax);
 }
 
-}  // namespace gf
+}  // namespace sem

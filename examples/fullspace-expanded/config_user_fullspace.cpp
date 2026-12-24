@@ -3,9 +3,9 @@
 #include <cmath>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 
 Config get_config() {
     Config config;
@@ -78,4 +78,4 @@ void evaluate_density(std::size_t count, const double*, const double*, const dou
         result[i] = 2700.0;
 }
 
-}  // namespace gf
+}  // namespace sem

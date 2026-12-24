@@ -36,8 +36,8 @@ from tools.gmsh_to_hdf5 import extract_topology, write_topology
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SLS_DIR = Path(__file__).resolve().parent
 REFERENCE_PYTHON = PROJECT_ROOT / "reference_solvers" / ".venv" / "bin" / "python"
-DEFAULT_SOLVER_CUDA = PROJECT_ROOT / "bin-debug" / "gf_solver_viscoelastic_cuda"
-DEFAULT_SOLVER_MPI = PROJECT_ROOT / "bin-debug" / "gf_solver_viscoelastic_mpi"
+DEFAULT_SOLVER_CUDA = PROJECT_ROOT / "bin-debug" / "sem_solver_viscoelastic_cuda"
+DEFAULT_SOLVER_MPI = PROJECT_ROOT / "bin-debug" / "sem_solver_viscoelastic_mpi"
 
 
 def _compute_reference_seiscl(
@@ -304,7 +304,7 @@ def _run_fullspace_case(spec: dict[str, object], cache_dir: Path) -> dict[str, n
         env["OMP_NUM_THREADS"] = "8"
         env["OPENBLAS_NUM_THREADS"] = "1"
         env["NUMPY_MADVISE_HUGEPAGE"] = "0"
-        env["GF_BIN_DIR"] = str(PROJECT_ROOT / "bin")
+        env["SEM_BIN_DIR"] = str(PROJECT_ROOT / "bin")
         subprocess.run(
             [
                 sys.executable,
@@ -476,7 +476,7 @@ attenuation_reference_frequency_hz = 1.0
         env["OMP_NUM_THREADS"] = "8"
         env["OPENBLAS_NUM_THREADS"] = "1"
         env["NUMPY_MADVISE_HUGEPAGE"] = "0"
-        env["GF_BIN_DIR"] = str(PROJECT_ROOT / "bin")
+        env["SEM_BIN_DIR"] = str(PROJECT_ROOT / "bin")
         subprocess.run(
             [
                 sys.executable,

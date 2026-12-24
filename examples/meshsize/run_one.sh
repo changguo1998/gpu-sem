@@ -1,6 +1,6 @@
 #!/bin/bash
 # run_one.sh <grid> <cap_gb> — run ONE meshsize case in the foreground.
-# compare.sh (with GF_SKIP_STAGE6=1 / GF_MEM_LIMIT_GB), peak RSS sampler,
+# compare.sh (with SEM_SKIP_STAGE6=1 / SEM_MEM_LIMIT_GB), peak RSS sampler,
 # then the fixed-receiver analytical comparison. Logs go to results/.
 # Usage: bash run_one.sh 18 64
 set -u
@@ -11,7 +11,7 @@ cd "$HERE/fullspace$g"
 
 echo "======== fullspace$g pipeline (cap=${CAP_GB}G) ========"
 rm -rf output
-GF_SKIP_STAGE6=1 GF_MEM_LIMIT_GB=$CAP_GB bash compare.sh \
+SEM_SKIP_STAGE6=1 SEM_MEM_LIMIT_GB=$CAP_GB bash compare.sh \
 	>../results/compare.$g.log 2>&1 &
 CPID=$!
 

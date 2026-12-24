@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===========================================================================
-# scripts/env.sh — gf-calculation environment setup
+# scripts/env.sh — gpu-sem environment setup
 # ===========================================================================
 #
 # Sets up Python venv, pinned Spack development packages, and adds project
@@ -22,7 +22,7 @@ BIN_DIR="${PROJECT_ROOT}/bin"
 
 export PROJECT_ROOT BIN_DIR
 
-echo "=== gf-calculation environment setup ==="
+echo "=== gpu-sem environment setup ==="
 echo "Project root: ${PROJECT_ROOT}"
 echo ""
 
@@ -169,7 +169,7 @@ fi
 
 if [ -d "$BIN_DIR" ]; then
 	export PATH="${BIN_DIR}:${PATH}"
-	count=$(find "$BIN_DIR" -maxdepth 1 -name 'gf_*' -type f | wc -l)
+	count=$(find "$BIN_DIR" -maxdepth 1 -name 'sem_*' -type f | wc -l)
 	echo "[OK] ${count} solver/tool binaries in ${BIN_DIR}"
 else
 	echo "[INFO] ${BIN_DIR}/ does not exist yet — build first with scripts/build.sh"

@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace gf {
+namespace sem {
 
 struct RunOptions {
     std::string config_path = "config.h5";
@@ -21,4 +21,4 @@ int run_forward(const RunOptions& options);
 /// Shared CLI entry point for elastic and viscoelastic forward solver binaries.
 int run_cli(int argc, char** argv, const char* solver_name);
 
-}  // namespace gf
+}  // namespace sem

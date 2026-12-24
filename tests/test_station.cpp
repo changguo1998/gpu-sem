@@ -7,10 +7,10 @@
 #include <string>
 #include <vector>
 
-#include "gf/station.hpp"
-#include "gf/types.hpp"
+#include "sem/station.hpp"
+#include "sem/types.hpp"
 
-using namespace gf;
+using namespace sem;
 
 namespace {
 
@@ -27,7 +27,7 @@ StationOutputSettings make_two_station_settings(const std::string& precision = "
     settings.coords = {0.5, 0.5, 0.5, 1.5, 0.5, 0.5};
     settings.canonical_cell_ids = {0, 1};
     // 2 stations, ngll=2 => 8 nodes each; uniform average weight = 1/8
-    settings.canonical_weights.assign(2 * 8, static_cast<gf::Real>(0.125));
+    settings.canonical_weights.assign(2 * 8, static_cast<sem::Real>(0.125));
     settings.strain_station_index = {0, 1};
     settings.strain_cell_ids = {0, 1};
     settings.strain_cell_centroids = {0.5, 0.5, 0.5, 1.5, 0.5, 0.5};
@@ -44,11 +44,11 @@ StationOutputSettings make_two_station_settings(const std::string& precision = "
                     const int n = (i * 2 + j) * 2 + k;
                     const size_t off = (static_cast<size_t>(e) * 8 + n) * 3;
                     settings.strain_grad_weights[off + 0] =
-                        static_cast<gf::Real>(i == 0 ? -0.25 : 0.25);
+                        static_cast<sem::Real>(i == 0 ? -0.25 : 0.25);
                     settings.strain_grad_weights[off + 1] =
-                        static_cast<gf::Real>(j == 0 ? -0.25 : 0.25);
+                        static_cast<sem::Real>(j == 0 ? -0.25 : 0.25);
                     settings.strain_grad_weights[off + 2] =
-                        static_cast<gf::Real>(k == 0 ? -0.25 : 0.25);
+                        static_cast<sem::Real>(k == 0 ? -0.25 : 0.25);
                 }
             }
         }
@@ -75,18 +75,18 @@ TEST_CASE("StationRecorder samples linear displacement and merges multi-rank sha
     // Linear field u = (0.2*x, 0.3*y, -0.1*z) -> strain = (0.2, 0.3, -0.1, 0, 0, 0)
     RankData part0;
     part0.local_cell2rank_node = {0, 1, 2, 3, 4, 5, 6, 7};
-    std::vector<gf::Real> disp0(8 * 3, 0.0), vel0(8 * 3, 1.0), acc0(8 * 3, -2.0);
-    std::vector<gf::Real> disp1(8 * 3, 0.0), vel1(8 * 3, 3.0), acc1(8 * 3, -4.0);
+    std::vector<sem::Real> disp0(8 * 3, 0.0), vel0(8 * 3, 1.0), acc0(8 * 3, -2.0);
+    std::vector<sem::Real> disp1(8 * 3, 0.0), vel1(8 * 3, 3.0), acc1(8 * 3, -4.0);
     for (int i = 0; i < 2; ++i) {
         for (int j = 0; j < 2; ++j) {
             for (int k = 0; k < 2; ++k) {
                 const int n = (i * 2 + j) * 2 + k;
-                disp0[n * 3 + 0] = static_cast<gf::Real>(0.2 * i);
-                disp0[n * 3 + 1] = static_cast<gf::Real>(0.3 * j);
-                disp0[n * 3 + 2] = static_cast<gf::Real>(-0.1 * k);
-                disp1[n * 3 + 0] = static_cast<gf::Real>(0.2 * (i + 1));
-                disp1[n * 3 + 1] = static_cast<gf::Real>(0.3 * j);
-                disp1[n * 3 + 2] = static_cast<gf::Real>(-0.1 * k);
+                disp0[n * 3 + 0] = static_cast<sem::Real>(0.2 * i);
+                disp0[n * 3 + 1] = static_cast<sem::Real>(0.3 * j);
+                disp0[n * 3 + 2] = static_cast<sem::Real>(-0.1 * k);
+                disp1[n * 3 + 0] = static_cast<sem::Real>(0.2 * (i + 1));
+                disp1[n * 3 + 1] = static_cast<sem::Real>(0.3 * j);
+                disp1[n * 3 + 2] = static_cast<sem::Real>(-0.1 * k);
             }
         }
     }

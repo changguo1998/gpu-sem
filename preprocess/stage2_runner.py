@@ -1,4 +1,4 @@
-"""Stage2 runner — wraps gf_preprocess_stage2 C++ executable.
+"""Stage2 runner — wraps sem_preprocess stage2 C++ executable.
 
 Reads material arrays from model.h5 (written by Python after material interp),
 computes λ/μ, solver_dt, nsteps, and pre-flight stats in C++, then writes
@@ -16,21 +16,21 @@ logger = logging.getLogger("preprocess")
 
 
 def _find_stage2_binary() -> str | None:
-    """Locate gf_preprocess_stage2 binary."""
+    """Locate sem_preprocess stage2 binary."""
     this_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(this_dir)
 
     candidates: list[str] = []
-    bin_dir_env = os.environ.get("GF_BIN_DIR")
+    bin_dir_env = os.environ.get("SEM_BIN_DIR")
     if bin_dir_env:
-        candidates.append(os.path.join(bin_dir_env, "gf_preprocess"))
+        candidates.append(os.path.join(bin_dir_env, "sem_preprocess"))
     candidates.extend(
         [
-            os.path.join(project_root, "bin", "gf_preprocess"),
-            os.path.join(project_root, "bin-debug", "gf_preprocess"),
-            os.path.join(this_dir, "cpp", "bin", "gf_preprocess"),
-            os.path.join(this_dir, "cpp", "build", "gf_preprocess"),
-            "gf_preprocess",  # PATH
+            os.path.join(project_root, "bin", "sem_preprocess"),
+            os.path.join(project_root, "bin-debug", "sem_preprocess"),
+            os.path.join(this_dir, "cpp", "bin", "sem_preprocess"),
+            os.path.join(this_dir, "cpp", "build", "sem_preprocess"),
+            "sem_preprocess",  # PATH
         ]
     )
     for cand in candidates:
@@ -41,7 +41,7 @@ def _find_stage2_binary() -> str | None:
 
 
 def run_stage2(model_path: str) -> dict[str, str]:
-    """Run gf_preprocess_stage2, return parsed STAT_* values.
+    """Run sem_preprocess stage2, return parsed STAT_* values.
 
     Args:
         model_path: Path to model.h5 (must have /config/, /field/cell/{vp,vs,density}).
@@ -55,7 +55,7 @@ def run_stage2(model_path: str) -> dict[str, str]:
     binary = _find_stage2_binary()
     if binary is None:
         raise RuntimeError(
-            "gf_preprocess_stage2 not found. Build with: cmake --build preprocess/cpp/build"
+            "sem_preprocess stage2 not found. Build with: cmake --build preprocess/cpp/build"
         )
 
     cmd = [binary, "stage2", os.path.abspath(model_path)]

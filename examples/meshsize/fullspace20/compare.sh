@@ -8,7 +8,7 @@ set -euo pipefail
 CASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$CASE_DIR/../../.." && pwd)"
 BIN="${PROJECT_ROOT}/bin"
-MEMLIMIT="${PROJECT_ROOT}/scripts/with_mem_limit.sh" # host RAM cap (GF_MEM_LIMIT_GB, 0=off)
+MEMLIMIT="${PROJECT_ROOT}/scripts/with_mem_limit.sh" # host RAM cap (SEM_MEM_LIMIT_GB, 0=off)
 
 # ── Environment ──────────────────────────────────────────
 source "${PROJECT_ROOT}/scripts/env.sh" >/dev/null 2>&1 || true
@@ -36,10 +36,10 @@ echo ""
 echo "=== Stage 2: Preprocess (cpp) ==="
 cd "${CASE_DIR}"
 cmake -S "${PROJECT_ROOT}" -B "${PROJECT_ROOT}/build" \
-	-DGF_DEVICE_BACKEND=CPU \
-	-DGF_USER_CONFIG="${CASE_DIR}/config_user_fullspace.cpp" \
+	-DSEM_DEVICE_BACKEND=CPU \
+	-DSEM_USER_CONFIG="${CASE_DIR}/config_user_fullspace.cpp" \
 	>/dev/null 2>&1
-cmake --build "${PROJECT_ROOT}/build" --target gf_preprocess -j"$(nproc)" >/dev/null 2>&1
+cmake --build "${PROJECT_ROOT}/build" --target sem_preprocess -j"$(nproc)" >/dev/null 2>&1
 echo "  C++ preprocessor built"
 
 export PYTHONPATH="${PROJECT_ROOT}"
@@ -74,13 +74,13 @@ nvidia-smi >/dev/null 2>&1 || {
 	exit 0
 }
 
-GFSOLVER="${BIN}/gf_solver_elastic_cuda"
-[ -x "${GFSOLVER}" ] || {
-	echo "FAIL: CUDA solver not found: ${GFSOLVER}"
+SEM_SOLVER="${BIN}/sem_solver_elastic_cuda"
+[ -x "${SEM_SOLVER}" ] || {
+	echo "FAIL: CUDA solver not found: ${SEM_SOLVER}"
 	exit 1
 }
 
-"${MEMLIMIT}" -- "${GFSOLVER}" --output-dir output 2>&1 | grep "complete" || {
+"${MEMLIMIT}" -- "${SEM_SOLVER}" --output-dir output 2>&1 | grep "complete" || {
 	echo "FAIL: solver failed"
 	exit 1
 }
@@ -124,8 +124,8 @@ echo ""
 echo "=== Stage 5: Analytical comparison (Stokes full-space) ==="
 cd "${CASE_DIR}"
 
-if [ "${GF_SKIP_STAGE6:-0}" = "1" ]; then
-	echo "  (skipped — GF_SKIP_STAGE6=1)"
+if [ "${SEM_SKIP_STAGE6:-0}" = "1" ]; then
+	echo "  (skipped — SEM_SKIP_STAGE6=1)"
 else
 python3 "${PROJECT_ROOT}/examples/_shared/analytical_compare.py" output/ --fullspace 2>&1 || {
 	echo "WARNING: analytical comparison returned non-zero"

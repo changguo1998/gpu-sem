@@ -11,66 +11,66 @@ endif()
 include(Catch)
 
 # ---------------------------------------------------------------
-# Forward solver tests (require MPI — link libgf_elastic)
+# Forward solver tests (require MPI — link sem_elastic)
 # ---------------------------------------------------------------
 
 if(MPI_FOUND)
     # Build helper — creates test executable with proper includes/link
-    function(add_gf_test_build name source)
+    function(add_sem_test_build name source)
         add_executable(${name} ${source})
         target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
                                                    ${HDF5_INCLUDE_DIRS})
-        target_link_libraries(${name} PRIVATE libgf_elastic Catch2::Catch2WithMain MPI::MPI_CXX
+        target_link_libraries(${name} PRIVATE sem_elastic Catch2::Catch2WithMain MPI::MPI_CXX
                                               ${HDF5_C_LIBRARIES})
         target_compile_features(${name} PRIVATE cxx_std_17)
     endfunction()
 
     # Full test helper — build + auto-discover test cases
-    function(add_gf_test name source)
-        add_gf_test_build(${name} ${source})
+    function(add_sem_test name source)
+        add_sem_test_build(${name} ${source})
         catch_discover_tests(${name})
     endfunction()
 
     # GLL quadrature tests
-    add_gf_test(test_gll test_gll.cpp)
+    add_sem_test(test_gll test_gll.cpp)
 
     # Element residual tests (core physics — matrix-free K·u)
-    add_gf_test(test_element test_element.cpp)
+    add_sem_test(test_element test_element.cpp)
 
     # PML damping tests
-    add_gf_test(test_pml test_pml.cpp)
+    add_sem_test(test_pml test_pml.cpp)
 
     # SLS attenuation tests
-    add_gf_test(test_sls test_sls.cpp)
+    add_sem_test(test_sls test_sls.cpp)
 
     # Finite-Q constitutive response against SPECFEM reference parameters.
     add_executable(test_sls_finite_q test_sls_finite_q.cpp)
     target_include_directories(test_sls_finite_q PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
                                                          ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(test_sls_finite_q PRIVATE libgf_visco Catch2::Catch2WithMain
-                                                    MPI::MPI_CXX ${HDF5_C_LIBRARIES})
+    target_link_libraries(test_sls_finite_q PRIVATE sem_visco Catch2::Catch2WithMain MPI::MPI_CXX
+                                                    ${HDF5_C_LIBRARIES})
     target_compile_features(test_sls_finite_q PRIVATE cxx_std_17)
     catch_discover_tests(test_sls_finite_q)
 
     # I/O round-trip tests (HDF5)
-    add_gf_test(test_io test_io.cpp)
+    add_sem_test(test_io test_io.cpp)
 
     # Restart round-trip tests (HDF5 + C-PML state)
-    add_gf_test(test_restart test_restart.cpp)
+    add_sem_test(test_restart test_restart.cpp)
 
     # Record writer tests (HDF5) — unified schema across Debug and Release
-    add_gf_test(test_record test_record.cpp)
+    add_sem_test(test_record test_record.cpp)
 
     # Station recorder tests (HDF5, shard merge, resume truncation)
-    add_gf_test(test_station test_station.cpp)
+    add_sem_test(test_station test_station.cpp)
     # Assembly tests
-    add_gf_test(test_assembly test_assembly.cpp)
+    add_sem_test(test_assembly test_assembly.cpp)
 
     # Exchange tests (MPI, requires mpirun -np 2 for multi-rank cases)
     add_executable(test_exchange test_exchange.cpp)
     target_include_directories(test_exchange PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
                                                      ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(test_exchange PRIVATE libgf_elastic Catch2::Catch2 MPI::MPI_CXX
+    target_link_libraries(test_exchange PRIVATE sem_elastic Catch2::Catch2 MPI::MPI_CXX
                                                 ${HDF5_C_LIBRARIES})
     target_compile_features(test_exchange PRIVATE cxx_std_17)
 
@@ -91,19 +91,18 @@ endif()
 # ---------------------------------------------------------------
 # CUDA element residual tests (requires CUDA toolkit, no MPI needed)
 # ---------------------------------------------------------------
-if(TARGET libgf_elastic_cuda_nompi)
+if(TARGET sem_elastic_cuda_nompi)
     add_executable(test_element_cuda test_element_cuda.cu)
     target_include_directories(test_element_cuda PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include
                                                          ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(
-        test_element_cuda PRIVATE libgf_elastic_cuda_nompi Catch2::Catch2WithMain
-                                  ${HDF5_C_LIBRARIES} CUDA::cudart)
+    target_link_libraries(test_element_cuda PRIVATE sem_elastic_cuda_nompi Catch2::Catch2WithMain
+                                                    ${HDF5_C_LIBRARIES} CUDA::cudart)
     target_compile_features(test_element_cuda PRIVATE cxx_std_17)
-    target_compile_definitions(test_element_cuda PRIVATE GF_WITH_CUDA GF_ACTIVE_BACKEND=1)
+    target_compile_definitions(test_element_cuda PRIVATE SEM_WITH_CUDA SEM_ACTIVE_BACKEND=1)
     target_compile_options(test_element_cuda
                            PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
     set_target_properties(test_element_cuda PROPERTIES CUDA_ARCHITECTURES
-                                                       "${GF_CUDA_ARCHITECTURES}")
+                                                       "${SEM_CUDA_ARCHITECTURES}")
     catch_discover_tests(test_element_cuda)
 
     message(STATUS "CUDA element tests enabled")

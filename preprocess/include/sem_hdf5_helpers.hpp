@@ -1,7 +1,7 @@
 #pragma once
-/// gf_hdf5_helpers.hpp — common HDF5 I/O utilities for preprocess C++ code
+/// sem_hdf5_helpers.hpp — common HDF5 I/O utilities for preprocess C++ code
 ///
-/// Shared by gf_preprocess.cpp, metis_partition.cpp, config_writer.cpp.
+/// Shared by sem_preprocess.cpp, metis_partition.cpp, config_writer.cpp.
 
 #include <hdf5.h>
 
@@ -9,7 +9,7 @@
 #include <cstdlib>
 #include <vector>
 
-namespace gf {
+namespace sem {
 namespace h5 {
 
 /// Create link creation property list with intermediate group creation enabled.
@@ -143,4 +143,4 @@ inline std::vector<hsize_t> get_dims(hid_t fid, const char* name) {
 }
 
 }  // namespace h5
-}  // namespace gf
+}  // namespace sem

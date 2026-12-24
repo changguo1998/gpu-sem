@@ -16,7 +16,7 @@ from preprocess.pml_cpml import compute_cpml_parameters
 from tools.gmsh_to_hdf5 import extract_topology, write_topology
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-RUN_CPP_SMOKE = os.environ.get("GF_RUN_CPP_PREPROCESS_SMOKE") == "1"
+RUN_CPP_SMOKE = os.environ.get("SEM_RUN_CPP_PREPROCESS_SMOKE") == "1"
 
 
 def _run(command: list[str], *, cwd: Path) -> None:
@@ -41,16 +41,16 @@ def _assert_uncompressed(group: h5py.Group | h5py.File) -> None:
     group.visititems(check_dataset)
 
 
-@pytest.mark.skipif(not RUN_CPP_SMOKE, reason="set GF_RUN_CPP_PREPROCESS_SMOKE=1")
+@pytest.mark.skipif(not RUN_CPP_SMOKE, reason="set SEM_RUN_CPP_PREPROCESS_SMOKE=1")
 @pytest.mark.parametrize("bottom_width", [1000.0, 1250.0])
 def test_cpp_run_writes_solver_ready_partitions(tmp_path: Path, bottom_width: float) -> None:
     """C++ run should feed a two-rank MPI forward solve without Python preprocessing."""
     mpirun = shutil.which("mpirun")
-    solver = PROJECT_ROOT / "bin/gf_solver_elastic_mpi"
+    solver = PROJECT_ROOT / "bin/sem_solver_elastic_mpi"
     if mpirun is None:
         pytest.skip("mpirun is unavailable")
     if not solver.is_file():
-        pytest.skip("gf_solver_elastic_mpi is not built")
+        pytest.skip("sem_solver_elastic_mpi is not built")
 
     model_path = tmp_path / "model.h5"
     mesh = create_regular_hex_mesh(4, 4, 4, 4000.0, 4000.0, 4000.0)
@@ -67,14 +67,14 @@ def test_cpp_run_writes_solver_ready_partitions(tmp_path: Path, bottom_width: fl
             str(PROJECT_ROOT / "preprocess/cpp"),
             "-B",
             str(build_dir),
-            f"-DGF_USER_CONFIG={config_source}",
-            f"-DGF_RUNTIME_OUTPUT_DIRECTORY={runtime_dir}",
+            f"-DSEM_USER_CONFIG={config_source}",
+            f"-DSEM_RUNTIME_OUTPUT_DIRECTORY={runtime_dir}",
         ],
         cwd=tmp_path,
     )
     _run(["cmake", "--build", str(build_dir), "-j4"], cwd=tmp_path)
 
-    preprocessor = runtime_dir / "gf_preprocess"
+    preprocessor = runtime_dir / "sem_preprocess"
     _run(
         [
             str(preprocessor),

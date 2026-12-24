@@ -20,7 +20,7 @@ SKIP_EXPR=()
 for d in "${SKIP_DIRS[@]}"; do SKIP_EXPR+=(-path "*/$d" -prune -o); done
 ALL_TMP=$(mktemp)
 trap 'rm -rf "$ALL_TMP"' EXIT
-find . "${SKIP_EXPR[@]}" -path '*/greenfun' -prune -o -type f -print >"$ALL_TMP"
+find . "${SKIP_EXPR[@]}" -type f -print >"$ALL_TMP"
 
 echo "plan to format $(cat "$ALL_TMP" | wc -l) files"
 

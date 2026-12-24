@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ===========================================================================
-# scripts/install.sh — gf-calculation install wrapper (Linux FHS)
+# scripts/install.sh — gpu-sem install wrapper (Linux FHS)
 # ===========================================================================
 #
-# Builds and installs gf-calculation to a specified prefix (default: /usr/local).
+# Builds and installs gpu-sem to a specified prefix (default: /usr/local).
 #
 # Usage:
 #   scripts/install.sh                                     # → /usr/local
-#   scripts/install.sh --prefix /opt/gf-calculation        # custom prefix
+#   scripts/install.sh --prefix /opt/gpu-sem        # custom prefix
 #   scripts/install.sh --prefix ~/.local --backend cpu     # user install
 #
 # Options:
@@ -45,7 +45,7 @@ Options:
 
 Examples:
   $0                                          # → /usr/local, auto-backend
-  $0 --prefix /opt/gf-calculation             # custom prefix
+  $0 --prefix /opt/gpu-sem             # custom prefix
   $0 --prefix ~/.local --backend cpu          # user install, CPU only
 EOF
 	exit "$code"
@@ -100,7 +100,7 @@ if [ -f "${SCRIPT_DIR}/env.sh" ]; then
 	source "${SCRIPT_DIR}/env.sh" 2>/dev/null || true
 fi
 
-echo -e "${GREEN}=== gf-calculation install ===${NC}"
+echo -e "${GREEN}=== gpu-sem install ===${NC}"
 echo "  Prefix:  ${PREFIX}"
 echo "  Backend: ${BACKEND}"
 echo ""
@@ -124,7 +124,7 @@ if command -v spack &>/dev/null; then
 	done
 fi
 
-cmake_args=(-S "$PROJECT_ROOT" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DGF_DEVICE_BACKEND="$BACKEND")
+cmake_args=(-S "$PROJECT_ROOT" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DSEM_DEVICE_BACKEND="$BACKEND")
 if [ -n "$spack_prefixes" ]; then
 	cmake_args+=(-DCMAKE_PREFIX_PATH="$spack_prefixes")
 fi
@@ -152,7 +152,7 @@ echo ""
 
 if [ -d "${PREFIX}/bin" ]; then
 	echo "Binaries installed to ${PREFIX}/bin/:"
-	for f in "${PREFIX}"/bin/gf_* "${PREFIX}"/bin/*.sh; do
+	for f in "${PREFIX}"/bin/sem_* "${PREFIX}"/bin/*.sh; do
 		if [ -f "$f" ]; then
 			printf "  %s\n" "$(basename "$f")"
 		fi
@@ -164,5 +164,5 @@ echo "Add ${PREFIX}/bin to your PATH:"
 echo "  export PATH=\"${PREFIX}/bin:\$PATH\""
 echo ""
 echo "To uninstall:"
-echo "  rm -f ${PREFIX}/bin/gf_* ${PREFIX}/bin/solver.sh"
+echo "  rm -f ${PREFIX}/bin/sem_* ${PREFIX}/bin/solver.sh"
 echo "  rm -f ${PREFIX}/bin/build.sh ${PREFIX}/bin/env.sh ${PREFIX}/bin/with_mem_limit.sh"

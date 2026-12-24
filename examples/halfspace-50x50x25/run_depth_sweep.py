@@ -13,7 +13,7 @@ CASE = ROOT / "examples/halfspace-50x50x25"
 RESULTS = CASE / "depth_sweep"
 RESULTS.mkdir(exist_ok=True)
 PYTHON = ROOT / ".venv/bin/python"
-PREPROCESS = ROOT / "bin-cpp-halfspace/gf_preprocess"
+PREPROCESS = ROOT / "bin-cpp-halfspace/sem_preprocess"
 
 
 def run(command, log_path, environment):
@@ -37,8 +37,8 @@ for depth_m in (500, 200, 100, 50, 10):
     destination.mkdir(exist_ok=True)
     environment = dict(
         os.environ,
-        GF_SOURCE_DEPTH_M=str(depth_m),
-        GF_REUSE_PREPROCESSED="1",
+        SEM_SOURCE_DEPTH_M=str(depth_m),
+        SEM_REUSE_PREPROCESSED="1",
         PYTHONPATH=str(ROOT),
         OMP_NUM_THREADS="8",
     )

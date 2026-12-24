@@ -3,9 +3,9 @@
 #include <cstddef>
 #include <vector>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 /// Perform MPI halo exchange for the residual/field array.
 ///
@@ -23,7 +23,7 @@ namespace gf {
 /// \param field     Current field values [n_dof], modified in place (accumulate)
 /// \param n_dof_per_node  DOF per GLL node (3 for displacement/velocity)
 void exchange_halo(const std::vector<RankData::ExchangePattern>& patterns,
-                   std::vector<gf::Real>& field, int n_dof_per_node = 3);
+                   std::vector<sem::Real>& field, int n_dof_per_node = 3);
 
 /// MPI halo exchange with MAX reduction instead of summation.
 ///
@@ -38,4 +38,4 @@ void exchange_halo(const std::vector<RankData::ExchangePattern>& patterns,
 void exchange_halo_max(const std::vector<RankData::ExchangePattern>& patterns,
                        std::vector<double>& field, int n_dof_per_node = 3);
 
-}  // namespace gf
+}  // namespace sem

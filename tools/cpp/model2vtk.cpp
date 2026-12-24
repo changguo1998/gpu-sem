@@ -20,8 +20,8 @@
 #include "topology.hpp"
 #include "vtk_writer.hpp"
 
-using namespace gf_topology;
-using namespace gf_h5io;
+using namespace sem_topology;
+using namespace sem_h5io;
 
 // ── CLI ────────────────────────────────────────────────────────────
 static void print_usage(const char* prog) {
@@ -340,7 +340,7 @@ int main(int argc, char** argv) {
     std::string out_path = vtk_dir + "/model.vtk";
     std::cout << "[model_to_vtk] Writing " << out_path << "\n";
 
-    gf_vtk::VtkWriter vtk(out_path, "model.h5 converted to VTK (C++)");
+    sem_vtk::VtkWriter vtk(out_path, "model.h5 converted to VTK (C++)");
 
     // Points
     vtk.write_points(vertex_coords_out);

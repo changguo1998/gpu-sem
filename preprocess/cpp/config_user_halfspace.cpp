@@ -1,13 +1,13 @@
 /// config_user_halfspace.cpp — halfspace example user config for static linking
 ///
-/// Build: cmake -B build -DGF_USER_CONFIG=preprocess/cpp/config_user_halfspace.cpp
+/// Build: cmake -B build -DSEM_USER_CONFIG=preprocess/cpp/config_user_halfspace.cpp
 
 #include <cmath>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 
 /// Return the simulation configuration for this example.
 Config get_config() {
@@ -84,4 +84,4 @@ void evaluate_density(std::size_t n, const double* /*x*/, const double* /*y*/, c
         result[i] = 2700.0;
 }
 
-}  // namespace gf
+}  // namespace sem

@@ -14,15 +14,15 @@
 #include <vector>
 
 #include "debug.hpp"
-#include "gf_config.h"
-#include "gf_hdf5_helpers.hpp"
+#include "sem_config.hpp"
+#include "sem_hdf5_helpers.hpp"
 
 // METIS C API (spack-installed)
 extern "C" {
 #include <metis.h>
 }
 
-namespace gf {
+namespace sem {
 namespace {
 
 // ── Face GLL node ordering ─────────────────────────────────────────────────
@@ -74,7 +74,7 @@ std::vector<int> face_gll_nodes(int face_index, int ngll) {
 // ═════════════════════════════════════════════════════════════════════════════
 
 void partition_metis(const char* model_path, int n_ranks) {
-    GF_PREPROCESS_DEBUG_LOG("=== METIS partition ===\n");
+    SEM_PREPROCESS_DEBUG_LOG("=== METIS partition ===\n");
 
     hid_t model_fid = h5::open_or_fail(model_path, H5F_ACC_RDWR);
 
@@ -98,7 +98,7 @@ void partition_metis(const char* model_path, int n_ranks) {
         H5Sclose(attr_space);
         H5Dclose(ds_etr);
         H5Fclose(model_fid);
-        GF_PREPROCESS_DEBUG_LOG("  Single rank — all %d elements on rank 0\n", n_cell);
+        SEM_PREPROCESS_DEBUG_LOG("  Single rank — all %d elements on rank 0\n", n_cell);
         return;
     }
 
@@ -158,8 +158,8 @@ void partition_metis(const char* model_path, int n_ranks) {
         std::exit(1);
     }
 
-    GF_PREPROCESS_DEBUG_LOG("  METIS: %d elements → %d ranks, edgecut=%d\n", n_cell, n_ranks,
-                            static_cast<int>(edgecut));
+    SEM_PREPROCESS_DEBUG_LOG("  METIS: %d elements → %d ranks, edgecut=%d\n", n_cell, n_ranks,
+                             static_cast<int>(edgecut));
 
     // Write element_to_rank (METIS returns 0-based partition)
     std::vector<int32_t> element_to_rank(n_cell);
@@ -187,7 +187,7 @@ void partition_metis(const char* model_path, int n_ranks) {
 // ═════════════════════════════════════════════════════════════════════════════
 
 void compute_global_node_ids(const char* model_path, int ngll) {
-    GF_PREPROCESS_DEBUG_LOG("=== Global node numbering (topology) ===\n");
+    SEM_PREPROCESS_DEBUG_LOG("=== Global node numbering (topology) ===\n");
 
     hid_t model_fid = h5::open_or_fail(model_path, H5F_ACC_RDWR);
 
@@ -256,8 +256,8 @@ void compute_global_node_ids(const char* model_path, int ngll) {
             global_node_ids[flat] = next_global_id++;
     }
 
-    GF_PREPROCESS_DEBUG_LOG("  Global nodes: %d (n_cell=%d, ngll=%d)\n", next_global_id, n_cell,
-                            ngll);
+    SEM_PREPROCESS_DEBUG_LOG("  Global nodes: %d (n_cell=%d, ngll=%d)\n", next_global_id, n_cell,
+                             ngll);
 
     // Write to HDF5
     std::vector<hsize_t> gnode_dims = {static_cast<hsize_t>(n_cell), static_cast<hsize_t>(ngll),
@@ -267,4 +267,4 @@ void compute_global_node_ids(const char* model_path, int ngll) {
     H5Fclose(model_fid);
 }
 
-}  // namespace gf
+}  // namespace sem

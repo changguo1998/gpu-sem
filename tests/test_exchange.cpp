@@ -12,10 +12,10 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <vector>
 
-#include "gf/exchange.hpp"
-#include "gf/types.hpp"
+#include "sem/exchange.hpp"
+#include "sem/types.hpp"
 
-using namespace gf;
+using namespace sem;
 using Catch::Matchers::WithinAbs;
 
 int main(int argc, char* argv[]) {
@@ -64,7 +64,7 @@ TEST_CASE("Exchange halo transfers data between two ranks", "[exchange][mpi]") {
     REQUIRE(patterns.size() == 1);
 
     // Each rank has a field of length 12 (6 owned + 6 ghost)
-    std::vector<gf::Real> field(12, 0.0);
+    std::vector<sem::Real> field(12, 0.0);
 
     // Rank 0 fills DOFs 0..5 with [10, 11, 12, 13, 14, 15]
     // Rank 1 fills DOFs 0..5 with [20, 21, 22, 23, 24, 25]
@@ -125,7 +125,7 @@ TEST_CASE("Exchange accumulate adds received data (CG-SEM assembly)", "[exchange
     patterns.push_back(pat);
 
     // Each rank has field = [1.0, 2.0, 3.0, ...]
-    std::vector<gf::Real> field(6, 0.0);
+    std::vector<sem::Real> field(6, 0.0);
     for (int i = 0; i < 6; ++i)
         field[i] = rank * 10.0 + i + 1.0;
 
@@ -152,7 +152,7 @@ TEST_CASE("Exchange accumulate adds received data (CG-SEM assembly)", "[exchange
 
 TEST_CASE("Exchange with empty patterns is no-op", "[exchange]") {
     std::vector<RankData::ExchangePattern> empty;
-    std::vector<gf::Real> field = {1.0, 2.0, 3.0, 4.0, 5.0};
+    std::vector<sem::Real> field = {1.0, 2.0, 3.0, 4.0, 5.0};
 
     // Should not crash or modify field
     exchange_halo(empty, field, 1);

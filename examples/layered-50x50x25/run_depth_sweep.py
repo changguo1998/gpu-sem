@@ -12,7 +12,7 @@ RESULTS = CASE / "depth_sweep"
 DEPTHS_M = (0, 1, 10, 100, 500, 900, 1100)
 PYTHON = ROOT / ".venv/bin/python"
 PREPROCESS_BUILD = ROOT / "build/preprocess-layered-50x50x25"
-PREPROCESS_BIN = PREPROCESS_BUILD / "bin/gf_preprocess"
+PREPROCESS_BIN = PREPROCESS_BUILD / "bin/sem_preprocess"
 
 
 def run(command, log_path, environment, cwd=CASE):
@@ -49,14 +49,14 @@ def main():
             str(ROOT / "preprocess/cpp"),
             "-B",
             str(PREPROCESS_BUILD),
-            f"-DGF_USER_CONFIG={CASE / 'config_user.cpp'}",
-            f"-DGF_RUNTIME_OUTPUT_DIRECTORY={PREPROCESS_BIN.parent}",
+            f"-DSEM_USER_CONFIG={CASE / 'config_user.cpp'}",
+            f"-DSEM_RUNTIME_OUTPUT_DIRECTORY={PREPROCESS_BIN.parent}",
         ],
         CASE / "build_configure.log",
         environment,
     )
     run(
-        ["cmake", "--build", str(PREPROCESS_BUILD), "--target", "gf_preprocess", "-j8"],
+        ["cmake", "--build", str(PREPROCESS_BUILD), "--target", "sem_preprocess", "-j8"],
         CASE / "build.log",
         environment,
     )
@@ -65,7 +65,7 @@ def main():
         destination = RESULTS / f"depth_{depth_m:04d}m"
         destination.mkdir()
         run_environment = dict(
-            environment, GF_SOURCE_DEPTH_M="-1" if depth_m == 0 else str(depth_m)
+            environment, SEM_SOURCE_DEPTH_M="-1" if depth_m == 0 else str(depth_m)
         )
         print(f"START source depth={depth_m} m", flush=True)
         case_started = time.monotonic()
@@ -119,7 +119,7 @@ def main():
         # Run single 3D force vector forward solve with station output.
         (CASE / "output").mkdir(parents=True, exist_ok=True)
         run(
-            [str(ROOT / "bin-debug/gf_solver_elastic_cuda"), "--output-dir", "output"],
+            [str(ROOT / "bin-debug/sem_solver_elastic_cuda"), "--output-dir", "output"],
             destination / "forward.log",
             run_environment,
         )

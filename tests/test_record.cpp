@@ -6,9 +6,9 @@
 #include <string>
 #include <vector>
 
-#include "gf/record.hpp"
+#include "sem/record.hpp"
 
-using namespace gf;
+using namespace sem;
 
 TEST_CASE("RecordWriter writes map and configurable subset of fields", "[record]") {
     const std::string output_dir = "test_record_output_subset";
@@ -30,8 +30,8 @@ TEST_CASE("RecordWriter writes map and configurable subset of fields", "[record]
     RecordWriter writer(output_dir, 3, output_cells, global_ids, 4, ngll, settings, 3, 1);
     writer.write_map();
 
-    std::vector<gf::Real> disp(output_cells.size() * n_node * 3, 1.5);
-    std::vector<gf::Real> strain(output_cells.size() * n_node * 6, -0.25);
+    std::vector<sem::Real> disp(output_cells.size() * n_node * 3, 1.5);
+    std::vector<sem::Real> strain(output_cells.size() * n_node * 6, -0.25);
     writer.write_step(4, 0.04, disp.data(), nullptr, nullptr, strain.data());
 
     const std::string map_path = output_dir + "/wavefield_map_3.h5";
@@ -99,7 +99,7 @@ TEST_CASE("RecordWriter defaults to float32 and skips empty step files", "[recor
 
     RecordWriter writer(output_dir, 1, {0}, {5}, 1, ngll, settings, 1, 1);
     writer.write_map();
-    std::vector<gf::Real> vel(n_node * 3, 2.0);
+    std::vector<sem::Real> vel(n_node * 3, 2.0);
     writer.write_step(2, 0.02, nullptr, vel.data(), nullptr, nullptr);
 
     const std::string rec_path = output_dir + "/record_1_2.h5";

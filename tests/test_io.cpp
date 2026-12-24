@@ -9,10 +9,10 @@
 #include <string>
 #include <vector>
 
-#include "gf/io.hpp"
-#include "gf/types.hpp"
+#include "sem/io.hpp"
+#include "sem/types.hpp"
 
-using namespace gf;
+using namespace sem;
 using Catch::Matchers::WithinAbs;
 
 // Helper: create synthetic partition file

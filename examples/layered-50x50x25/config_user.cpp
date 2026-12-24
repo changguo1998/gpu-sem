@@ -4,9 +4,9 @@
 #include <cstdlib>
 #include <vector>
 
-#include "gf_config.h"
+#include "sem_config.hpp"
 
-namespace gf {
+namespace sem {
 
 Config get_config() {
     Config config;
@@ -32,7 +32,7 @@ Config get_config() {
     config.pml_zmax = 5;
     config.source_x_m = 18500.0;
     config.source_y_m = 25500.0;
-    const char* source_depth = std::getenv("GF_SOURCE_DEPTH_M");
+    const char* source_depth = std::getenv("SEM_SOURCE_DEPTH_M");
     config.source_z_m = source_depth == nullptr ? 100.0 : std::strtod(source_depth, nullptr);
     config.source_force_vector = {0.0, 0.0, 1.0};
     config.source_force_amplitude_n = 1.0e20;
@@ -87,4 +87,4 @@ void evaluate_density(std::size_t count, const double*, const double*, const dou
         result[index] = depth_m[index] <= 1000.0 + 1.0e-6 ? 2500.0 : 2700.0;
 }
 
-}  // namespace gf
+}  // namespace sem

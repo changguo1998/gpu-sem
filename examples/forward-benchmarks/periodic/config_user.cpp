@@ -1,6 +1,6 @@
 #include "../benchmark.hpp"
 
-namespace gf::benchmark::periodic {
+namespace sem::benchmark::periodic {
 
 constexpr Material medium = uniform;
 constexpr double side_m = 15000;
@@ -19,12 +19,12 @@ struct PlaneWave {
 constexpr PlaneWave longitudinal{3, 'x', 1.0e-6};
 constexpr PlaneWave transverse{-5, 'y', 1.0e-6};
 
-}  // namespace gf::benchmark::periodic
+}  // namespace sem::benchmark::periodic
 
 #include <iostream>
 
 int main() {
-    using namespace gf::benchmark::periodic;
+    using namespace sem::benchmark::periodic;
     static_assert(periodic_axes[0] && periodic_axes[1] && periodic_axes[2]);
     std::cout << side_m << " " << polynomial_order << " " << duration_s << " " << medium.vp_m_s
               << " " << medium.vs_m_s << " " << medium.density_kg_m3 << std::endl;

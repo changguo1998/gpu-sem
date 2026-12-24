@@ -5,7 +5,7 @@
  * results back to mesh.h5.
  *
  * Usage:
- *   gf_preprocess stage1 <mesh.h5> \
+ *   sem_preprocess stage1 <mesh.h5> \
  *       --N <N> --cfl-safety <val> --nx <nx> --ny <ny> \
  *       --pml-xmin <n> --pml-xmax <n> --pml-ymin <n> --pml-ymax <n> --pml-zmax <n>
  *
@@ -899,7 +899,7 @@ static void print_cfl_info(double h_min, double cfl_safety) {
 int stage1_main(int argc, char** argv) {
     if (argc < 2) {
         fprintf(stderr,
-                "Usage: gf_preprocess stage1 <model.h5> [options]\\n"
+                "Usage: sem_preprocess stage1 <model.h5> [options]\\n"
                 "  --N <N>                 Polynomial order (required)\\n"
                 "  --cfl-safety <float>    CFL safety factor, 0 < val < 1 (required)\\n"
                 "  --nx <n>                Elements in X direction\\n"
@@ -970,9 +970,9 @@ int stage1_main(int argc, char** argv) {
 
     // Read topology
     Topology topo = read_topology(mesh_path);
-    GF_PREPROCESS_DEBUG_LOG("Topology: n_cell=%lld, n_vertex=%lld, n_surface=%lld, n_edge=%lld\n",
-                            (long long)topo.n_cell, (long long)topo.n_vertex,
-                            (long long)topo.n_surface, (long long)topo.n_edge);
+    SEM_PREPROCESS_DEBUG_LOG("Topology: n_cell=%lld, n_vertex=%lld, n_surface=%lld, n_edge=%lld\n",
+                             (long long)topo.n_cell, (long long)topo.n_vertex,
+                             (long long)topo.n_surface, (long long)topo.n_edge);
 
     // Read domain bounds from /domain/ attrs (written by mesh generator or Python)
     double domain_bounds[6] = {0, 0, 0, 0, 0, 0};
@@ -1014,13 +1014,13 @@ int stage1_main(int argc, char** argv) {
         H5Fclose(fid);
     }
 
-    GF_PREPROCESS_DEBUG_LOG("Domain: x=[%g,%g] y=[%g,%g] z=[%g,%g]\n", domain_bounds[0],
-                            domain_bounds[1], domain_bounds[2], domain_bounds[3], domain_bounds[4],
-                            domain_bounds[5]);
-    GF_PREPROCESS_DEBUG_LOG("N=%d, ngll=%d, cfl_safety=%g\n", N, N + 1, cfl_safety);
-    GF_PREPROCESS_DEBUG_LOG("PML thickness: [%g %g %g %g %g %g]\n", pml_thickness[0],
-                            pml_thickness[1], pml_thickness[2], pml_thickness[3], pml_thickness[4],
-                            pml_thickness[5]);
+    SEM_PREPROCESS_DEBUG_LOG("Domain: x=[%g,%g] y=[%g,%g] z=[%g,%g]\n", domain_bounds[0],
+                             domain_bounds[1], domain_bounds[2], domain_bounds[3],
+                             domain_bounds[4], domain_bounds[5]);
+    SEM_PREPROCESS_DEBUG_LOG("N=%d, ngll=%d, cfl_safety=%g\n", N, N + 1, cfl_safety);
+    SEM_PREPROCESS_DEBUG_LOG("PML thickness: [%g %g %g %g %g %g]\n", pml_thickness[0],
+                             pml_thickness[1], pml_thickness[2], pml_thickness[3],
+                             pml_thickness[4], pml_thickness[5]);
 
     // Step: boundary detection (pure topology, no material needed)
     int64_t n_surface = topo.n_surface;
@@ -1029,14 +1029,14 @@ int stage1_main(int argc, char** argv) {
     std::vector<int64_t> bd_is_pml(n_cell, 0);  // 1-layer (not used if grid PML active)
     detect_boundaries(topo, domain_bounds, pml_thickness[4] > 0.0, boundary_tag.data(),
                       bd_is_pml.data());
-    GF_PREPROCESS_DEBUG_LOG("Boundary: %lld free, %lld absorbing\n",
-                            (long long)std::count(boundary_tag.begin(), boundary_tag.end(), 1),
-                            (long long)std::count(boundary_tag.begin(), boundary_tag.end(), 2));
+    SEM_PREPROCESS_DEBUG_LOG("Boundary: %lld free, %lld absorbing\n",
+                             (long long)std::count(boundary_tag.begin(), boundary_tag.end(), 1),
+                             (long long)std::count(boundary_tag.begin(), boundary_tag.end(), 2));
 
     ComputeResult res =
         compute_all(topo, N, cfl_safety, pml_thickness, domain_bounds, nx_elements, ny_elements);
 
-    GF_PREPROCESS_DEBUG_LOG("Computation done. h_min=%.15e\n", res.cfl_dt);
+    SEM_PREPROCESS_DEBUG_LOG("Computation done. h_min=%.15e\n", res.cfl_dt);
 
     // Write results to HDF5
     write_results(mesh_path, topo.n_cell, N + 1, res, cfl_safety, res.cfl_dt);
@@ -1067,6 +1067,6 @@ int stage1_main(int argc, char** argv) {
     // Print CFL info for Python
     print_cfl_info(res.cfl_dt, cfl_safety);
 
-    GF_PREPROCESS_DEBUG_LOG("Done. Wrote coords, dxi_dx, jacobian, mass, damping, info\n");
+    SEM_PREPROCESS_DEBUG_LOG("Done. Wrote coords, dxi_dx, jacobian, mass, damping, info\n");
     return 0;
 }

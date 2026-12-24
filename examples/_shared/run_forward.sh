@@ -30,7 +30,7 @@ if [[ $backend == --check ]]; then
     trap 'rm -rf -- "$work"' EXIT
 else
     for mode in "${physics[@]}"; do
-        solver="${GF_BIN_DIR:-$root/bin-debug}/gf_solver_${mode}_$suffix"
+        solver="${SEM_BIN_DIR:-$root/bin-debug}/sem_solver_${mode}_$suffix"
         if [[ ! -x $solver ]]; then
             echo "Missing solver: $solver" >&2
             exit 1
@@ -61,7 +61,7 @@ prepare_config() {
 }
 
 for mode in "${physics[@]}"; do
-    solver="${GF_BIN_DIR:-$root/bin-debug}/gf_solver_${mode}_$suffix"
+    solver="${SEM_BIN_DIR:-$root/bin-debug}/sem_solver_${mode}_$suffix"
     mkdir "$work/$mode"
     cd "$work/$mode"
     prepare_config

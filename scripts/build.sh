@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ===========================================================================
-# scripts/build.sh — gf-calculation build helper
+# scripts/build.sh — gpu-sem build helper
 # ===========================================================================
 #
-# Builds gf-calculation executables. Auto-detects MPI and CUDA availability.
+# Builds gpu-sem executables. Auto-detects MPI and CUDA availability.
 #
 # Usage:
 #   scripts/build.sh                           # build all, auto-detect backend
@@ -11,7 +11,7 @@
 #   scripts/build.sh --backend cuda            # CPU + CUDA
 #   scripts/build.sh --debug                   # diagnostic build + tests
 #   scripts/build.sh --clean                   # clean selected build
-#   scripts/build.sh --target gf_solver_elastic_mpi  # single target
+#   scripts/build.sh --target sem_solver_elastic_mpi  # single target
 #
 # Options:
 #   --backend cpu|cuda    Device backend (default: auto-detect)
@@ -51,7 +51,7 @@ Usage: $0 [--backend BACKEND] [--target TARGET] [--debug] [--tests] [--double] [
 
 Options:
   --backend cpu|cuda    Device backend (default: auto-detect)
-  --target TARGET       Build a specific target (e.g. gf_solver_elastic_mpi)
+  --target TARGET       Build a specific target (e.g. sem_solver_elastic_mpi)
   --debug               Compile diagnostic code and tests (uses build-debug/)
   --tests               Build C++/CUDA unit tests (enabled automatically by --debug)
   --double              Use FP64 for forward solvers (default: FP32)
@@ -65,7 +65,7 @@ Examples:
   $0 --backend cuda                      # CPU + CUDA
   $0 --debug                              # diagnostic build + tests
   $0 --clean                             # clean rebuild
-  $0 --target gf_solver_elastic_mpi      # single target
+  $0 --target sem_solver_elastic_mpi      # single target
 EOF
 	exit "$code"
 }
@@ -74,7 +74,7 @@ EOF
 
 configure() {
 	local backend="${1:-CPU}"
-	echo -e "${YELLOW}Configuring CMake (GF_DEVICE_BACKEND=${backend})...${NC}"
+	echo -e "${YELLOW}Configuring CMake (SEM_DEVICE_BACKEND=${backend})...${NC}"
 
 	# Resolve Spack package prefixes for cmake (spack load sets env
 	# but cmake find_package needs explicit hints).
@@ -91,7 +91,7 @@ configure() {
 		[ -n "$metis_root" ] && spack_prefixes="${metis_root};${spack_prefixes}"
 	fi
 
-	local cmake_args=(-B "$BUILD_DIR" -DGF_DEVICE_BACKEND="$backend" -DDEBUG="$DEBUG_MODE" -DBUILD_TESTING="$TESTS_MODE" -DGF_ENABLE_DIAGNOSTICS="$DEBUG_MODE" -DGF_DOUBLE_PRECISION="$DOUBLE_PRECISION")
+	local cmake_args=(-B "$BUILD_DIR" -DSEM_DEVICE_BACKEND="$backend" -DDEBUG="$DEBUG_MODE" -DBUILD_TESTING="$TESTS_MODE" -DSEM_ENABLE_DIAGNOSTICS="$DEBUG_MODE" -DSEM_DOUBLE_PRECISION="$DOUBLE_PRECISION")
 	if [ -n "$spack_prefixes" ]; then
 		cmake_args+=(-DCMAKE_PREFIX_PATH="$spack_prefixes")
 	fi

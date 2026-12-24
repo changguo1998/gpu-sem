@@ -4,9 +4,9 @@
 #include <cstdint>
 #include <vector>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 /// Scatter element-local residual to per-rank global residual.
 ///
@@ -17,23 +17,23 @@ namespace gf {
 /// At shared physical nodes (same node_id), contributions from all
 /// sharing elements accumulate.  The global array is zeroed before
 /// accumulation.
-void scatter_to_rank(const std::vector<gf::Real>& local_cell_residual,
+void scatter_to_rank(const std::vector<sem::Real>& local_cell_residual,
                      const std::vector<int32_t>& local_cell2rank_node, int n_local_cell,
-                     int n_node, std::vector<gf::Real>& rank_node_residual);
+                     int n_node, std::vector<sem::Real>& rank_node_residual);
 
 /// Gather per-rank global field to element-local array.
 ///
 /// For each element e and GLL node n,
 ///   local_cell_field[3 * (e*n_node+n) + d] = rank_node_field[3 *
 ///   local_cell2rank_node[e*n_node+n] + d]
-void gather_from_rank(const std::vector<gf::Real>& rank_node_field,
+void gather_from_rank(const std::vector<sem::Real>& rank_node_field,
                       const std::vector<int32_t>& local_cell2rank_node, int n_local_cell,
-                      int n_node, std::vector<gf::Real>& local_cell_field);
+                      int n_node, std::vector<sem::Real>& local_cell_field);
 
 /// Gather per-rank global field for a selected subset of local cells only.
-void gather_cells_from_rank(const std::vector<gf::Real>& rank_node_field,
+void gather_cells_from_rank(const std::vector<sem::Real>& rank_node_field,
                             const std::vector<int32_t>& local_cell2rank_node,
                             const std::vector<int32_t>& output_cell_local, int n_node,
-                            std::vector<gf::Real>& output_cell_field);
+                            std::vector<sem::Real>& output_cell_field);
 
-}  // namespace gf
+}  // namespace sem

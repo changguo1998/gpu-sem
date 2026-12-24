@@ -6,9 +6,9 @@
 #include <string>
 #include <vector>
 
-#include "gf/types.hpp"
+#include "sem/types.hpp"
 
-namespace gf {
+namespace sem {
 
 /// Writes configurable element-local wavefield snapshots and the per-rank map.
 ///
@@ -32,9 +32,9 @@ public:
 
     /// Write one snapshot file (record_{rank}_{step}.h5) containing enabled fields.
     /// Arrays are compact over output_cell_local ([n_output_cell * n_node * ncomp]).
-    void write_step(int step, double time_s, const gf::Real* displacement = nullptr,
-                    const gf::Real* velocity = nullptr, const gf::Real* acceleration = nullptr,
-                    const gf::Real* strain = nullptr);
+    void write_step(int step, double time_s, const sem::Real* displacement = nullptr,
+                    const sem::Real* velocity = nullptr, const sem::Real* acceleration = nullptr,
+                    const sem::Real* strain = nullptr);
 
     void close() {}
 
@@ -61,4 +61,4 @@ private:
     std::string fields_csv_;
 };
 
-}  // namespace gf
+}  // namespace sem

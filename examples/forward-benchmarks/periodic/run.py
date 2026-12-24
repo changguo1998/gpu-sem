@@ -155,13 +155,13 @@ def main():
     args = options()
     points = gll_quadrature_points(args.order)
     intervals, stride = timing(args, points)
-    executable = "gf_solver_elastic_cuda" if args.backend == "cuda" else "gf_solver_elastic_mpi"
+    executable = "sem_solver_elastic_cuda" if args.backend == "cuda" else "sem_solver_elastic_mpi"
     launcher = ["mpirun", "-n", str(args.ranks)] if args.ranks > 1 else []
     default_dir = Path(__file__).resolve().parents[3] / "bin-debug"
-    executable = Path(os.environ.get("GF_BIN_DIR", default_dir)) / executable
+    executable = Path(os.environ.get("SEM_BIN_DIR", default_dir)) / executable
     if not executable.is_absolute() or not executable.is_file():
         raise FileNotFoundError(
-            f"Build the DEBUG solver or set an absolute GF_BIN_DIR: {executable}"
+            f"Build the DEBUG solver or set an absolute SEM_BIN_DIR: {executable}"
         )
     write_config(args, intervals, stride)
     Path("partitions").mkdir()
