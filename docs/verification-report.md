@@ -147,7 +147,7 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 | `finite-q-coupled` | CPU MPI (2 ranks) | Shear `0.750/0.875/1.000 Hz`: `amp=0.0132/0.0080/0.0019`, `phase=0.0024/0.0021/0.0067 rad`; longitudinal: `amp=0.0428/0.0017/0.0433`, `phase=0.0641/0.0586/0.0440 rad`; `pressure == -tr(stress)/3`: `0.0000e+00`; `kappa*(f0)/kappa_U`: `amp=0.0006, phase=0.0005 rad` | PASS |
 | `cpml-nonuniform` | CPU MPI (2 ranks) | All 6 face widths exact; 6 stations `corr=0.99996–0.99998`, `scale=0.9967–1.0000`, `l2=0.0055–0.0084`, `late/peak=2.96e-5–1.49e-4`, `tail/mid=0.213–0.474`; `stress_err=2.48e-8`, `pressure_err=0.000e+00` | PASS |
 | `finite-q-s` | CPU MPI (2 ranks) | `0.750/0.875/1.000 Hz`: `amp_err=0.015766/0.001564/0.014022`, `phase_err=0.028491/0.024306/0.017811 rad` (matches CUDA to 6 digits) | PASS |
-| `finite-q-p` | CPU MPI (8 ranks) | `0.750/0.875/1.000 Hz`: `amp_err=0.075807/0.036281/0.009375`, `phase_err=0.039044/0.060648/0.088803 rad` (matches CUDA to 6 digits; run manually with `-n 8` — see Known Limitations) | PASS |
+| `finite-q-p` | CPU MPI (8 ranks) | `0.750/0.875/1.000 Hz`: `amp_err=0.075807/0.036281/0.009375`, `phase_err=0.039044/0.060648/0.088803 rad` (matches CUDA to 6 digits; passes directly via `run.sh cpu`, reading `n_ranks` from `config.py`) | PASS |
 
 ### 9. FP32 vs FP64 Precision Comparison (CUDA Release)
 
@@ -232,7 +232,7 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 | S | `16` | `1.5641e-4` | `1.1866e-4` | `7.3975` | `1.1866e-4` | `7.3978` | `9.0285e-14` |
 | S | `24` | `2.3837e-4` | `7.0957e-6` | `6.9471` | `7.0726e-6` | `6.9550` | `1.0484e-12` |
 
-(Evaluated via inline read-only script prepending `x=0` to the wrapped deduplicated-node `.npz` coordinates — see Known Limitations.)
+(`results/refinement/space.py` has been fixed to group element-local GLL coordinates so `[0, L]` is preserved without collapsing `x = 0` into `x = 15000`, matching `modal.py` directly.)
 
 ### 2. Space-Time Convergence, Energy & Dispersion (`results/periodic/suite.sh`, 10 FP64 CUDA runs)
 
@@ -279,8 +279,6 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 1. **Elastic & viscoelastic interface scope**: Planar elastic Zoeppritz mode conversion and supercritical evanescent transmission are verified (`0.080%–0.176%` fine-grid relative L2); planar viscoelastic P-SV and SH interfaces across contrasting moduli and `(Q_mu, Q_kappa)` are verified in `examples/verification/visco-interface` (Zoeppritz ratio errors `<= 5.1e-4`, interface normal traction `0.29%` P-SV / `1.61%` SH). Curved, non-planar, and anisotropic interfaces remain unverified.
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
-1. **Known test-script mismatches (unpatched during zero-edit verification)**:
-   - `examples/verification/finite-q-p/run.sh` invokes `mpirun -n 2` for CPU runs, whereas `benchmark.hpp` sets `config.n_ranks = 8`; running manually with `mpirun -n 8` matches CUDA to 6 significant digits.
-   - `results/refinement/space.py` assigns `node_x[cell2output_node] = coords[:, 0]` on deduplicated periodic nodes, collapsing `x = 0` into `x = 15000` (length `4*elements` instead of `4*elements + 1`), triggering the coordinate assertion in `results/refinement/modal.py`; the saved `.npz` data is exact (`discrete_difference <= 3.65e-12` when prepending `x = 0`).
-   - `reference_solvers/build.sh` references the pre-reorganization path `../examples/layer/.venv/bin/python` (and PyFK requires Python 3.8/3.9), so external PyFK/SeisCL cross-checks remain deferred.
-   - `.venv` does not include `matplotlib`; `results/periodic/report.py` plotting is skipped in favor of direct CSV/`numpy` verification.
+1. **External reference & optional plotting dependencies**:
+   - `reference_solvers/build.sh` defaults to `../.venv/bin/python` (override via `REFERENCE_SOLVER_PYTHON`); PyFK still requires Python 3.8/3.9, so external PyFK/SeisCL cross-checks remain deferred.
+   - `.venv` omits optional `matplotlib`; `results/periodic/report.py` skips PNG plotting while still verifying CSV coverage and writing `convergence.csv`.

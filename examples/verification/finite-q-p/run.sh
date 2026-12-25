@@ -26,6 +26,7 @@ rm -rf model.h5 config.h5 config.py export_config partitions log output elastic_
 "${CXX:-c++}" -std=c++17 -I"${PROJECT_ROOT}/preprocess/include" -I"${CASE_DIR}" \
 	-DBULK_LOSS "${CASE_DIR}/../export_config.cpp" -o export_config
 ./export_config > config.py
+N_RANKS="$("${PROJECT_ROOT}/.venv/bin/python" -c "import config; print(config.n_ranks)")"
 PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" "${PROJECT_ROOT}/examples/_shared/mesh_gen.py"
 PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" -m preprocess
 
@@ -37,7 +38,7 @@ run_solver() {
 	if [ "${BACKEND}" = "cuda" ]; then
 		"${BIN_DIR}/sem_solver_${physics}_cuda" --output-dir "${out_dir}"
 	else
-		mpirun -n 2 "${BIN_DIR}/sem_solver_${physics}_mpi" --output-dir "${out_dir}"
+		mpirun -n "${N_RANKS}" "${BIN_DIR}/sem_solver_${physics}_mpi" --output-dir "${out_dir}"
 	fi
 }
 

@@ -4,14 +4,19 @@ import csv
 import itertools
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
+try:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+except ImportError:
+    plt = None
+
 ROOT = Path(__file__).resolve().parent
-plt.rcParams.update({"font.family": "LXGW WenKai", "axes.unicode_minus": False})
+if plt is not None:
+    plt.rcParams.update({"font.family": "LXGW WenKai", "axes.unicode_minus": False})
 FIELDS = ["displacement", "velocity", "acceleration"]
 NORMS = ["L1", "L2", "Linf"]
 
@@ -74,7 +79,11 @@ def orders(cases, errors):
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(["study", "coarse", "fine", "field", "norm", "order"])
         for study, title in [("space", "空间"), ("time", "时间")]:
-            figure, axes = panels(title + "细化与末帧位移相对误差")
+            figure, axes = (
+                panels(title + "细化与末帧位移相对误差")
+                if plt is not None
+                else (None, (None, None))
+            )
             spatial = study == "space"
             for axis, wave in zip(axes, "PS"):
                 group = [
@@ -90,7 +99,7 @@ def orders(cases, errors):
                 ]
                 for field, norm in itertools.product(FIELDS, NORMS):
                     values = [float(final[r["case"], field][norm]) for r in group]
-                    if field == "displacement":
+                    if axis is not None and field == "displacement":
                         axis.loglog(sizes, values, "o-", label=norm)
                     for index, order in enumerate(-np.diff(np.log2(values))):
                         writer.writerow(
@@ -103,14 +112,19 @@ def orders(cases, errors):
                                 order,
                             ]
                         )
-                axis.set_xticks(sizes, list(map(str, sizes)))
-                axis.minorticks_off()
-                axis.set_xlabel("单元尺寸（m）" if spatial else "时间步长（ms）")
-                axis.legend()
-            figure.savefig(ROOT / (study + ".png"), dpi=150)
+                if axis is not None:
+                    axis.set_xticks(sizes, list(map(str, sizes)))
+                    axis.minorticks_off()
+                    axis.set_xlabel("单元尺寸（m）" if spatial else "时间步长（ms）")
+                    axis.legend()
+            if figure is not None:
+                figure.savefig(ROOT / (study + ".png"), dpi=150)
 
 
 def histories(cases, dispersion, energy):
+    if plt is None:
+        print("Skipping plots (matplotlib not installed)")
+        return
     for metric, title in [
         ("phase_rad", "相位差（rad）"),
         ("amplitude_change", "振幅相对变化"),

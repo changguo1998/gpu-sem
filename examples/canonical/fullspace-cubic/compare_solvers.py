@@ -48,6 +48,10 @@ def _read_record(record_path: str) -> tuple[np.ndarray, np.ndarray]:
     coord_chunks = []
     for partition_index in range(partition_start, partition_start + partition_count):
         partition_path = os.path.join(case_dir, "partitions", f"partition_{partition_index}.h5")
+        if not os.path.exists(partition_path):
+            partition_path = os.path.join(
+                CASE_DIR, "partitions", f"partition_{partition_index}.h5"
+            )
         with h5py.File(partition_path, "r") as partition:
             coord_chunks.append(np.asarray(partition["field/cell/coords"], dtype=np.float64))
     merged_coords = np.concatenate(coord_chunks, axis=0)
