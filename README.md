@@ -143,20 +143,21 @@ scripts/solver.sh --physics viscoelastic --backend cpu --mpi --n-ranks 16 -- --r
 | `forward/viscoelastic/` | C++17 / CUDA | Three-mechanism SLS viscoelastic element kernel and solver executables |
 | `tools/` | Python + C++17 | `gmsh_to_hdf5.py` (`gmsh-to-hdf5`) and OpenMP C++ VTK export tools (`sem_*2vtk`) |
 | `tests/` | Python + C++ | pytest and Catch2 test suites |
-| `examples/` | Python + C++ + Bash | Canonical pipelines, large-domain studies, mesh-size cases, and forward benchmarks |
+| `docs/` | Markdown | Verification reports, acceptance thresholds, and validation boundaries |
+| `examples/` | Python + C++ + Bash | Canonical pipelines (`canonical/`), analytical verification benchmarks (`verification/`), and parameter studies (`studies/`) |
 | `reference_solvers/` | Bash + Python patches | Fetch/build/check scripts and SLS patches for SeisCL and PyFK 0.3.0 |
 | `results/` | Python + Bash | Retained verification scripts for elastic interfaces, periodic convergence, refinement, and SLS |
 | `scripts/` | Bash | `env.sh`, `build.sh`, `install.sh`, `solver.sh`, `run_all_examples.sh`, memory limiter |
 
 ## Configuration
 
-Python workflows load `config.py` from the current working directory; see [examples/halfspace/config.py](examples/halfspace/config.py). Key fields include `polynomial_order`, `output_dt_s`, `total_duration_s`, `cfl_safety`, `n_ranks`, `pml_thickness`, `source_x_m`, `source_y_m`, `source_z_m`, `source_force_vector`, `wavefield_output`, `station_output`, `stf_func(t_s)`, and `vp_m_s`, `vs_m_s`, `density_kg_m3` callables.
+Python workflows load `config.py` from the current working directory; see [examples/canonical/halfspace/config.py](examples/canonical/halfspace/config.py). Key fields include `polynomial_order`, `output_dt_s`, `total_duration_s`, `cfl_safety`, `n_ranks`, `pml_thickness`, `source_x_m`, `source_y_m`, `source_z_m`, `source_force_vector`, `wavefield_output`, `station_output`, `stf_func(t_s)`, and `vp_m_s`, `vs_m_s`, `density_kg_m3` callables.
 
 Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configuration interface is declared in [preprocess/include/sem_config.hpp](preprocess/include/sem_config.hpp).
 
 ## Examples & Reference Solvers
 
-- **Canonical pipelines**: `examples/halfspace`, `examples/layer`, and `examples/fullspace-cubic`. List or run via `scripts/run_all_examples.sh`:
+- **Canonical pipelines**: `examples/canonical/halfspace`, `examples/canonical/layer`, and `examples/canonical/fullspace-cubic`. List or run via `scripts/run_all_examples.sh`:
 
   ```bash
   bash scripts/run_all_examples.sh --dry-run
@@ -164,9 +165,15 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
   bash scripts/run_all_examples.sh
   ```
 
-- **Standalone forward entries**: cases under `examples/forward-benchmarks/` (`periodic`, `finite-q-p`, `loh1`, `loh3`, `grazing`, `expanded`) and standard cases provide `forward.sh` (`--check`, `cpu`, `cuda`, reading `SEM_BIN_DIR`, default `bin-debug/`).
+- **Analytical verification benchmarks** (`examples/verification/`):
 
-- **Additional studies**: `examples/layer-shallow-source`, `examples/layer-surface-source-cpp`, `examples/finite-q-propagation`, `examples/halfspace-50x50x25`, `examples/layered-50x50x25`, `examples/fullspace-expanded`, `examples/fullspace-40cube`, and `examples/meshsize/` (`fullspace18` to `fullspace28`).
+  - `periodic`, `oblique-deformed` (3D oblique P/S on deformed mesh, all 8 fields, spectral order convergence), `free-surface-rayleigh` (zero-traction free surface & phase speed), `visco-interface` (complex-wavenumber Zoeppritz P-SV/SH & interface station jumps)
+  - `finite-q-s`, `finite-q-p`, `finite-q-coupled` (coupled finite $Q\_\\mu + Q\_\\kappa$ dispersion/attenuation & anelastic pressure)
+  - `cpml-nonuniform` (non-uniform stretched mesh, asymmetric C-PML widths, 20 s stability), `grazing` (with `run.sh` reflection comparison against `expanded`), `expanded`, `loh1`, `loh3`
+
+  Each case provides `forward.sh` (`--check`, `cpu`, `cuda`, reading `SEM_BIN_DIR`, default `bin-debug/`).
+
+- **Parameter & large-domain studies** (`examples/studies/`): `layer-shallow-source`, `layer-surface-source-cpp`, `halfspace-50x50x25`, `layered-50x50x25`, `fullspace-expanded`, `fullspace-40cube`, and `meshsize/` (`fullspace18` to `fullspace28`).
 
 - **Reference solvers** (SeisCL and PyFK 0.3.0 with three-mechanism SLS patches):
 
@@ -189,7 +196,7 @@ SEM_RUN_CPP_PREPROCESS_SMOKE=1 .venv/bin/python -m pytest tests/preprocess/test_
 ctest --test-dir build-debug --output-on-failure --no-tests=error
 
 # Periodic plane-wave check (requires Debug + FP64 + MPI + CUDA)
-bash examples/forward-benchmarks/periodic/forward.sh --smoke
+bash examples/verification/periodic/forward.sh --smoke
 ```
 
-See [AGENTS.md](AGENTS.md) for engineering conventions, acceptance thresholds, and known validation boundaries.
+See [AGENTS.md](AGENTS.md) for engineering conventions and module contracts, and [docs/verification-report.md](docs/verification-report.md) for acceptance thresholds, verification results, and known validation boundaries.

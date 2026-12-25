@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 from scipy.special import erf
 
-from examples.halfspace import reference
-from examples.halfspace.reference_sampling import (
+from examples.canonical.halfspace import reference
+from examples.canonical.halfspace.reference_sampling import (
     converged_displacement,
     integrate_batched,
     sampled_displacement,
@@ -114,7 +114,9 @@ def test_cli_rejects_failed_far_point_even_when_11km_passes(tmp_path, monkeypatc
         validation_depths_m=[0.0],
     )
     monkeypatch.setitem(sys.modules, "config", config)
-    path = Path(__file__).resolve().parents[1] / "examples/halfspace-50x50x25/compare_grid.py"
+    path = (
+        Path(__file__).resolve().parents[1] / "examples/studies/halfspace-50x50x25/compare_grid.py"
+    )
     spec = importlib.util.spec_from_file_location("depth_compare_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

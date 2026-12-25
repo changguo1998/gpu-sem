@@ -14,13 +14,13 @@ import pytest
 @pytest.mark.parametrize("depth,expected", [("-1", None), ("1", 1.0), ("1000", 1000.0)])
 def test_depth_environment_matches_cpp_surface_convention(monkeypatch, depth, expected):
     monkeypatch.setenv("SEM_SOURCE_DEPTH_M", depth)
-    path = Path(__file__).resolve().parents[1] / "examples/halfspace-50x50x25/config.py"
+    path = Path(__file__).resolve().parents[1] / "examples/studies/halfspace-50x50x25/config.py"
     assert runpy.run_path(str(path))["source_z_m"] == expected
 
 
 @pytest.mark.parametrize("mismatch", [False, True])
 def test_depth_comparison_preserves_amplitude_and_checks_contract(tmp_path, monkeypatch, mismatch):
-    case = Path(__file__).resolve().parents[1] / "examples/halfspace-50x50x25"
+    case = Path(__file__).resolve().parents[1] / "examples/studies/halfspace-50x50x25"
     monkeypatch.syspath_prepend(str(case))
     path = case / "compare_sem_depths.py"
     spec = importlib.util.spec_from_file_location("sem_depth_comparison_test", path)

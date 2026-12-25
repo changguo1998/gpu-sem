@@ -4,7 +4,7 @@ case_dir=$(cd "$1" && pwd)
 shift
 examples=$(cd "$(dirname "$0")/.." && pwd)
 root=$(dirname "$examples")
-bench="$examples/forward-benchmarks"
+bench="$examples/verification"
 python="$root/.venv/bin/python"
 backend=${1:-cpu}
 case "$backend" in
@@ -20,7 +20,7 @@ export PYTHONDONTWRITEBYTECODE=1
 name=$(basename "$case_dir")
 physics=(elastic)
 case "$name" in
-    finite-q-p | finite-q-propagation) physics+=(viscoelastic) ;;
+    finite-q-p | finite-q-s | finite-q-coupled) physics+=(viscoelastic) ;;
     loh3) physics=(viscoelastic) ;;
 esac
 
@@ -43,8 +43,12 @@ fi
 prepare_config() {
     if [[ -f $case_dir/config.py ]]; then
         cp "$case_dir/config.py" config.py
-        mesh="$case_dir/mesh_gen.py"
-        if [[ $name == finite-q-propagation && $mode == elastic ]]; then
+        if [[ -f $case_dir/mesh_gen.py ]]; then
+            mesh="$case_dir/mesh_gen.py"
+        else
+            mesh="$examples/_shared/mesh_gen.py"
+        fi
+        if [[ ($name == finite-q-s || $name == finite-q-coupled) && $mode == elastic ]]; then
             printf '\nq_mu = q_kappa = None\n' >> config.py
         fi
     else
@@ -54,7 +58,7 @@ prepare_config() {
         "${CXX:-c++}" -std=c++17 -I"$root/preprocess/include" -I"$case_dir" \
             "${flags[@]}" "$bench/export_config.cpp" -o export_config
         ./export_config > config.py
-        mesh="$examples/finite-q-propagation/mesh_gen.py"
+        mesh="$examples/_shared/mesh_gen.py"
     fi
     test -f "$mesh"
     ranks=$("$python" -c 'from preprocess.config_loader import load_config; print(load_config("config.py").n_ranks)')
@@ -75,5 +79,5 @@ for mode in "${physics[@]}"; do
     else
         "$solver" --output-dir output
     fi
-    compgen -G "output/record_*.h5" > /dev/null || exit 1
+    compgen -G "output/record_*.h5" > /dev/null || test -f "output/stations.h5" || exit 1
 done

@@ -10,7 +10,11 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from examples._shared.sem_output import load_wavefield_at_points
+from examples._shared.sem_output import (
+    find_station_index,
+    load_station_output,
+    load_wavefield_at_points,
+)
 
 AMPLITUDE_RELATIVE_ERROR_LIMIT = 0.12
 PHASE_ERROR_LIMIT_RAD = 0.11
@@ -190,6 +194,66 @@ def analytical_longitudinal_relative_transfer(
     )
 
 
+def analytical_coupled_relative_transfer(
+    *,
+    frequency_hz: float,
+    near_distance_m: float,
+    far_distance_m: float,
+    density_kg_m3: float,
+    shear_modulus_unrelaxed_pa: float,
+    bulk_modulus_unrelaxed_pa: float,
+    tau_sigma_s: np.ndarray,
+    tau_epsilon_mu_s: np.ndarray,
+    tau_epsilon_kappa_s: np.ndarray,
+    mode: str,
+    elastic_shear_modulus_pa: float | None = None,
+    elastic_bulk_modulus_pa: float | None = None,
+) -> complex:
+    """Return coupled finite-(Q_mu, Q_kappa) far/near transfer relative to elastic."""
+    if mode not in ("shear", "longitudinal"):
+        raise ValueError(f"Unsupported mode: {mode!r} (expected 'shear' or 'longitudinal')")
+    angular_frequency_rad_s = 2.0 * np.pi * frequency_hz
+    tau_sigma_array = np.asarray(tau_sigma_s, dtype=np.float64)
+    shear_ratio = _sls_modulus_ratio(
+        angular_frequency_rad_s, tau_sigma_array, np.asarray(tau_epsilon_mu_s, dtype=np.float64)
+    )
+    bulk_ratio = _sls_modulus_ratio(
+        angular_frequency_rad_s, tau_sigma_array, np.asarray(tau_epsilon_kappa_s, dtype=np.float64)
+    )
+    viscoelastic_shear_modulus = shear_modulus_unrelaxed_pa * shear_ratio
+    viscoelastic_bulk_modulus = bulk_modulus_unrelaxed_pa * bulk_ratio
+    reference_shear = (
+        shear_modulus_unrelaxed_pa
+        if elastic_shear_modulus_pa is None
+        else elastic_shear_modulus_pa
+    )
+    reference_bulk = (
+        bulk_modulus_unrelaxed_pa if elastic_bulk_modulus_pa is None else elastic_bulk_modulus_pa
+    )
+    green_fn = _transverse_green if mode == "shear" else _longitudinal_green
+
+    def propagation_transfer(shear_modulus_pa: complex, bulk_modulus_pa: complex) -> complex:
+        near_green = green_fn(
+            near_distance_m,
+            angular_frequency_rad_s,
+            density_kg_m3,
+            shear_modulus_pa,
+            bulk_modulus_pa,
+        )
+        far_green = green_fn(
+            far_distance_m,
+            angular_frequency_rad_s,
+            density_kg_m3,
+            shear_modulus_pa,
+            bulk_modulus_pa,
+        )
+        return far_green / near_green
+
+    return propagation_transfer(
+        viscoelastic_shear_modulus, viscoelastic_bulk_modulus
+    ) / propagation_transfer(complex(reference_shear), complex(reference_bulk))
+
+
 def evaluate_transfer_error(
     measured: complex,
     expected: complex,
@@ -216,9 +280,26 @@ def evaluate_sls_waveform_gate(relative_l2: float, scale: float, correlation: fl
 def load_receiver_signals(
     record_dir: str | Path, *, receiver_xyz_m: np.ndarray, component: int, solver_dt_s: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Load displacement at physical coordinates from wavefield_map + record HDF5 files."""
+    """Load displacement at physical coordinates from stations.h5 or wavefield records."""
+    record_path = Path(record_dir)
+    if (record_path / "stations.h5").is_file():
+        station_data = load_station_output(record_path)
+        targets = np.asarray(receiver_xyz_m, dtype=np.float64)
+        if targets.ndim == 1:
+            targets = targets[None, :]
+        try:
+            indices = [
+                find_station_index(station_data, target, tolerance_m=10.0) for target in targets
+            ]
+        except ValueError:
+            pass
+        else:
+            displacement = np.asarray(station_data["displacement"], dtype=np.float64)
+            signals = displacement[:, indices, component].T
+            return np.asarray(station_data["time_s"], dtype=np.float64), signals
+
     steps, _actual_coords, values = load_wavefield_at_points(
-        record_dir, receiver_xyz_m, field="displacement"
+        record_path, receiver_xyz_m, field="displacement"
     )
     signals = np.asarray(values[:, :, component], dtype=np.float64).T
     return np.asarray(steps, dtype=np.float64) * solver_dt_s, signals

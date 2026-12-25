@@ -11,7 +11,7 @@ import h5py
 import numpy as np
 import pytest
 
-from examples.halfspace.mesh_gen import create_regular_hex_mesh
+from examples._shared.mesh_gen import create_regular_hex_mesh
 from preprocess.pml_cpml import compute_cpml_parameters
 from tools.gmsh_to_hdf5 import extract_topology, write_topology
 

@@ -4,9 +4,9 @@
 # ===========================================================================
 # Master orchestration: run the canonical examples end-to-end.
 #
-#   examples/halfspace/        homogeneous half-space vs analytic Lamb reference
-#   examples/layer/            two-layer half-space vs PyFK reference
-#   examples/fullspace-cubic/  full-space — solver / backend (GPU vs CPU) comparison
+#   examples/canonical/halfspace/        homogeneous half-space vs analytic Lamb reference
+#   examples/canonical/layer/            two-layer half-space vs PyFK reference
+#   examples/canonical/fullspace-cubic/  full-space — solver / backend (GPU vs CPU) comparison
 #
 # Each compare.sh runs:
 #   mesh → preprocess (GLL+material+PML+SLS attenuation) → forward →
@@ -33,9 +33,9 @@ SUMMARY_FILE="${LOG_DIR}/summary_${TIMESTAMP}.txt"
 
 # ── Case list ──────────────────────────────────────────────
 ALL_CASES=(
-	"examples/halfspace"
-	"examples/layer"
-	"examples/fullspace-cubic"
+	"examples/canonical/halfspace"
+	"examples/canonical/layer"
+	"examples/canonical/fullspace-cubic"
 )
 
 # ── Parse args ─────────────────────────────────────────────
@@ -75,9 +75,9 @@ CASES=()
 if [ -n "$CASE_FILTER" ]; then
 	for name in $(echo "$CASE_FILTER" | tr ',' ' '); do
 		case "$name" in
-		halfspace) CASES+=("examples/halfspace") ;;
-		layer) CASES+=("examples/layer") ;;
-		fullspace | fullspace-cubic) CASES+=("examples/fullspace-cubic") ;;
+		halfspace) CASES+=("examples/canonical/halfspace") ;;
+		layer) CASES+=("examples/canonical/layer") ;;
+		fullspace | fullspace-cubic) CASES+=("examples/canonical/fullspace-cubic") ;;
 		*)
 			echo "ERROR: unknown case '$name' (valid: halfspace, layer, fullspace)"
 			exit 1

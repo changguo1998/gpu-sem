@@ -13,7 +13,7 @@ for wave in P S; do
         fi
         log=tmp/periodic/$key.log
         echo "Starting $key"
-        bash examples/forward-benchmarks/periodic/forward.sh --backend cuda --wave "$wave" \
+        bash examples/verification/periodic/forward.sh --backend cuda --wave "$wave" \
             --elements "$elements" --dt "$interval" --output-dt 0.5 >"$log" 2>&1
         work=$(sed -n "s/^Output: //p" "$log")
         [[ "$work" == "$PWD"/tmp/periodic.???????? ]]

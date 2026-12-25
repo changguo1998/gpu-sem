@@ -11,6 +11,7 @@ from examples._shared.finite_q_propagation import (
     SLS_WAVEFORM_RELATIVE_L2_LIMIT,
     SLS_WAVEFORM_SCALE_MAX,
     SLS_WAVEFORM_SCALE_MIN,
+    analytical_coupled_relative_transfer,
     analytical_longitudinal_relative_transfer,
     analytical_relative_transfer,
     evaluate_sls_waveform_gate,
@@ -221,3 +222,115 @@ def test_evaluate_sls_waveform_gate_accepts_and_rejects_boundaries():
     assert not evaluate_sls_waveform_gate(0.01, SLS_WAVEFORM_SCALE_MAX + 0.005, 0.9999)
     assert not evaluate_sls_waveform_gate(0.01, SLS_WAVEFORM_SCALE_MIN - 0.005, 0.9999)
     assert not evaluate_sls_waveform_gate(0.01, 1.0, SLS_WAVEFORM_CORRELATION_MIN - 0.0005)
+
+
+def test_analytical_coupled_relative_transfer_limits_and_coupling():
+    density = 2700.0
+    mu_u = density * 3000.0**2
+    kappa_u = density * 5000.0**2 - 4.0 / 3.0 * mu_u
+
+    # Elastic limit returns unity for both modes.
+    for mode, d_near, d_far in (("shear", 3000.0, 6000.0), ("longitudinal", 5000.0, 10000.0)):
+        elastic = analytical_coupled_relative_transfer(
+            frequency_hz=1.0,
+            near_distance_m=d_near,
+            far_distance_m=d_far,
+            density_kg_m3=density,
+            shear_modulus_unrelaxed_pa=mu_u,
+            bulk_modulus_unrelaxed_pa=kappa_u,
+            tau_sigma_s=TAU_SIGMA_S,
+            tau_epsilon_mu_s=TAU_SIGMA_S,
+            tau_epsilon_kappa_s=TAU_SIGMA_S,
+            mode=mode,
+        )
+        assert elastic == pytest.approx(1.0 + 0.0j, abs=1.0e-12)
+
+    # Pure shear matches analytical_relative_transfer exactly.
+    pure_s = analytical_relative_transfer(
+        frequency_hz=1.0,
+        near_distance_m=3000.0,
+        far_distance_m=6000.0,
+        density_kg_m3=density,
+        shear_modulus_unrelaxed_pa=mu_u,
+        bulk_modulus_unrelaxed_pa=kappa_u,
+        tau_sigma_s=TAU_SIGMA_S,
+        tau_epsilon_mu_s=TAU_EPSILON_MU_S,
+    )
+    coupled_s_only = analytical_coupled_relative_transfer(
+        frequency_hz=1.0,
+        near_distance_m=3000.0,
+        far_distance_m=6000.0,
+        density_kg_m3=density,
+        shear_modulus_unrelaxed_pa=mu_u,
+        bulk_modulus_unrelaxed_pa=kappa_u,
+        tau_sigma_s=TAU_SIGMA_S,
+        tau_epsilon_mu_s=TAU_EPSILON_MU_S,
+        tau_epsilon_kappa_s=TAU_SIGMA_S,
+        mode="shear",
+    )
+    assert coupled_s_only == pytest.approx(pure_s, rel=1.0e-12, abs=1.0e-12)
+
+    # Pure bulk matches analytical_longitudinal_relative_transfer exactly.
+    pure_p = analytical_longitudinal_relative_transfer(
+        frequency_hz=1.0,
+        near_distance_m=5000.0,
+        far_distance_m=10000.0,
+        density_kg_m3=density,
+        shear_modulus_unrelaxed_pa=mu_u,
+        bulk_modulus_unrelaxed_pa=kappa_u,
+        tau_sigma_s=TAU_SIGMA_S,
+        tau_epsilon_kappa_s=TAU_EPSILON_MU_S,
+    )
+    coupled_p_only = analytical_coupled_relative_transfer(
+        frequency_hz=1.0,
+        near_distance_m=5000.0,
+        far_distance_m=10000.0,
+        density_kg_m3=density,
+        shear_modulus_unrelaxed_pa=mu_u,
+        bulk_modulus_unrelaxed_pa=kappa_u,
+        tau_sigma_s=TAU_SIGMA_S,
+        tau_epsilon_mu_s=TAU_SIGMA_S,
+        tau_epsilon_kappa_s=TAU_EPSILON_MU_S,
+        mode="longitudinal",
+    )
+    assert coupled_p_only == pytest.approx(pure_p, rel=1.0e-12, abs=1.0e-12)
+
+    # Coupled P attenuation is strictly stronger than bulk-only attenuation.
+    coupled_both = analytical_coupled_relative_transfer(
+        frequency_hz=1.0,
+        near_distance_m=5000.0,
+        far_distance_m=10000.0,
+        density_kg_m3=density,
+        shear_modulus_unrelaxed_pa=mu_u,
+        bulk_modulus_unrelaxed_pa=kappa_u,
+        tau_sigma_s=TAU_SIGMA_S,
+        tau_epsilon_mu_s=TAU_EPSILON_MU_S,
+        tau_epsilon_kappa_s=TAU_EPSILON_MU_S,
+        mode="longitudinal",
+    )
+    assert abs(coupled_both) < abs(coupled_p_only) < 1.0
+
+
+def test_load_receiver_signals_prefers_stations_h5(tmp_path):
+    record_dir = tmp_path / "stations_output"
+    record_dir.mkdir(parents=True)
+    coords = np.array([[3000.0, 0.0, 0.0], [6000.0, 0.0, 0.0]], dtype=np.float64)
+    disp = np.zeros((3, 2, 3), dtype=np.float64)
+    disp[:, 0, 1] = [0.0, 1.5, 3.0]
+    disp[:, 1, 1] = [0.0, -0.5, 2.0]
+    with h5py.File(record_dir / "stations.h5", "w") as handle:
+        handle.create_dataset("steps", data=np.array([0, 2, 4], dtype=np.int64), compression=None)
+        handle.create_dataset(
+            "time_s", data=np.array([0.0, 0.01, 0.02], dtype=np.float64), compression=None
+        )
+        handle.create_dataset(
+            "names", data=np.array([b"NEAR", b"FAR"], dtype="S4"), compression=None
+        )
+        handle.create_dataset("coords", data=coords, compression=None)
+        handle.create_dataset("displacement", data=disp, compression=None)
+
+    times_s, signals = load_receiver_signals(
+        record_dir, receiver_xyz_m=coords, component=1, solver_dt_s=0.005
+    )
+    np.testing.assert_allclose(times_s, [0.0, 0.01, 0.02])
+    np.testing.assert_allclose(signals, [[0.0, 1.5, 3.0], [0.0, -0.5, 2.0]])

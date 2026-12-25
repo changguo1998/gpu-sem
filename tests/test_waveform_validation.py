@@ -85,7 +85,10 @@ def test_waveform_validator_rejects_threefold_amplitude_error(tmp_path: Path) ->
 
 @pytest.mark.parametrize(
     "relative_script_path",
-    ["examples/layer/reference.py", "examples/layer-shallow-source/reference.py"],
+    [
+        "examples/canonical/layer/reference.py",
+        "examples/studies/layer-shallow-source/reference.py",
+    ],
 )
 def test_layer_reference_source_depth_override(relative_script_path: str) -> None:
     """Explicit --source-depth-m overrides both shallower and deeper SEM source depths."""

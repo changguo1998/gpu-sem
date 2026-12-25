@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from examples.halfspace.mesh_gen import create_regular_hex_mesh
+from examples._shared.mesh_gen import create_regular_hex_mesh
 from preprocess.gll_geometry import compute_gll_geometry, gll_quadrature_points
 from preprocess.station_locator import locate_stations
 from preprocess.topology_reader import TopologyData

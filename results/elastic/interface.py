@@ -12,7 +12,7 @@ import numpy as np
 
 folder = Path(__file__).resolve().parent
 root = folder.parents[1]
-periodic = runpy.run_path(str(root / "examples/forward-benchmarks/periodic/run.py"))
+periodic = runpy.run_path(str(root / "examples/verification/periodic/run.py"))
 
 
 def run(axis, count):

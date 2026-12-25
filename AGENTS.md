@@ -1,17 +1,25 @@
 # gpu-sem — Root AGENTS.md
 
-Engineering rules, module contracts, acceptance thresholds, and validation boundaries for the repository. User-facing build and run instructions live in [README.md](README.md).
+Engineering conventions, module contracts, and documentation index for the repository.
+
+## Documentation Index
+
+| Document | Contents |
+| --- | --- |
+| [README.md](README.md) | Build, environment setup, configuration overview, CLI usage, and example entry points |
+| [docs/verification-report.md](docs/verification-report.md) | Acceptance thresholds, analytical verification test results, and validation boundaries / known limitations |
 
 ## Active Modules
 
 | Path | Language | Responsibility |
 | --- | --- | --- |
+| `docs/` | Markdown | Standalone verification reports and engineering documentation |
 | `preprocess/` | Python + C++17 | GLL geometry, material evaluation, boundary detection, C-PML, SLS parameters, station location (`station_locator`), METIS partitioning, `sem_preprocess` (`stage1`, `stage2`, `partition`, `run`) |
 | `forward/` | C++17 / CUDA | Shared CG-SEM runtime (`forward/share/`) and elastic solver (`forward/elastic/`) |
 | `forward/viscoelastic/` | C++17 / CUDA | Three-mechanism SLS viscoelastic element kernel and executables |
 | `tools/` | Python + C++17 | `gmsh_to_hdf5.py` and OpenMP C++ VTK writers (`sem_model2vtk`, `sem_partition2vtk`, `sem_wavefield2vtk`, `sem_wavefield2vtk_detail`) |
 | `tests/` | Python + C++ | pytest and Catch2 test suites |
-| `examples/` | Python + C++ + Bash | Canonical pipelines, large-domain studies, mesh-size cases, and forward benchmarks |
+| `examples/` | Python + C++ + Bash | Canonical pipelines (`canonical/`), analytical verification benchmarks (`verification/`), and parameter studies (`studies/`) |
 | `reference_solvers/` | Bash + Python patches | SeisCL and PyFK 0.3.0 fetch/build/check scripts and three-mechanism SLS patches |
 | `results/` | Python + Bash | Retained verification scripts for elastic interfaces, periodic convergence, refinement, and SLS |
 | `scripts/` | Bash | Environment, build, install, solver launcher, example runner, memory limiter |
@@ -29,7 +37,7 @@ Engineering rules, module contracts, acceptance thresholds, and validation bound
 - **Configurable solver outputs**: Both wavefield snapshots (`wavefield_output`) and single-point station time series (`station_output`) support any subset of `displacement`, `velocity`, `acceleration`, `strain`, `stress`, `rotation`, `divergence`, and `pressure`, configured in `config.py` / `config_user*.cpp` and stored in `config.h5`. Wavefield snapshots match runtime CG-SEM storage: continuous fields (`displacement`, `velocity`, `acceleration`) use deduplicated per-rank global GLL nodes `(1, n_output_node, 3)` indexed by `wavefield_map_{r}.h5` (`output_node_rank`, `output_node_global_ids`, `output_cell2output_node`), while derivative/constitutive fields (`strain`, `stress`, `rotation`, `divergence`, `pressure`) stay element-local `(1, n_output_cell, ngll^3, ncomp)`. Station lookup happens during preprocessing (`station_locator`, including `strain_weights`); `StationRecorder` samples CPU or GPU-native buffers, persists per-rank shards atomically (supporting `--resume` truncation), and merges into `output/stations.h5` on rank 0. Element-local fields at interface stations record one entry per incident element so material-jump discontinuities are preserved; `stress` and `pressure` subtract SLS memory stresses in viscoelastic non-PML elements.
 - **Uncompressed HDF5 (mandatory)**: Every `.h5` write must explicitly disable compression. Python calls to `create_dataset` / `require_dataset` must pass `compression=None` (no gzip/shuffle/deflate, and do not omit the argument). C++ dataset creation uses `H5P_DEFAULT` or chunking only (`H5Pset_chunk`); `H5Pset_deflate` / `H5Pset_gzip` are forbidden. Re-enabling compression requires a design review and a coordinated update to this rule.
 - **Console scripts & pipeline config**: Entry points (`gmsh-to-hdf5`) live in root `pyproject.toml` `[project.scripts]` and install via `gpu-sem`, not `gpu-sem-preprocess`. Pipeline `compare.sh` scripts read `N_RANKS` and runtime parameters from `config.py`.
-- **Large-domain baseline**: New large-domain studies follow `examples/halfspace-50x50x25`: 50×50×25 one-kilometre elements, free surface, 5-element side/bottom C-PML, and a 1 Hz source buried 1 km below the free surface offset to roughly one-third of the physical x extent. Material functions may vary. For cross-model comparisons with `examples/layered-50x50x25`, set both `SEM_SOURCE_DEPTH_M` to `100` m to avoid placing the source on the 1 km interface.
+- **Large-domain baseline**: New large-domain studies follow `examples/studies/halfspace-50x50x25`: 50×50×25 one-kilometre elements, free surface, 5-element side/bottom C-PML, and a 1 Hz source buried 1 km below the free surface offset to roughly one-third of the physical x extent. Material functions may vary. For cross-model comparisons with `examples/studies/layered-50x50x25`, set both `SEM_SOURCE_DEPTH_M` to `100` m to avoid placing the source on the 1 km interface.
 - **Formatting**: Run `bash format.sh` before staging or committing (requires `.venv` with ruff/mdformat and Spack `llvm` for clang-format). Do not format upstream source trees fetched under `reference_solvers/`. Keep `tmp/` clean before committing or running full-repo checks.
 
 ## Module Contracts
@@ -61,31 +69,9 @@ Engineering rules, module contracts, acceptance thresholds, and validation bound
 
 - SeisCL (`viscoelastic.sls_3d`) and PyFK 0.3.0 (`Config.sls_times`, `Config.sls_reference_hz`) patches accept shape `(3, n_sls)` relaxation times `(tau_sigma, tau_epsilon_mu, tau_epsilon_kappa)` in seconds and reference frequency in Hz (velocity defined from real part of complex modulus at reference frequency). Elastic limit sets all three rows equal.
 
-## Build, Testing & Acceptance Gates
+## Build & Testing Conventions
 
 - **Toolchain**: `source scripts/env.sh` loads pinned Spack packages (`openmpi@5.0.10`, `cuda@13.2.1` optional, `hdf5@1.14.6`, `eigen@3.4.0`, `metis@5.1.0`, `llvm@22.1.5`).
-- **Tiers**: L0 unit tests (`pytest`, Catch2); L1 small component integration (HDF5 round-trip, element kernels, MPI halo, CUDA residuals, station recorder, VTK tools); L2 canonical examples (`halfspace`, `layer`, `fullspace-cubic`); L3 specialized benchmarks (shallow/surface source, expanded domains, finite Q, mesh studies).
+- **Tiers**: L0 unit tests (`pytest`, Catch2); L1 small component integration (HDF5 round-trip, element kernels, MPI halo, CUDA residuals, station recorder, VTK tools); L2 canonical examples (`examples/canonical/{halfspace,layer,fullspace-cubic}`); L3 analytical verification (`examples/verification/`) and parameter studies (`examples/studies/`).
 - **Precision comparisons**: Fix mesh, timestep, physics, and output schema when comparing FP32 vs FP64 (prefer FP64 snapshots to avoid write-time rounding).
-- **Key thresholds**:
-  - `halfspace` (0–2 s): `corr >= 0.98`, fitted `L2 <= 0.10`, `scale in [0.8, 1.2]` (`SEM = scale * reference`, enforced by [examples/\_shared/verify_waveform.py](examples/_shared/verify_waveform.py)).
-  - `layer` (0–2 s): `corr >= 0.98`, fitted `L2 <= 0.20`, `scale in [0.8, 1.2]`.
-  - `fullspace-cubic`: `corr >= 0.80`, `scale in [0.8, 1.2]` (`0.80–0.95` logged as correlation warning).
-  - Finite-Q SLS: shear spectral ratio `<= 12%` amplitude / `<= 0.11 rad` phase; P-wave spectral ratio `<= 10%` / `<= 0.10 rad`; full-waveform `L2 <= 2%`, `scale in [0.98, 1.02]`, `corr >= 0.999`.
-  - Reference time convergence (`fullspace-40cube`, `halfspace-50x50x25`): successive refinement change `<= 0.2%` (`<= 0.05%` vs direct integral in `fullspace-40cube`).
-  - Periodic smoke test (`examples/forward-benchmarks/periodic/forward.sh --smoke`): requires Debug + FP64 + MPI + CUDA and checks `1e-12` / `1e-16` tolerances.
-
-## Validation Boundaries & Known Limitations
-
-1. **Full-space error decomposition**: Reference-time handling errors are isolated, but residual discrepancies are not yet decomposed into source representation, spatial discretization, and boundary effects.
-1. **Grid convergence studies**: Three-grid centered-vertical-force tests show monotonic error reduction with fixed 26 stations, timestep, and PML width; the five-grid eccentric-force slight uptick at the finest level is not yet separated.
-1. **Strict surface vs shallow source**: Surface vs 1 m continuity checks only establish proximity; spectral-order verification for strict surface sources and refined reference checks for the 1 km baseline remain pending.
-1. **Layered interface sources**: PyFK rejects exact free-surface sources and uses a 1 m depth approximation for 0 m SEM cases. Exact 500 m interface point source was checked on 22×22×11 (0.15% vs PyFK 499.9/500.1 m); exact 1 km interface source on 50×50×25 is untested.
-1. **Finite Q & LOH variants**: Current `loh1`/`loh3` benchmarks use point forces and cannot be compared directly against original moment-tensor reference waveforms. Higher-frequency broadband multi-layer SLS remains uncovered.
-1. **Multi-GPU halo exchange**: Single-GPU CUDA vs CPU-MPI consistency and single-GPU `*_mpi_cuda` rank reduction are verified; cross-GPU MPI halo exchange requires verification on hosts with `>= 2` GPUs.
-1. **Restart/resume scope**: C-PML, SLS, and station shard resume consistency (`tests/test_restart_trajectory.py`) are verified on small grids only (not large production runs).
-1. **Periodic plane-wave spatial convergence**: FP32 P-wave time-extrapolated error turns upward from 16³ to 24³ (observed order −0.28); use FP64 (`--double`) for fine-grid spatial convergence studies. Single-frequency x-axis checks do not establish oblique, broadband, or point-source convergence order.
-1. **Large layered horizontal refinement**: Archived refined records end at 7.3 s; 7.3–10 s remains uncompared.
-1. **Non-uniform grid PML width**: Structured rectangular grids compute one PML width per face from actual outer element spans; spatially varying PML width along a face is unverified.
-1. **Elastic interface scope**: Planar elastic Zoeppritz mode conversion and supercritical evanescent transmission are verified (`0.080%–0.176%` fine-grid relative L2); curved, non-planar, viscoelastic, and anisotropic interfaces are unverified.
-1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
-1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
+- **Verification records**: Record acceptance thresholds, benchmark test results, and validation boundaries in [docs/verification-report.md](docs/verification-report.md) — do not store raw simulation data or benchmark reports in `AGENTS.md`.

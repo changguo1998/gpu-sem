@@ -9,7 +9,7 @@ for wave in P S; do
             key=${wave}${elements}_${interval}
             log=tmp/refine/$key.log
             echo "Starting $key"
-            bash examples/forward-benchmarks/periodic/forward.sh --backend cuda --wave "$wave" \
+            bash examples/verification/periodic/forward.sh --backend cuda --wave "$wave" \
                 --elements "$elements" --dt "$interval" --duration 15 >"$log" 2>&1
             work=$(sed -n "s/^Output: //p" "$log")
             [[ "$work" == "$PWD"/tmp/periodic.???????? ]]
