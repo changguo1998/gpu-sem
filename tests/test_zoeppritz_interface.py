@@ -113,7 +113,7 @@ def test_zoeppritz_density_only_jump_reproduces_existing_case() -> None:
     assert coeffs.t_p == pytest.approx(0.8, abs=1.0e-13)
 
 
-def test_sem_oblique_p_mode_conversion_matches_zoeppritz() -> None:
+def test_sem_oblique_p_mode_conversion_matches_zoeppritz(tmp_path: Path) -> None:
     """3D CUDA SEM oblique P wave matches Zoeppritz full field and converted P-SV coefficients."""
     if not DEFAULT_SOLVER.is_file():
         pytest.skip(f"DEBUG CUDA solver not built: {DEFAULT_SOLVER}")
@@ -122,7 +122,11 @@ def test_sem_oblique_p_mode_conversion_matches_zoeppritz() -> None:
 
     oblique_p_case = next(case for case in INTERFACE_CASES if case.name == "oblique_p_30deg")
     rows = run_case_mesh(
-        oblique_p_case, nx_elements=160, ny_elements=8, solver_path=DEFAULT_SOLVER
+        oblique_p_case,
+        nx_elements=160,
+        ny_elements=8,
+        solver_path=DEFAULT_SOLVER,
+        work_root=tmp_path,
     )
     by_mode = {(int(row["side"]), str(row["mode"])): row for row in rows}
 

@@ -35,9 +35,52 @@ from tools.gmsh_to_hdf5 import extract_topology, write_topology
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SLS_DIR = Path(__file__).resolve().parent
-REFERENCE_PYTHON = PROJECT_ROOT / "reference_solvers" / ".venv" / "bin" / "python"
-DEFAULT_SOLVER_CUDA = PROJECT_ROOT / "bin-debug" / "sem_solver_viscoelastic_cuda"
-DEFAULT_SOLVER_MPI = PROJECT_ROOT / "bin-debug" / "sem_solver_viscoelastic_mpi"
+SURFACE_ARCHIVE_FILES = (
+    "halfspace.npz",
+    "halfspace-reference.npz",
+    "layer.npz",
+    "layer-reference.npz",
+)
+
+
+def _resolve_solver(binary_name: str) -> Path:
+    candidates: list[Path] = []
+    bin_dir_env = os.environ.get("SEM_BIN_DIR")
+    if bin_dir_env:
+        candidates.append(Path(bin_dir_env) / binary_name)
+    candidates.append(PROJECT_ROOT / "bin" / binary_name)
+    candidates.append(PROJECT_ROOT / "bin-debug" / binary_name)
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return PROJECT_ROOT / "bin" / binary_name
+
+
+def _require_reference_python() -> Path:
+    configured = os.environ.get("REFERENCE_SOLVER_PYTHON")
+    candidate = (
+        Path(configured)
+        if configured
+        else PROJECT_ROOT / "reference_solvers" / ".venv" / "bin" / "python"
+    )
+    if not (candidate.is_file() and os.access(candidate, os.X_OK)):
+        raise FileNotFoundError(
+            f"Reference solver Python not found or not executable: {candidate}. "
+            "Run reference_solvers/fetch.sh and reference_solvers/build.sh, "
+            "or set REFERENCE_SOLVER_PYTHON."
+        )
+    return candidate
+
+
+def _require_surface_archives(archive_dir: Path) -> None:
+    missing = [name for name in SURFACE_ARCHIVE_FILES if not (archive_dir / name).is_file()]
+    if missing:
+        missing_list = ", ".join(missing)
+        raise FileNotFoundError(
+            f"Missing archived PyFK surface_wide files in {archive_dir}: {missing_list}. "
+            "Archived PyFK .npz files are not stored in the repository; pass "
+            "--archive-dir <dir> or run only pml_scan / wide_decomp."
+        )
 
 
 def _compute_reference_seiscl(
@@ -49,6 +92,7 @@ def _compute_reference_seiscl(
     padding: int = 8,
 ) -> np.ndarray:
     """Call reference_solvers/.venv viscoelastic.sls_3d in a clean subprocess."""
+    reference_python = _require_reference_python()
     with tempfile.TemporaryDirectory(prefix="seiscl_ref_") as ref_dir:
         input_path = Path(ref_dir) / "input.npz"
         output_path = Path(ref_dir) / "output.npz"
@@ -72,7 +116,7 @@ def _compute_reference_seiscl(
             "np.testing.assert_allclose(idx * stf_dt, archive['output_time_s'], atol=1e-9)\n"
             f"np.savez({str(output_path)!r}, pred=vals[idx])\n"
         )
-        subprocess.run([str(REFERENCE_PYTHON), "-c", script], check=True)
+        subprocess.run([str(reference_python), "-c", script], check=True)
         return np.asarray(np.load(output_path)["pred"], dtype=np.float64)
 
 
@@ -281,68 +325,76 @@ def _run_fullspace_case(spec: dict[str, object], cache_dir: Path) -> dict[str, n
     tmp_root.mkdir(parents=True, exist_ok=True)
     use_mpi = bool(spec.get("use_mpi", False))
     n_ranks = int(spec.get("n_ranks", 8))
-    with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{name}_") as work_str:
-        work_dir = Path(work_str)
-        (work_dir / "log").mkdir(parents=True)
-        (work_dir / "output").mkdir(parents=True)
-        nx_elements = int(spec["nx"])
-        ny_elements = int(spec["ny"])
-        nz_elements = int(spec["nz"])
-        lx_m = float(spec["lx"])
-        ly_m = float(spec["ly"])
-        lz_m = float(spec["lz"])
-        _write_fullspace_config(
-            work_dir,
-            name=name,
-            nx_elements=nx_elements,
-            ny_elements=ny_elements,
-            nz_elements=nz_elements,
-            lx_m=lx_m,
-            ly_m=ly_m,
-            lz_m=lz_m,
-            pml_layers=int(spec["pml"]),
-            source_xyz_m=tuple(spec["source"]),
-            cfl_safety=float(spec["cfl_safety"]),
-            q_mu=float(spec["q_mu"]),
-            q_kappa=float(spec["q_kappa"]),
-            n_ranks=n_ranks,
-        )
-        _write_rectilinear_topology(
-            work_dir / "model.h5",
-            np.linspace(0.0, lx_m, nx_elements + 1),
-            np.linspace(0.0, ly_m, ny_elements + 1),
-            np.linspace(0.0, lz_m, nz_elements + 1),
-        )
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(PROJECT_ROOT)
-        env["OMP_NUM_THREADS"] = "8"
-        env["OPENBLAS_NUM_THREADS"] = "1"
-        env["NUMPY_MADVISE_HUGEPAGE"] = "0"
-        env["SEM_BIN_DIR"] = str(PROJECT_ROOT / "bin")
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                f"import sys; sys.path.insert(0, {str(work_dir)!r}); from preprocess import cli; cli.main()",
-            ],
-            cwd=work_dir,
-            env=env,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        if use_mpi:
-            cmd = ["mpirun", "-n", str(n_ranks), str(DEFAULT_SOLVER_MPI), "--output-dir", "output"]
-        else:
-            cmd = [str(DEFAULT_SOLVER_CUDA), "--output-dir", "output"]
-        subprocess.run(cmd, cwd=work_dir, check=True, capture_output=True, text=True)
-        data = _extract_traces(
-            work_dir,
-            n_ranks=n_ranks,
-            target_offsets_m=np.asarray(spec["offsets"], dtype=np.float64),
-            expected_frames=120,
-            use_mpi=use_mpi,
-        )
+    try:
+        with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{name}_") as work_str:
+            work_dir = Path(work_str)
+            (work_dir / "log").mkdir(parents=True)
+            (work_dir / "output").mkdir(parents=True)
+            nx_elements = int(spec["nx"])
+            ny_elements = int(spec["ny"])
+            nz_elements = int(spec["nz"])
+            lx_m = float(spec["lx"])
+            ly_m = float(spec["ly"])
+            lz_m = float(spec["lz"])
+            _write_fullspace_config(
+                work_dir,
+                name=name,
+                nx_elements=nx_elements,
+                ny_elements=ny_elements,
+                nz_elements=nz_elements,
+                lx_m=lx_m,
+                ly_m=ly_m,
+                lz_m=lz_m,
+                pml_layers=int(spec["pml"]),
+                source_xyz_m=tuple(spec["source"]),
+                cfl_safety=float(spec["cfl_safety"]),
+                q_mu=float(spec["q_mu"]),
+                q_kappa=float(spec["q_kappa"]),
+                n_ranks=n_ranks,
+            )
+            _write_rectilinear_topology(
+                work_dir / "model.h5",
+                np.linspace(0.0, lx_m, nx_elements + 1),
+                np.linspace(0.0, ly_m, ny_elements + 1),
+                np.linspace(0.0, lz_m, nz_elements + 1),
+            )
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(PROJECT_ROOT)
+            env["OMP_NUM_THREADS"] = "8"
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["NUMPY_MADVISE_HUGEPAGE"] = "0"
+            env["SEM_BIN_DIR"] = str(PROJECT_ROOT / "bin")
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    f"import sys; sys.path.insert(0, {str(work_dir)!r}); from preprocess import cli; cli.main()",
+                ],
+                cwd=work_dir,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            if use_mpi:
+                solver_path = _resolve_solver("sem_solver_viscoelastic_mpi")
+                cmd = ["mpirun", "-n", str(n_ranks), str(solver_path), "--output-dir", "output"]
+            else:
+                solver_path = _resolve_solver("sem_solver_viscoelastic_cuda")
+                cmd = [str(solver_path), "--output-dir", "output"]
+            subprocess.run(cmd, cwd=work_dir, check=True, capture_output=True, text=True)
+            data = _extract_traces(
+                work_dir,
+                n_ranks=n_ranks,
+                target_offsets_m=np.asarray(spec["offsets"], dtype=np.float64),
+                expected_frames=120,
+                use_mpi=use_mpi,
+            )
+    finally:
+        try:
+            tmp_root.rmdir()
+        except OSError:
+            pass
     cache_dir.mkdir(parents=True, exist_ok=True)
     np.savez(cache_path, **data)
     return data
@@ -388,14 +440,16 @@ def _trace_metrics(
     return result
 
 
-def _run_surface_wide_case(name: str, cache_dir: Path) -> dict[str, np.ndarray]:
+def _run_surface_wide_case(
+    name: str, cache_dir: Path, archive_dir: Path = SLS_DIR
+) -> dict[str, np.ndarray]:
     """Run expanded 34x34x15 viscoelastic half-space (5-layer C-PML, exact mesh spacing)."""
     cache_path = cache_dir / f"{name}.npz"
     if cache_path.is_file():
         return dict(np.load(cache_path))
 
     is_layered = name == "layer_wide"
-    base_npz = np.load(SLS_DIR / ("layer.npz" if is_layered else "halfspace.npz"))
+    base_npz = np.load(archive_dir / ("layer.npz" if is_layered else "halfspace.npz"))
     orig_source = base_npz["source"]
     orig_offsets = base_npz["xyz"] - orig_source[None, :]
 
@@ -479,40 +533,51 @@ attenuation_reference_frequency_hz = 1.0
 """
     tmp_root = PROJECT_ROOT / "tmp" / "sls-conv"
     tmp_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{name}_") as work_str:
-        work_dir = Path(work_str)
-        (work_dir / "log").mkdir(parents=True)
-        (work_dir / "output").mkdir(parents=True)
-        (work_dir / "config.py").write_text(config_text.lstrip(), encoding="utf-8")
-        _write_rectilinear_topology(work_dir / "model.h5", x_coords, y_coords, z_coords)
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(PROJECT_ROOT)
-        env["OMP_NUM_THREADS"] = "8"
-        env["OPENBLAS_NUM_THREADS"] = "1"
-        env["NUMPY_MADVISE_HUGEPAGE"] = "0"
-        env["SEM_BIN_DIR"] = str(PROJECT_ROOT / "bin")
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                f"import sys; sys.path.insert(0, {str(work_dir)!r}); from preprocess import cli; cli.main()",
-            ],
-            cwd=work_dir,
-            env=env,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        subprocess.run(
-            [str(DEFAULT_SOLVER_CUDA), "--output-dir", "output"],
-            cwd=work_dir,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        data = _extract_traces(
-            work_dir, n_ranks=16, target_offsets_m=orig_offsets, expected_frames=250, use_mpi=False
-        )
+    solver_path = _resolve_solver("sem_solver_viscoelastic_cuda")
+    try:
+        with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{name}_") as work_str:
+            work_dir = Path(work_str)
+            (work_dir / "log").mkdir(parents=True)
+            (work_dir / "output").mkdir(parents=True)
+            (work_dir / "config.py").write_text(config_text.lstrip(), encoding="utf-8")
+            _write_rectilinear_topology(work_dir / "model.h5", x_coords, y_coords, z_coords)
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(PROJECT_ROOT)
+            env["OMP_NUM_THREADS"] = "8"
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["NUMPY_MADVISE_HUGEPAGE"] = "0"
+            env["SEM_BIN_DIR"] = str(PROJECT_ROOT / "bin")
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    f"import sys; sys.path.insert(0, {str(work_dir)!r}); from preprocess import cli; cli.main()",
+                ],
+                cwd=work_dir,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                [str(solver_path), "--output-dir", "output"],
+                cwd=work_dir,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            data = _extract_traces(
+                work_dir,
+                n_ranks=16,
+                target_offsets_m=orig_offsets,
+                expected_frames=250,
+                use_mpi=False,
+            )
+    finally:
+        try:
+            tmp_root.rmdir()
+        except OSError:
+            pass
     cache_dir.mkdir(parents=True, exist_ok=True)
     np.savez(cache_path, **data)
     return data
@@ -606,7 +671,7 @@ def _build_fullspace_specs() -> list[dict[str, object]]:
     return specs
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "sections",
@@ -614,9 +679,15 @@ def main() -> int:
         choices=["pml_scan", "wide_decomp", "surface_wide"],
         help="Sub-studies to run (default: all)",
     )
+    parser.add_argument("--archive-dir", type=Path, default=SLS_DIR)
     parser.add_argument("--output", type=Path, default=SLS_DIR / "convergence.csv")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     selected = set(args.sections) if args.sections else {"pml_scan", "wide_decomp", "surface_wide"}
+
+    if "pml_scan" in selected or "wide_decomp" in selected:
+        _require_reference_python()
+    if "surface_wide" in selected:
+        _require_surface_archives(args.archive_dir)
 
     cache_dir = PROJECT_ROOT / "tmp" / "sls-conv-cache"
     rows: list[dict[str, object]] = []
@@ -765,12 +836,12 @@ def main() -> int:
 
     if "surface_wide" in selected:
         for name, base_name in (("halfspace_wide", "halfspace"), ("layer_wide", "layer")):
-            data = _run_surface_wide_case(name, cache_dir)
-            ref_npz = np.load(SLS_DIR / f"{base_name}-reference.npz")
+            data = _run_surface_wide_case(name, cache_dir, archive_dir=args.archive_dir)
+            ref_npz = np.load(args.archive_dir / f"{base_name}-reference.npz")
             np.testing.assert_allclose(data["time_s"], ref_npz["time_s"], atol=1.0e-10)
             np.testing.assert_allclose(
                 data["xyz"] - data["source"],
-                ref_npz["xyz"] - np.load(SLS_DIR / f"{base_name}.npz")["source"],
+                ref_npz["xyz"] - np.load(args.archive_dir / f"{base_name}.npz")["source"],
                 atol=1.0e-4,
             )
             expected_times = ref_npz["times"]

@@ -3,7 +3,7 @@ set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$CASE_DIR/../../.." && pwd)"
-BIN="${PROJECT_ROOT}/bin"
+BIN="${SEM_BIN_DIR:-${PROJECT_ROOT}/bin}"
 MEMLIMIT="${PROJECT_ROOT}/scripts/with_mem_limit.sh"
 MEMORY_LIMIT_GB="${SEM_MEM_LIMIT_GB:-60}"
 
@@ -13,11 +13,12 @@ echo "=== Expanded full-space: 28 km, 28^3, 1 Hz ==="
 cd "${CASE_DIR}"
 PYTHONPATH="${PROJECT_ROOT}" python3 mesh_gen.py
 
-cmake -S "${PROJECT_ROOT}" -B "${PROJECT_ROOT}/build" \
-    -DSEM_DEVICE_BACKEND=CPU \
-    -DSEM_USER_CONFIG="${CASE_DIR}/config_user_fullspace.cpp" \
-    >/dev/null 2>&1
-cmake --build "${PROJECT_ROOT}/build" --target sem_preprocess -j"$(nproc)" >/dev/null 2>&1
+if [ ! -x "${BIN}/sem_preprocess" ]; then
+    bash "${PROJECT_ROOT}/scripts/build.sh" --target sem_preprocess >/dev/null 2>&1
+    echo "  C++ preprocessor built"
+else
+    echo "  Using existing C++ preprocessor: ${BIN}/sem_preprocess"
+fi
 
 export PYTHONPATH="${PROJECT_ROOT}"
 "${PROJECT_ROOT}/.venv/bin/python" -m preprocess

@@ -1,124 +1,223 @@
 """Summarize cached reference convergence, components, and mixed wave windows."""
 
+import argparse
 import csv
 import re
+import sys
 from pathlib import Path
 
-import matplotlib
 import numpy as np
-from check_reference_convergence import metrics
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
+try:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+except ModuleNotFoundError:
+    plt = None
 
 CASE = Path(__file__).resolve().parent
-ROOT = CASE.parents[2]
-CACHE = CASE / "depth_sweep/reference_convergence"
-OUTPUT = ROOT / "docs/test-reports/data"
-OUTPUT.mkdir(parents=True, exist_ok=True)
+if str(CASE) not in sys.path:
+    sys.path.insert(0, str(CASE))
+
+from check_reference_convergence import metrics  # noqa: E402
+
+DEFAULT_CACHE_DIR = CASE / "depth_sweep/reference_convergence"
+DEFAULT_OUTPUT_DIR = CASE / "depth_sweep/summary"
 END_TIMES = {2000: 3.5, 5000: 4.5, 8000: 5.5, 11000: 6.5, 14000: 7.3}
 
 
-def save_csv(name, rows):
-    with (OUTPUT / name).open("w") as stream:
+def save_csv(output_dir: Path, name: str, rows: list[dict[str, object]]) -> None:
+    with (output_dir / name).open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
 
-groups = {}
-for path in CACHE.glob("depth*_offset*_q*_s*_t*.npz"):
-    depth, offset, points, segments, refinement = map(int, re.findall(r"\d+", path.stem))
-    groups.setdefault((depth, offset), []).append((refinement, points, segments, path))
-
-convergence_rows, component_rows, window_rows = [], [], []
-for (depth, offset), entries in sorted(groups.items(), reverse=True):
-    entries.sort()
-    with np.load(entries[-1][-1]) as finest:
-        finest_reference = finest["analytical"]
-    baseline_path = CACHE / f"depth{depth}_offset{offset}_q24_s800_t1.npz"
-    with np.load(baseline_path) as baseline:
-        baseline_reference = baseline["analytical"]
-        baseline_mask = baseline["time"] < END_TIMES[offset]
-        baseline_scores = metrics(
-            baseline["sem"][baseline_mask], baseline_reference[baseline_mask]
-        )
-    with (CASE / "depth_sweep" / f"depth_{depth:04d}m" / "metrics.csv").open() as stream:
-        published = next(row for row in csv.DictReader(stream) if float(row["offset_m"]) == offset)
-    if published.get("reference_dt_s"):
-        with np.load(baseline_path) as baseline:
-            saved_refinement = round(
-                float(baseline["time"][1] - baseline["time"][0])
-                / float(published["reference_dt_s"])
-            )
-        with np.load(
-            CACHE / f"depth{depth}_offset{offset}_q48_s1600_t{saved_refinement}.npz"
-        ) as saved:
-            baseline_scores = metrics(
-                saved["sem"][baseline_mask], saved["analytical"][baseline_mask]
-            )
-    for key, archived_key in (
-        ("correlation", "correlation"),
-        ("scale", "scale"),
-        ("fitted_l2", "fitted_relative_l2"),
-    ):
-        if not np.isclose(
-            baseline_scores[key], float(published[archived_key]), rtol=1e-6, atol=1e-9
-        ):
-            raise ValueError(f"Baseline mismatch at depth={depth}, offset={offset}: {key}")
-    for refinement, points, segments, path in entries:
-        with np.load(path) as data:
-            time_s = data["time"]
-            sem = data["sem"].astype(np.float64)
-            analytical = data["analytical"]
-        if not np.isfinite(sem).all() or not np.isfinite(analytical).all():
-            raise ValueError(f"Nonfinite waveform in {path}")
-        valid = time_s < END_TIMES[offset]
-        identity = dict(
-            source_depth_m=depth,
-            offset_m=offset,
-            quadrature_points=points,
-            segments=segments,
-            time_refinement=refinement,
-        )
-        scores = metrics(sem[valid], analytical[valid])
-        convergence_rows.append(
-            dict(
-                **identity,
-                **scores,
-                change_from_baseline=np.linalg.norm((analytical - baseline_reference)[valid])
-                / np.linalg.norm(baseline_reference[valid]),
-                change_from_finest=np.linalg.norm((analytical - finest_reference)[valid])
-                / np.linalg.norm(finest_reference[valid]),
-            )
-        )
-        if path not in (entries[-1][-1], baseline_path):
-            continue
-
-        # Time gating is heuristic: the S and Rayleigh wave packets overlap.
-        split_s = 1.0 + np.hypot(offset, depth) / 3000.0 - 0.6
-        windows = {
-            "full": valid,
-            "early_body_dominated": valid & (time_s < split_s),
-            "late_S_R_mixed": valid & (time_s >= split_s),
-        }
-        residual = sem - analytical
-        residual_energy = np.sum(residual[valid] ** 2)
-        for label, mask in windows.items():
-            window_rows.append(
-                dict(
-                    **identity,
-                    window=label,
-                    split_time_s=split_s,
-                    **metrics(sem[mask], analytical[mask]),
-                    residual_energy_fraction=np.sum(residual[mask] ** 2) / residual_energy,
-                )
-            )
+def _iter_components(sem_window: np.ndarray, analytical_window: np.ndarray):
+    """Yield (label, sem_component, ref_component) for 2D vector or 3D Green tensor arrays."""
+    if sem_window.ndim == 2:
+        for response in range(3):
+            yield "xyz"[response], sem_window[:, response], analytical_window[:, response]
+    else:
         for response in range(3):
             for force in range(3):
-                component = "xyz"[response] + "xyz"[force]
-                component_sem = sem[valid, response, force]
-                component_reference = analytical[valid, response, force]
+                label = "xyz"[response] + "xyz"[force]
+                yield (
+                    label,
+                    sem_window[:, response, force],
+                    analytical_window[:, response, force],
+                )
+
+
+def _plot_waveforms(
+    output_dir: Path,
+    cache_dir: Path,
+    depth_m: int,
+    time_s: np.ndarray,
+    valid: np.ndarray,
+    sem: np.ndarray,
+    baseline_reference: np.ndarray,
+    finest_reference: np.ndarray,
+    finest_refinement: int,
+    split_s: float,
+) -> None:
+    if plt is None:
+        print(f"Skipping waveform plots for depth={depth_m}m (matplotlib unavailable)")
+        return
+    if sem.ndim == 2:
+        channels = [(idx, "xyz"[idx]) for idx in range(3)]
+        title = f"{depth_m} m source depth, 14 km epicentral distance; displacement components"
+    else:
+        channels = [
+            ((response, force), "xyz"[response] + "xyz"[force])
+            for response, force in ((0, 0), (0, 2), (2, 0), (2, 2), (1, 1))
+        ]
+        title = f"{depth_m} m source depth, 14 km epicentral distance; response-force indices"
+
+    figure, axes = plt.subplots(
+        len(channels), 1, figsize=(8, 10), sharex=True, layout="constrained"
+    )
+    for axis, (selector, label) in zip(axes, channels):
+        if isinstance(selector, tuple):
+            response, force = selector
+            sem_trace = sem[valid, response, force]
+            baseline_trace = baseline_reference[valid, response, force]
+            finest_trace = finest_reference[valid, response, force]
+        else:
+            sem_trace = sem[valid, selector]
+            baseline_trace = baseline_reference[valid, selector]
+            finest_trace = finest_reference[valid, selector]
+        axis.plot(time_s[valid], sem_trace, label="SEM (unchanged)", linewidth=1.5)
+        axis.plot(time_s[valid], baseline_trace, label="Reference, 50 ms", linestyle="--")
+        axis.plot(
+            time_s[valid],
+            finest_trace,
+            label=f"Reference, {50 / finest_refinement:g} ms",
+            linestyle=":",
+        )
+        axis.axvline(split_s, color="gray", linewidth=0.8)
+        axis.set_ylabel(f"displacement_{label} (m)")
+        axis.grid(alpha=0.3)
+    axes[0].legend()
+    axes[0].set_title(title)
+    axes[-1].set_xlabel("Time (s)")
+    suffix = "-1m" if depth_m == 1 else ""
+    figure.savefig(output_dir / f"halfspace-reference-waveforms{suffix}.svg")
+    figure.savefig(cache_dir / f"waveforms{suffix}.png", dpi=120)
+    plt.close(figure)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    args = parser.parse_args(argv)
+
+    cache_dir = args.cache_dir
+    output_dir = args.output_dir
+    depth_sweep_dir = cache_dir.parent
+
+    npz_files = sorted(cache_dir.glob("depth*_offset*_q*_s*_t*.npz")) if cache_dir.is_dir() else []
+    if not npz_files:
+        raise FileNotFoundError(
+            f"No cached reference convergence files matching depth*_offset*_q*_s*_t*.npz in {cache_dir}"
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    groups: dict[tuple[int, int], list[tuple[int, int, int, Path]]] = {}
+    for path in npz_files:
+        depth, offset, points, segments, refinement = map(int, re.findall(r"\d+", path.stem))
+        groups.setdefault((depth, offset), []).append((refinement, points, segments, path))
+
+    convergence_rows, component_rows, window_rows = [], [], []
+    for (depth, offset), entries in sorted(groups.items(), reverse=True):
+        entries.sort()
+        with np.load(entries[-1][-1]) as finest:
+            finest_reference = finest["analytical"]
+        baseline_path = cache_dir / f"depth{depth}_offset{offset}_q24_s800_t1.npz"
+        with np.load(baseline_path) as baseline:
+            baseline_reference = baseline["analytical"]
+            baseline_mask = baseline["time"] < END_TIMES[offset]
+            baseline_scores = metrics(
+                baseline["sem"][baseline_mask], baseline_reference[baseline_mask]
+            )
+        with (depth_sweep_dir / f"depth_{depth:04d}m" / "metrics.csv").open() as stream:
+            published = next(
+                row for row in csv.DictReader(stream) if float(row["offset_m"]) == offset
+            )
+        if published.get("reference_dt_s"):
+            with np.load(baseline_path) as baseline:
+                saved_refinement = round(
+                    float(baseline["time"][1] - baseline["time"][0])
+                    / float(published["reference_dt_s"])
+                )
+            with np.load(
+                cache_dir / f"depth{depth}_offset{offset}_q48_s1600_t{saved_refinement}.npz"
+            ) as saved:
+                baseline_scores = metrics(
+                    saved["sem"][baseline_mask], saved["analytical"][baseline_mask]
+                )
+        for key, archived_key in (
+            ("correlation", "correlation"),
+            ("scale", "scale"),
+            ("fitted_l2", "fitted_relative_l2"),
+        ):
+            if not np.isclose(
+                baseline_scores[key], float(published[archived_key]), rtol=1e-6, atol=1e-9
+            ):
+                raise ValueError(f"Baseline mismatch at depth={depth}, offset={offset}: {key}")
+        for refinement, points, segments, path in entries:
+            with np.load(path) as data:
+                time_s = data["time"]
+                sem = data["sem"].astype(np.float64)
+                analytical = data["analytical"]
+            if not np.isfinite(sem).all() or not np.isfinite(analytical).all():
+                raise ValueError(f"Nonfinite waveform in {path}")
+            valid = time_s < END_TIMES[offset]
+            identity = dict(
+                source_depth_m=depth,
+                offset_m=offset,
+                quadrature_points=points,
+                segments=segments,
+                time_refinement=refinement,
+            )
+            scores = metrics(sem[valid], analytical[valid])
+            convergence_rows.append(
+                dict(
+                    **identity,
+                    **scores,
+                    change_from_baseline=np.linalg.norm((analytical - baseline_reference)[valid])
+                    / np.linalg.norm(baseline_reference[valid]),
+                    change_from_finest=np.linalg.norm((analytical - finest_reference)[valid])
+                    / np.linalg.norm(finest_reference[valid]),
+                )
+            )
+            if path not in (entries[-1][-1], baseline_path):
+                continue
+
+            # Time gating is heuristic: the S and Rayleigh wave packets overlap.
+            split_s = 1.0 + np.hypot(offset, depth) / 3000.0 - 0.6
+            windows = {
+                "full": valid,
+                "early_body_dominated": valid & (time_s < split_s),
+                "late_S_R_mixed": valid & (time_s >= split_s),
+            }
+            residual = sem - analytical
+            residual_energy = np.sum(residual[valid] ** 2)
+            for label, mask in windows.items():
+                window_rows.append(
+                    dict(
+                        **identity,
+                        window=label,
+                        split_time_s=split_s,
+                        **metrics(sem[mask], analytical[mask]),
+                        residual_energy_fraction=np.sum(residual[mask] ** 2) / residual_energy,
+                    )
+                )
+            for component_label, component_sem, component_reference in _iter_components(
+                sem[valid], analytical[valid]
+            ):
                 # Do not report unstable relative metrics for theoretical zeros.
                 relative_norm = np.linalg.norm(component_reference) / np.linalg.norm(
                     analytical[valid]
@@ -137,51 +236,40 @@ for (depth, offset), entries in sorted(groups.items(), reverse=True):
                     }
                 else:
                     component_scores = metrics(component_sem, component_reference)
+                component_residual = component_sem - component_reference
                 component_rows.append(
                     dict(
                         **identity,
-                        component_response_force=component,
+                        component_response_force=component_label,
                         **component_scores,
                         reference_energy_fraction=relative_norm**2,
-                        residual_energy_fraction=np.sum(residual[valid, response, force] ** 2)
-                        / residual_energy,
+                        residual_energy_fraction=np.sum(component_residual**2) / residual_energy,
                     )
                 )
 
-    print(
-        f"depth={depth} offset={offset} finest={entries[-1][:3]} fitted_L2={scores['fitted_l2']:.6f} scale={scores['scale']:.6f}"
-    )
-    if depth in (1, 10) and offset == 14000:
-        figure, axes = plt.subplots(5, 1, figsize=(8, 10), sharex=True, layout="constrained")
-        for axis, (response, force) in zip(axes, ((0, 0), (0, 2), (2, 0), (2, 2), (1, 1))):
-            axis.plot(
-                time_s[valid], sem[valid, response, force], label="SEM (unchanged)", linewidth=1.5
-            )
-            axis.plot(
-                time_s[valid],
-                baseline_reference[valid, response, force],
-                label="Reference, 50 ms",
-                linestyle="--",
-            )
-            axis.plot(
-                time_s[valid],
-                finest_reference[valid, response, force],
-                label=f"Reference, {50 / entries[-1][0]:g} ms",
-                linestyle=":",
-            )
-            axis.axvline(split_s, color="gray", linewidth=0.8)
-            axis.set_ylabel("u_" + "xyz"[response] + "xyz"[force] + " (m)")
-            axis.grid(alpha=0.3)
-        axes[0].legend()
-        axes[0].set_title(
-            f"{depth} m source depth, 14 km epicentral distance; response-force indices"
+        print(
+            f"depth={depth} offset={offset} finest={entries[-1][:3]} "
+            f"fitted_L2={scores['fitted_l2']:.6f} scale={scores['scale']:.6f}"
         )
-        axes[-1].set_xlabel("Time (s)")
-        suffix = "-1m" if depth == 1 else ""
-        figure.savefig(OUTPUT / f"halfspace-reference-waveforms{suffix}.svg")
-        figure.savefig(CACHE / f"waveforms{suffix}.png", dpi=120)
-        plt.close(figure)
+        if depth in (1, 10) and offset == 14000:
+            _plot_waveforms(
+                output_dir,
+                cache_dir,
+                depth,
+                time_s,
+                valid,
+                sem,
+                baseline_reference,
+                finest_reference,
+                entries[-1][0],
+                split_s,
+            )
 
-save_csv("halfspace-reference-convergence.csv", convergence_rows)
-save_csv("halfspace-reference-components.csv", component_rows)
-save_csv("halfspace-reference-windows.csv", window_rows)
+    save_csv(output_dir, "halfspace-reference-convergence.csv", convergence_rows)
+    save_csv(output_dir, "halfspace-reference-components.csv", component_rows)
+    save_csv(output_dir, "halfspace-reference-windows.csv", window_rows)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

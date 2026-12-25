@@ -7,7 +7,7 @@ set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$CASE_DIR/../../../.." && pwd)"
-BIN="${PROJECT_ROOT}/bin"
+BIN="${SEM_BIN_DIR:-${PROJECT_ROOT}/bin}"
 MEMLIMIT="${PROJECT_ROOT}/scripts/with_mem_limit.sh" # host RAM cap (SEM_MEM_LIMIT_GB, 0=off)
 
 # ── Environment ──────────────────────────────────────────
@@ -35,12 +35,12 @@ echo "  elements: $n_cell (expected $n_expected)"
 echo ""
 echo "=== Stage 2: Preprocess (cpp) ==="
 cd "${CASE_DIR}"
-cmake -S "${PROJECT_ROOT}" -B "${PROJECT_ROOT}/build" \
-	-DSEM_DEVICE_BACKEND=CPU \
-	-DSEM_USER_CONFIG="${CASE_DIR}/config_user_fullspace.cpp" \
-	>/dev/null 2>&1
-cmake --build "${PROJECT_ROOT}/build" --target sem_preprocess -j"$(nproc)" >/dev/null 2>&1
-echo "  C++ preprocessor built"
+if [ ! -x "${BIN}/sem_preprocess" ]; then
+	bash "${PROJECT_ROOT}/scripts/build.sh" --target sem_preprocess >/dev/null 2>&1
+	echo "  C++ preprocessor built"
+else
+	echo "  Using existing C++ preprocessor: ${BIN}/sem_preprocess"
+fi
 
 export PYTHONPATH="${PROJECT_ROOT}"
 "${PROJECT_ROOT}/.venv/bin/python" -m preprocess 2>&1 | grep -E 'elements|ranks|nodes|Done|falling back' || true
@@ -128,7 +128,8 @@ if [ "${SEM_SKIP_STAGE6:-0}" = "1" ]; then
 	echo "  (skipped — SEM_SKIP_STAGE6=1)"
 else
 	python3 "${PROJECT_ROOT}/examples/_shared/analytical_compare.py" output/ --fullspace 2>&1 || {
-		echo "WARNING: analytical comparison returned non-zero"
+		echo "FAIL: analytical comparison returned non-zero"
+		exit 1
 	}
 fi
 

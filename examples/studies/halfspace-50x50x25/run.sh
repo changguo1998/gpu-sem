@@ -34,16 +34,16 @@ if [ "${SEM_REUSE_OUTPUT:-0}" = "1" ]; then
 	test -d partitions
 	check_preprocessed_source
 	test -f output/stations.h5
-	rm -f lamb_reference.npz lamb_comparison.npz lamb_distance_depth.csv
+	rm -f lamb_reference.npz lamb_comparison.npz log/lamb_distance_depth.csv
 elif [ "${SEM_REUSE_PREPROCESSED:-0}" = "1" ]; then
 	test -f model.h5
 	test -f config.h5
 	test -d partitions
 	check_preprocessed_source
-	rm -rf output lamb_reference.npz lamb_comparison.npz lamb_distance_depth.csv
+	rm -rf output lamb_reference.npz lamb_comparison.npz log/lamb_distance_depth.csv
 else
 	rm -rf model.h5 config.h5 partitions log output lamb_reference.npz lamb_comparison.npz \
-		lamb_distance_depth.csv
+		log/lamb_distance_depth.csv
 	PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" mesh_gen.py
 	PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" -m preprocess
 fi

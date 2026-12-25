@@ -810,33 +810,46 @@ def _mass_weighted_inner(
 
 
 def run_case_mesh(
-    case: ObliqueCaseConfig, nx_elements: int, ny_elements: int, solver_path: Path = DEFAULT_SOLVER
+    case: ObliqueCaseConfig,
+    nx_elements: int,
+    ny_elements: int,
+    solver_path: Path = DEFAULT_SOLVER,
+    work_root: Path | None = None,
 ) -> list[dict[str, object]]:
     """Run one 3D SEM oblique interface test and return Zoeppritz metric rows."""
-    tmp_root = PROJECT_ROOT / "tmp" / "zoeppritz"
+    use_default_root = work_root is None
+    tmp_root = PROJECT_ROOT / "tmp" / "zoeppritz" if use_default_root else Path(work_root)
+    created_root = use_default_root and not tmp_root.exists()
     tmp_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{case.name}_") as work_str:
-        work_dir = Path(work_str)
-        unique_x, unique_y, global_mass, final_step, n_unique_nodes = _build_mesh_and_write_inputs(
-            work_dir, case, nx_elements, ny_elements
-        )
-        subprocess.run(
-            [str(solver_path), "--output-dir", "output", "--resume"],
-            cwd=work_dir,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+    try:
+        with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{case.name}_") as work_str:
+            work_dir = Path(work_str)
+            unique_x, unique_y, global_mass, final_step, n_unique_nodes = (
+                _build_mesh_and_write_inputs(work_dir, case, nx_elements, ny_elements)
+            )
+            subprocess.run(
+                [str(solver_path), "--output-dir", "output", "--resume"],
+                cwd=work_dir,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
 
-        # Read deduplicated rank-level nodal displacement directly via wavefield_map_0.h5.
-        with h5py.File(work_dir / "output" / "wavefield_map_0.h5", "r") as map_file:
-            output_node_rank = np.asarray(map_file["output_node_rank"], dtype=np.int32)
-        record_path = work_dir / "output" / f"record_0_{final_step}.h5"
-        with h5py.File(record_path, "r") as record_file:
-            nodal_disp = np.asarray(record_file["displacement"][0], dtype=np.float64)
+            # Read deduplicated rank-level nodal displacement directly via wavefield_map_0.h5.
+            with h5py.File(work_dir / "output" / "wavefield_map_0.h5", "r") as map_file:
+                output_node_rank = np.asarray(map_file["output_node_rank"], dtype=np.int32)
+            record_path = work_dir / "output" / f"record_0_{final_step}.h5"
+            with h5py.File(record_path, "r") as record_file:
+                nodal_disp = np.asarray(record_file["displacement"][0], dtype=np.float64)
 
-        sem_displacement = np.zeros((n_unique_nodes, 3), dtype=np.float64)
-        sem_displacement[output_node_rank] = nodal_disp
+            sem_displacement = np.zeros((n_unique_nodes, 3), dtype=np.float64)
+            sem_displacement[output_node_rank] = nodal_disp
+    finally:
+        if created_root:
+            try:
+                tmp_root.rmdir()
+            except OSError:
+                pass
 
     assert np.all(np.isfinite(sem_displacement))
 
