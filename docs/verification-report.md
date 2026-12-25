@@ -190,7 +190,7 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 | Case | Setup | Key Metrics | Verdict |
 | --- | --- | --- | --- |
 | `fullspace-cubic` | `5,832` elements (`18³`), 50 interior receivers vs Stokes | `mean_corr=1.0000`, `mean_l2=0.0083`, `scale=1.001`, `scale-fitted L2=0.0064` (`[0,2) lambda_s`: `1.0000`, `[2,4)`: `0.9999`) | PASS |
-| `fullspace-cubic` (GPU vs 16r CPU MPI) | `compare_solvers.py` strain (`n_common=35,937`) | Step `240`: `rel_l2=8.84e-6, corr=1.00000000`; Step `420`: `rel_l2=3.03e-3, corr=0.99999540` | CONSISTENT |
+| `fullspace-cubic` (GPU vs 16r CPU MPI) | `compare_solvers.py` strain (`n_common=35,937`, no partition symlink) | Step `240`: `rel_l2=8.84e-6, corr=1.00000000`; Step `420`: `rel_l2=3.04e-3, corr=0.99999539` | CONSISTENT |
 | `halfspace` | 16-rank CPU MPI (`5,324` elements, `1,000` steps in `16.11 s`) vs Johnson (1974) Lamb | P01 (0–2 s): `corr=0.999772, fitted_rel_l2=0.021340, scale=1.004514`; 10 stations 0–2 s `corr=0.9997–1.0000, rel_l2=0.0072–0.0226, scale=0.9914–1.0032`; 0–5 s `corr=0.9973–1.0000, rel_l2=0.0091–0.0730` | PASS |
 
 ### 3. Studies (`examples/studies/`)
@@ -232,7 +232,7 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 | S | `16` | `1.5641e-4` | `1.1866e-4` | `7.3975` | `1.1866e-4` | `7.3978` | `9.0285e-14` |
 | S | `24` | `2.3837e-4` | `7.0957e-6` | `6.9471` | `7.0726e-6` | `6.9550` | `1.0484e-12` |
 
-(`results/refinement/space.py` has been fixed to group element-local GLL coordinates so `[0, L]` is preserved without collapsing `x = 0` into `x = 15000`, matching `modal.py` directly.)
+(Re-executed all 24 FP64 runs end-to-end via `bash results/refinement/periodic.sh` directly through the fixed `results/refinement/space.py`, which groups element-local GLL coordinates so `[0, L]` is preserved without collapsing `x = 0` into `x = 15000`, matching `modal.py` directly; `discrete_difference <= 3.6525e-12`.)
 
 ### 2. Space-Time Convergence, Energy & Dispersion (`results/periodic/suite.sh`, 10 FP64 CUDA runs)
 
@@ -259,7 +259,8 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 ## Automated Test Suite & Pipeline Checks
 
 - `source scripts/env.sh && ctest --test-dir build-debug --output-on-failure`: **49/49 passed, 0 failed** (1.40 s, 12 Catch2 targets including `test_element_cuda` and 2-rank MPI `test_exchange`)
-- `source scripts/env.sh && .venv/bin/pytest tests -q`: **260 passed, 2 skipped** (15.53 s)
+- `source scripts/env.sh && .venv/bin/pytest tests -q`: **264 passed, 2 skipped** (default, 16.01 s)
+- `source scripts/env.sh && SEM_RUN_CPP_PREPROCESS_SMOKE=1 .venv/bin/pytest tests/preprocess/test_cpp_preprocess_smoke.py -v`: **2/2 passed** (7.65 s, `bottom_width = 1000.0 / 1250.0`)
 - `bash scripts/run_all_examples.sh --dry-run`: lists `examples/canonical/{halfspace,layer,fullspace-cubic}` (PASS)
 - `forward.sh --check` across all 19 verification/study/canonical entries (PASS)
 - `.venv/bin/ruff check examples tests preprocess tools`: All checks passed
