@@ -58,10 +58,26 @@ def _write_synthetic_wavefield(tmp_path: Path, *, include_displacement: bool = T
             part.create_group("field/cell").create_dataset("coords", data=coords, compression=None)
         with h5py.File(out_dir / f"wavefield_map_{rank}.h5", "w") as wmap:
             wmap.attrs.update(
-                n_output_cell=1, source_partition_start=rank, source_partition_count=1
+                n_output_cell=1,
+                n_output_node=2,
+                source_partition_start=rank,
+                source_partition_count=1,
             )
             wmap.create_dataset(
                 "output_cell_local", data=np.array([0], dtype=np.int32), compression=None
+            )
+            wmap.create_dataset(
+                "output_node_rank", data=np.array([0, 1], dtype=np.int32), compression=None
+            )
+            wmap.create_dataset(
+                "output_node_global_ids",
+                data=np.array([rank * 2, rank * 2 + 1], dtype=np.int64),
+                compression=None,
+            )
+            wmap.create_dataset(
+                "output_cell2output_node",
+                data=np.array([[0, 1]], dtype=np.int32),
+                compression=None,
             )
         disp = np.arange(3 * 2 * 3, dtype=np.float32).reshape(3, 2, 3) + rank * 1000
         expected.append(disp)
@@ -70,13 +86,11 @@ def _write_synthetic_wavefield(tmp_path: Path, *, include_displacement: bool = T
                 rec.attrs["time_s"] = step * 0.1
                 if include_displacement:
                     rec.create_dataset(
-                        "displacement", data=disp[step].reshape(1, 1, 1, 1, 2, 3), compression=None
+                        "displacement", data=disp[step].reshape(1, 2, 3), compression=None
                     )
                 else:
                     rec.create_dataset(
-                        "strain",
-                        data=np.zeros((1, 1, 1, 1, 2, 6), dtype=np.float64),
-                        compression=None,
+                        "strain", data=np.zeros((1, 1, 2, 6), dtype=np.float64), compression=None
                     )
     return out_dir, expected
 

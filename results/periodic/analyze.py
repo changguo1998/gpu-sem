@@ -26,7 +26,7 @@ def frame(snapshot, weights, angle, component, amplitude, frequency, time):
         ("velocity", amplitude * frequency * np.sin(phase), amplitude * frequency),
         ("acceleration", -(frequency**2) * expected, amplitude * frequency**2),
     ]:
-        values = snapshot[name][:].reshape(-1, 3)
+        values = snapshot[name][0]
         fields.append(values)
         difference = values.copy()
         difference[:, component] -= reference
@@ -67,14 +67,21 @@ def save(name, header, rows):
 def analyze(root, log):
     with h5py.File(root / "config.h5") as config:
         settings = dict(config["simulation"].attrs)
+    with h5py.File(root / "output/wavefield_map_0.h5") as wavefield_map:
+        cell2output_node = np.asarray(
+            wavefield_map["output_cell2output_node"], dtype=np.int64
+        ).ravel()
+        n_output_node = int(wavefield_map.attrs["n_output_node"])
     with h5py.File(root / "partitions/partition_0.h5") as partition:
         cells = partition["field/cell"]
         # Summing element mass contributions assembles shared GLL weights.
-        weights = cells["mass"][:].ravel()
-        total_mass = weights.sum()
+        cell_mass = cells["mass"][:].ravel()
+        total_mass = cell_mass.sum()
+        weights = np.bincount(cell2output_node, weights=cell_mass, minlength=n_output_node)
         weights /= total_mass
-        angle = cells["coords"][:].reshape(-1, 3)[:, 0].copy()
-        angle *= 2 * np.pi * settings["periodic_mode"] / settings["periodic_length_m"]
+        node_x = np.empty(n_output_node, dtype=np.float64)
+        node_x[cell2output_node] = cells["coords"][:].reshape(-1, 3)[:, 0]
+        angle = node_x * (2 * np.pi * settings["periodic_mode"] / settings["periodic_length_m"])
         component = settings["periodic_component"]
         speed = cells[("vp", "vs")[component]][0, 0, 0, 0]
     frequency = 2 * np.pi * abs(settings["periodic_mode"]) * speed / settings["periodic_length_m"]

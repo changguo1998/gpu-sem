@@ -11,6 +11,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "sem/attenuation.hpp"
+
 namespace sem {
 
 namespace {
@@ -151,6 +153,14 @@ std::string format_fields_csv(const OutputFieldMask& mask) {
         append("acceleration");
     if (mask.strain)
         append("strain");
+    if (mask.stress)
+        append("stress");
+    if (mask.rotation)
+        append("rotation");
+    if (mask.divergence)
+        append("divergence");
+    if (mask.pressure)
+        append("pressure");
     return out;
 }
 
@@ -171,16 +181,20 @@ void interpolate_vector_field(const std::vector<sem::Real>& rank_node_field,
     out_vec[2] = sum2;
 }
 
-void evaluate_strain_voigt(const std::vector<sem::Real>& rank_node_displacement,
-                           const std::vector<int32_t>& local_cell2rank_node, int local_cell,
-                           int n_node, const sem::Real* grad_weights, double out_strain[6]) {
+void evaluate_displacement_gradient(const std::vector<sem::Real>& rank_node_displacement,
+                                    const std::vector<int32_t>& local_cell2rank_node,
+                                    int local_cell, int n_node, const sem::Real* grad_weights,
+                                    double out_grad[3][3]) {
     const size_t map_base = static_cast<size_t>(local_cell) * static_cast<size_t>(n_node);
     const size_t ref_dof = static_cast<size_t>(local_cell2rank_node[map_base]) * 3;
     const double u_ref0 = static_cast<double>(rank_node_displacement[ref_dof + 0]);
     const double u_ref1 = static_cast<double>(rank_node_displacement[ref_dof + 1]);
     const double u_ref2 = static_cast<double>(rank_node_displacement[ref_dof + 2]);
 
-    double du_dx[3][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b)
+            out_grad[a][b] = 0.0;
+
     for (int n = 0; n < n_node; ++n) {
         const size_t dof = static_cast<size_t>(local_cell2rank_node[map_base + n]) * 3;
         // Gradient weights sum to zero; subtract node 0 to prevent FP32 cancellation.
@@ -190,22 +204,80 @@ void evaluate_strain_voigt(const std::vector<sem::Real>& rank_node_displacement,
         const double gx = static_cast<double>(grad_weights[n * 3 + 0]);
         const double gy = static_cast<double>(grad_weights[n * 3 + 1]);
         const double gz = static_cast<double>(grad_weights[n * 3 + 2]);
-        du_dx[0][0] += ux * gx;
-        du_dx[0][1] += ux * gy;
-        du_dx[0][2] += ux * gz;
-        du_dx[1][0] += uy * gx;
-        du_dx[1][1] += uy * gy;
-        du_dx[1][2] += uy * gz;
-        du_dx[2][0] += uz * gx;
-        du_dx[2][1] += uz * gy;
-        du_dx[2][2] += uz * gz;
+        out_grad[0][0] += ux * gx;
+        out_grad[0][1] += ux * gy;
+        out_grad[0][2] += ux * gz;
+        out_grad[1][0] += uy * gx;
+        out_grad[1][1] += uy * gy;
+        out_grad[1][2] += uy * gz;
+        out_grad[2][0] += uz * gx;
+        out_grad[2][1] += uz * gy;
+        out_grad[2][2] += uz * gz;
     }
-    out_strain[0] = du_dx[0][0];
-    out_strain[1] = du_dx[1][1];
-    out_strain[2] = du_dx[2][2];
-    out_strain[3] = 0.5 * (du_dx[0][1] + du_dx[1][0]);
-    out_strain[4] = 0.5 * (du_dx[0][2] + du_dx[2][0]);
-    out_strain[5] = 0.5 * (du_dx[1][2] + du_dx[2][1]);
+}
+
+void evaluate_stress_voigt(const RankData& part, int local_cell, int n_node,
+                           const sem::Real* basis_weights, const double strain_voigt[6],
+                           double divergence, double out_stress[6]) {
+    const size_t elem_node_base = static_cast<size_t>(local_cell) * static_cast<size_t>(n_node);
+    double lambda_val = 0.0;
+    double mu_val = 0.0;
+    for (int n = 0; n < n_node; ++n) {
+        const double weight = static_cast<double>(basis_weights[n]);
+        lambda_val += weight * static_cast<double>(part.lambda_[elem_node_base + n]);
+        mu_val += weight * static_cast<double>(part.mu_[elem_node_base + n]);
+    }
+    out_stress[0] = lambda_val * divergence + 2.0 * mu_val * strain_voigt[0];
+    out_stress[1] = lambda_val * divergence + 2.0 * mu_val * strain_voigt[1];
+    out_stress[2] = lambda_val * divergence + 2.0 * mu_val * strain_voigt[2];
+    out_stress[3] = 2.0 * mu_val * strain_voigt[3];
+    out_stress[4] = 2.0 * mu_val * strain_voigt[4];
+    out_stress[5] = 2.0 * mu_val * strain_voigt[5];
+
+    const bool is_pml_cell = !part.pml_region.empty() &&
+                             static_cast<size_t>(local_cell) < part.pml_region.size() &&
+                             part.pml_region[local_cell] != 0;
+    if (part.has_attenuation && !part.rmemory_sls.empty() && !is_pml_cell) {
+        double memory_sum[SLS::VOIGT_COMPONENTS] = {};
+        for (int n = 0; n < n_node; ++n) {
+            const double weight = static_cast<double>(basis_weights[n]);
+            const size_t node_idx = elem_node_base + static_cast<size_t>(n);
+            for (int mechanism = 0; mechanism < SLS::N_SLS; ++mechanism) {
+                for (int comp = 0; comp < SLS::VOIGT_COMPONENTS; ++comp) {
+                    memory_sum[comp] +=
+                        weight *
+                        static_cast<double>(
+                            part.rmemory_sls[SLS::sls_memory_offset(node_idx, mechanism, comp)]);
+                }
+            }
+        }
+        out_stress[0] -= memory_sum[SLS::DEVIATORIC_XX] + memory_sum[SLS::TRACE];
+        out_stress[1] -= memory_sum[SLS::DEVIATORIC_YY] + memory_sum[SLS::TRACE];
+        out_stress[2] += memory_sum[SLS::DEVIATORIC_XX] + memory_sum[SLS::DEVIATORIC_YY] -
+                         memory_sum[SLS::TRACE];
+        out_stress[3] -= memory_sum[SLS::XY];
+        out_stress[4] -= memory_sum[SLS::XZ];
+        out_stress[5] -= memory_sum[SLS::YZ];
+    }
+}
+
+void append_double_values(std::vector<double>& target, const std::vector<sem::Real>& source) {
+    for (sem::Real value : source)
+        target.push_back(static_cast<double>(value));
+}
+
+void scatter_field_to_global(const std::vector<double>& src,
+                             const std::vector<int32_t>& local_indices, size_t n_samples,
+                             size_t n_global_cols, size_t ncomp, std::vector<double>& dst) {
+    dst.assign(n_samples * n_global_cols * ncomp, 0.0);
+    const size_t n_local = local_indices.size();
+    for (size_t s = 0; s < n_samples; ++s) {
+        for (size_t i = 0; i < n_local; ++i) {
+            const size_t gidx = static_cast<size_t>(local_indices[i]);
+            std::copy_n(src.begin() + (s * n_local + i) * ncomp, ncomp,
+                        dst.begin() + (s * n_global_cols + gidx) * ncomp);
+        }
+    }
 }
 
 }  // namespace
@@ -238,18 +310,32 @@ StationRecorder::StationRecorder(const std::string& output_dir, int rank, int ef
                                          settings_.canonical_weights.begin() + offset + n_node_);
     }
 
-    if (settings_.fields.strain) {
+    if (settings_.fields.any_element_local()) {
+        if (settings_.fields.needs_constitutive() &&
+            settings_.strain_weights.size() <
+                static_cast<size_t>(settings_.n_strain_entries) * static_cast<size_t>(n_node_)) {
+            throw std::runtime_error(
+                "StationRecorder: stress/pressure output requires strain_weights");
+        }
         for (int entry_idx = 0; entry_idx < settings_.n_strain_entries; ++entry_idx) {
             const auto found = global_to_local.find(settings_.strain_cell_ids[entry_idx]);
             if (found == global_to_local.end())
                 continue;
             local_strain_entry_indices_.push_back(entry_idx);
             local_strain_cells_.push_back(found->second);
-            const size_t stride = static_cast<size_t>(n_node_) * 3;
-            const size_t offset = static_cast<size_t>(entry_idx) * stride;
+            const size_t grad_stride = static_cast<size_t>(n_node_) * 3;
+            const size_t grad_offset = static_cast<size_t>(entry_idx) * grad_stride;
             local_strain_grad_weights_.insert(
-                local_strain_grad_weights_.end(), settings_.strain_grad_weights.begin() + offset,
-                settings_.strain_grad_weights.begin() + offset + stride);
+                local_strain_grad_weights_.end(),
+                settings_.strain_grad_weights.begin() + grad_offset,
+                settings_.strain_grad_weights.begin() + grad_offset + grad_stride);
+            if (settings_.fields.needs_constitutive()) {
+                const size_t weight_stride = static_cast<size_t>(n_node_);
+                const size_t weight_offset = static_cast<size_t>(entry_idx) * weight_stride;
+                local_strain_weights_.insert(
+                    local_strain_weights_.end(), settings_.strain_weights.begin() + weight_offset,
+                    settings_.strain_weights.begin() + weight_offset + weight_stride);
+            }
         }
     }
 }
@@ -296,40 +382,78 @@ void StationRecorder::sample_cpu(int step, double time_s, const RankData& part,
             acc_samples_.insert(acc_samples_.end(), vec, vec + 3);
         }
     }
-    if (settings_.fields.strain) {
-        double voigt[6];
+    if (settings_.fields.any_element_local()) {
+        if (settings_.fields.needs_constitutive() && (part.lambda_.empty() || part.mu_.empty())) {
+            throw std::runtime_error(
+                "StationRecorder: stress/pressure output requires lambda and mu arrays");
+        }
         for (size_t i = 0; i < n_local_strain; ++i) {
-            evaluate_strain_voigt(displacement, part.local_cell2rank_node, local_strain_cells_[i],
-                                  n_node_, local_strain_grad_weights_.data() + i * n_node_ * 3,
-                                  voigt);
-            strain_samples_.insert(strain_samples_.end(), voigt, voigt + 6);
+            double grad[3][3];
+            evaluate_displacement_gradient(
+                displacement, part.local_cell2rank_node, local_strain_cells_[i], n_node_,
+                local_strain_grad_weights_.data() + i * n_node_ * 3, grad);
+
+            const double divergence = grad[0][0] + grad[1][1] + grad[2][2];
+            double strain_voigt[6] = {
+                grad[0][0],
+                grad[1][1],
+                grad[2][2],
+                0.5 * (grad[0][1] + grad[1][0]),
+                0.5 * (grad[0][2] + grad[2][0]),
+                0.5 * (grad[1][2] + grad[2][1]),
+            };
+
+            if (settings_.fields.strain) {
+                strain_samples_.insert(strain_samples_.end(), strain_voigt, strain_voigt + 6);
+            }
+            if (settings_.fields.rotation) {
+                double rotation[3] = {
+                    0.5 * (grad[2][1] - grad[1][2]),
+                    0.5 * (grad[0][2] - grad[2][0]),
+                    0.5 * (grad[1][0] - grad[0][1]),
+                };
+                rotation_samples_.insert(rotation_samples_.end(), rotation, rotation + 3);
+            }
+            if (settings_.fields.divergence) {
+                divergence_samples_.push_back(divergence);
+            }
+            if (settings_.fields.needs_constitutive()) {
+                double stress_voigt[6];
+                evaluate_stress_voigt(part, local_strain_cells_[i], n_node_,
+                                      local_strain_weights_.data() + i * n_node_, strain_voigt,
+                                      divergence, stress_voigt);
+                if (settings_.fields.stress) {
+                    stress_samples_.insert(stress_samples_.end(), stress_voigt, stress_voigt + 6);
+                }
+                if (settings_.fields.pressure) {
+                    const double pressure =
+                        -(stress_voigt[0] + stress_voigt[1] + stress_voigt[2]) / 3.0;
+                    pressure_samples_.push_back(pressure);
+                }
+            }
         }
     }
 }
 
-void StationRecorder::append_sample(int step, double time_s,
-                                    const std::vector<sem::Real>& displacement_sample,
-                                    const std::vector<sem::Real>& velocity_sample,
-                                    const std::vector<sem::Real>& acceleration_sample,
-                                    const std::vector<sem::Real>& strain_sample) {
+void StationRecorder::append_sample(int step, double time_s, const StationSampleBatch& batch) {
     steps_.push_back(step);
     times_s_.push_back(time_s);
-    if (settings_.fields.displacement) {
-        for (sem::Real value : displacement_sample)
-            disp_samples_.push_back(static_cast<double>(value));
-    }
-    if (settings_.fields.velocity) {
-        for (sem::Real value : velocity_sample)
-            vel_samples_.push_back(static_cast<double>(value));
-    }
-    if (settings_.fields.acceleration) {
-        for (sem::Real value : acceleration_sample)
-            acc_samples_.push_back(static_cast<double>(value));
-    }
-    if (settings_.fields.strain) {
-        for (sem::Real value : strain_sample)
-            strain_samples_.push_back(static_cast<double>(value));
-    }
+    if (settings_.fields.displacement)
+        append_double_values(disp_samples_, batch.displacement);
+    if (settings_.fields.velocity)
+        append_double_values(vel_samples_, batch.velocity);
+    if (settings_.fields.acceleration)
+        append_double_values(acc_samples_, batch.acceleration);
+    if (settings_.fields.strain)
+        append_double_values(strain_samples_, batch.strain);
+    if (settings_.fields.stress)
+        append_double_values(stress_samples_, batch.stress);
+    if (settings_.fields.rotation)
+        append_double_values(rotation_samples_, batch.rotation);
+    if (settings_.fields.divergence)
+        append_double_values(divergence_samples_, batch.divergence);
+    if (settings_.fields.pressure)
+        append_double_values(pressure_samples_, batch.pressure);
 }
 
 void StationRecorder::flush_shard() const {
@@ -368,6 +492,18 @@ void StationRecorder::flush_shard() const {
         if (settings_.fields.strain)
             write_dataset_nd(file_id, "strain", strain_samples_, H5T_NATIVE_DOUBLE,
                              H5T_NATIVE_DOUBLE, {n_samples, n_local_strain, 6});
+        if (settings_.fields.stress)
+            write_dataset_nd(file_id, "stress", stress_samples_, H5T_NATIVE_DOUBLE,
+                             H5T_NATIVE_DOUBLE, {n_samples, n_local_strain, 6});
+        if (settings_.fields.rotation)
+            write_dataset_nd(file_id, "rotation", rotation_samples_, H5T_NATIVE_DOUBLE,
+                             H5T_NATIVE_DOUBLE, {n_samples, n_local_strain, 3});
+        if (settings_.fields.divergence)
+            write_dataset_nd(file_id, "divergence", divergence_samples_, H5T_NATIVE_DOUBLE,
+                             H5T_NATIVE_DOUBLE, {n_samples, n_local_strain, 1});
+        if (settings_.fields.pressure)
+            write_dataset_nd(file_id, "pressure", pressure_samples_, H5T_NATIVE_DOUBLE,
+                             H5T_NATIVE_DOUBLE, {n_samples, n_local_strain, 1});
 
         if (H5Fclose(file_id) < 0)
             throw std::runtime_error("H5Fclose failed: " + tmp_path);
@@ -389,6 +525,10 @@ void StationRecorder::load_for_resume(int restart_step) {
     vel_samples_.clear();
     acc_samples_.clear();
     strain_samples_.clear();
+    stress_samples_.clear();
+    rotation_samples_.clear();
+    divergence_samples_.clear();
+    pressure_samples_.clear();
 
     const std::string sp = shard_path(rank_);
     const std::string fp = final_path();
@@ -416,71 +556,57 @@ void StationRecorder::load_for_resume(int restart_step) {
     steps_.assign(loaded_steps.begin(), loaded_steps.begin() + keep_count);
     times_s_.assign(loaded_times.begin(), loaded_times.begin() + keep_count);
 
-    const size_t n_local_cont = local_station_indices_.size();
-    const size_t n_local_strain = local_strain_entry_indices_.size();
-
-    auto load_vector_field = [&](const char* name, std::vector<double>& target) {
+    auto load_field = [&](const char* name, size_t ncomp,
+                          const std::vector<int32_t>& local_indices, std::vector<double>& target) {
         if (H5Lexists(file_id, name, H5P_DEFAULT) <= 0)
             return;
         std::vector<hsize_t> dims;
         auto raw = read_dataset_flat<double>(file_id, name, H5T_NATIVE_DOUBLE, &dims);
-        if (dims.size() != 3 || dims[2] != 3)
+        if (dims.size() != 3 || dims[2] != ncomp)
             throw std::runtime_error(std::string("Invalid shape for station field ") + name);
         const size_t cols = static_cast<size_t>(dims[1]);
-        target.assign(keep_count * n_local_cont * 3, 0.0);
+        const size_t n_local = local_indices.size();
+        target.assign(keep_count * n_local * ncomp, 0.0);
         if (use_shard) {
-            if (cols != n_local_cont)
+            if (cols != n_local)
                 throw std::runtime_error(std::string("Station shard column mismatch for ") + name);
-            std::copy_n(raw.begin(), keep_count * cols * 3, target.begin());
+            std::copy_n(raw.begin(), keep_count * cols * ncomp, target.begin());
         } else {
             for (size_t s = 0; s < keep_count; ++s) {
-                for (size_t i = 0; i < n_local_cont; ++i) {
-                    const size_t gidx = static_cast<size_t>(local_station_indices_[i]);
-                    const size_t src = (s * cols + gidx) * 3;
-                    const size_t dst = (s * n_local_cont + i) * 3;
-                    std::copy_n(raw.begin() + src, 3, target.begin() + dst);
+                for (size_t i = 0; i < n_local; ++i) {
+                    const size_t gidx = static_cast<size_t>(local_indices[i]);
+                    const size_t src = (s * cols + gidx) * ncomp;
+                    const size_t dst = (s * n_local + i) * ncomp;
+                    std::copy_n(raw.begin() + src, ncomp, target.begin() + dst);
                 }
             }
         }
     };
 
     if (settings_.fields.displacement)
-        load_vector_field("displacement", disp_samples_);
+        load_field("displacement", 3, local_station_indices_, disp_samples_);
     if (settings_.fields.velocity)
-        load_vector_field("velocity", vel_samples_);
+        load_field("velocity", 3, local_station_indices_, vel_samples_);
     if (settings_.fields.acceleration)
-        load_vector_field("acceleration", acc_samples_);
-
-    if (settings_.fields.strain && H5Lexists(file_id, "strain", H5P_DEFAULT) > 0) {
-        std::vector<hsize_t> dims;
-        auto raw = read_dataset_flat<double>(file_id, "strain", H5T_NATIVE_DOUBLE, &dims);
-        if (dims.size() != 3 || dims[2] != 6)
-            throw std::runtime_error("Invalid shape for station field strain");
-        const size_t cols = static_cast<size_t>(dims[1]);
-        strain_samples_.assign(keep_count * n_local_strain * 6, 0.0);
-        if (use_shard) {
-            if (cols != n_local_strain)
-                throw std::runtime_error("Station shard column mismatch for strain");
-            std::copy_n(raw.begin(), keep_count * cols * 6, strain_samples_.begin());
-        } else {
-            for (size_t s = 0; s < keep_count; ++s) {
-                for (size_t i = 0; i < n_local_strain; ++i) {
-                    const size_t gidx = static_cast<size_t>(local_strain_entry_indices_[i]);
-                    const size_t src = (s * cols + gidx) * 6;
-                    const size_t dst = (s * n_local_strain + i) * 6;
-                    std::copy_n(raw.begin() + src, 6, strain_samples_.begin() + dst);
-                }
-            }
-        }
-    }
+        load_field("acceleration", 3, local_station_indices_, acc_samples_);
+    if (settings_.fields.strain)
+        load_field("strain", 6, local_strain_entry_indices_, strain_samples_);
+    if (settings_.fields.stress)
+        load_field("stress", 6, local_strain_entry_indices_, stress_samples_);
+    if (settings_.fields.rotation)
+        load_field("rotation", 3, local_strain_entry_indices_, rotation_samples_);
+    if (settings_.fields.divergence)
+        load_field("divergence", 1, local_strain_entry_indices_, divergence_samples_);
+    if (settings_.fields.pressure)
+        load_field("pressure", 1, local_strain_entry_indices_, pressure_samples_);
 }
 
-void StationRecorder::write_final_file(const std::vector<int32_t>& all_steps,
-                                       const std::vector<double>& all_times,
-                                       const std::vector<double>& all_disp,
-                                       const std::vector<double>& all_vel,
-                                       const std::vector<double>& all_acc,
-                                       const std::vector<double>& all_strain) const {
+void StationRecorder::write_final_file(
+    const std::vector<int32_t>& all_steps, const std::vector<double>& all_times,
+    const std::vector<double>& all_disp, const std::vector<double>& all_vel,
+    const std::vector<double>& all_acc, const std::vector<double>& all_strain,
+    const std::vector<double>& all_stress, const std::vector<double>& all_rotation,
+    const std::vector<double>& all_divergence, const std::vector<double>& all_pressure) const {
     std::filesystem::create_directories(output_dir_);
     const std::string target_path = final_path();
     const std::string tmp_path = target_path + ".tmp";
@@ -521,9 +647,23 @@ void StationRecorder::write_final_file(const std::vector<int32_t>& all_steps,
         if (settings_.fields.acceleration)
             write_dataset_nd(file_id, "acceleration", all_acc, field_file_type, H5T_NATIVE_DOUBLE,
                              {n_samples, n_sta, 3});
-        if (settings_.fields.strain) {
+        if (settings_.fields.strain)
             write_dataset_nd(file_id, "strain", all_strain, field_file_type, H5T_NATIVE_DOUBLE,
                              {n_samples, n_str, 6});
+        if (settings_.fields.stress)
+            write_dataset_nd(file_id, "stress", all_stress, field_file_type, H5T_NATIVE_DOUBLE,
+                             {n_samples, n_str, 6});
+        if (settings_.fields.rotation)
+            write_dataset_nd(file_id, "rotation", all_rotation, field_file_type, H5T_NATIVE_DOUBLE,
+                             {n_samples, n_str, 3});
+        if (settings_.fields.divergence)
+            write_dataset_nd(file_id, "divergence", all_divergence, field_file_type,
+                             H5T_NATIVE_DOUBLE, {n_samples, n_str, 1});
+        if (settings_.fields.pressure)
+            write_dataset_nd(file_id, "pressure", all_pressure, field_file_type, H5T_NATIVE_DOUBLE,
+                             {n_samples, n_str, 1});
+
+        if (settings_.fields.any_element_local()) {
             write_dataset_nd(file_id, "strain_station_index", settings_.strain_station_index,
                              H5T_NATIVE_INT32, H5T_NATIVE_INT32, {n_str});
             write_dataset_nd(file_id, "strain_cell_id", settings_.strain_cell_ids,
@@ -555,38 +695,37 @@ void StationRecorder::write_final_single_rank() const {
     const size_t n_samples = steps_.size();
     const size_t n_sta = static_cast<size_t>(settings_.n_stations);
     const size_t n_str = static_cast<size_t>(settings_.n_strain_entries);
-    const size_t n_local_cont = local_station_indices_.size();
-    const size_t n_local_strain = local_strain_entry_indices_.size();
 
-    std::vector<double> all_disp, all_vel, all_acc, all_strain;
-    auto scatter_vec = [&](const std::vector<double>& src, std::vector<double>& dst) {
-        dst.assign(n_samples * n_sta * 3, 0.0);
-        for (size_t s = 0; s < n_samples; ++s) {
-            for (size_t i = 0; i < n_local_cont; ++i) {
-                const size_t gidx = static_cast<size_t>(local_station_indices_[i]);
-                std::copy_n(src.begin() + (s * n_local_cont + i) * 3, 3,
-                            dst.begin() + (s * n_sta + gidx) * 3);
-            }
-        }
-    };
+    std::vector<double> all_disp, all_vel, all_acc;
+    std::vector<double> all_strain, all_stress, all_rotation, all_divergence, all_pressure;
+
     if (settings_.fields.displacement)
-        scatter_vec(disp_samples_, all_disp);
+        scatter_field_to_global(disp_samples_, local_station_indices_, n_samples, n_sta, 3,
+                                all_disp);
     if (settings_.fields.velocity)
-        scatter_vec(vel_samples_, all_vel);
+        scatter_field_to_global(vel_samples_, local_station_indices_, n_samples, n_sta, 3,
+                                all_vel);
     if (settings_.fields.acceleration)
-        scatter_vec(acc_samples_, all_acc);
-    if (settings_.fields.strain) {
-        all_strain.assign(n_samples * n_str * 6, 0.0);
-        for (size_t s = 0; s < n_samples; ++s) {
-            for (size_t i = 0; i < n_local_strain; ++i) {
-                const size_t gidx = static_cast<size_t>(local_strain_entry_indices_[i]);
-                std::copy_n(strain_samples_.begin() + (s * n_local_strain + i) * 6, 6,
-                            all_strain.begin() + (s * n_str + gidx) * 6);
-            }
-        }
-    }
+        scatter_field_to_global(acc_samples_, local_station_indices_, n_samples, n_sta, 3,
+                                all_acc);
+    if (settings_.fields.strain)
+        scatter_field_to_global(strain_samples_, local_strain_entry_indices_, n_samples, n_str, 6,
+                                all_strain);
+    if (settings_.fields.stress)
+        scatter_field_to_global(stress_samples_, local_strain_entry_indices_, n_samples, n_str, 6,
+                                all_stress);
+    if (settings_.fields.rotation)
+        scatter_field_to_global(rotation_samples_, local_strain_entry_indices_, n_samples, n_str,
+                                3, all_rotation);
+    if (settings_.fields.divergence)
+        scatter_field_to_global(divergence_samples_, local_strain_entry_indices_, n_samples, n_str,
+                                1, all_divergence);
+    if (settings_.fields.pressure)
+        scatter_field_to_global(pressure_samples_, local_strain_entry_indices_, n_samples, n_str,
+                                1, all_pressure);
 
-    write_final_file(steps_, times_s_, all_disp, all_vel, all_acc, all_strain);
+    write_final_file(steps_, times_s_, all_disp, all_vel, all_acc, all_strain, all_stress,
+                     all_rotation, all_divergence, all_pressure);
     std::error_code ec;
     std::filesystem::remove(shard_path(rank_), ec);
 }
@@ -597,7 +736,8 @@ void StationRecorder::merge_shards_on_rank0() const {
 
     std::vector<int32_t> all_steps;
     std::vector<double> all_times;
-    std::vector<double> all_disp, all_vel, all_acc, all_strain;
+    std::vector<double> all_disp, all_vel, all_acc;
+    std::vector<double> all_strain, all_stress, all_rotation, all_divergence, all_pressure;
     const size_t n_sta = static_cast<size_t>(settings_.n_stations);
     const size_t n_str = static_cast<size_t>(settings_.n_strain_entries);
 
@@ -627,46 +767,56 @@ void StationRecorder::merge_shards_on_rank0() const {
                 all_acc.assign(n_samples * n_sta * 3, 0.0);
             if (settings_.fields.strain)
                 all_strain.assign(n_samples * n_str * 6, 0.0);
+            if (settings_.fields.stress)
+                all_stress.assign(n_samples * n_str * 6, 0.0);
+            if (settings_.fields.rotation)
+                all_rotation.assign(n_samples * n_str * 3, 0.0);
+            if (settings_.fields.divergence)
+                all_divergence.assign(n_samples * n_str * 1, 0.0);
+            if (settings_.fields.pressure)
+                all_pressure.assign(n_samples * n_str * 1, 0.0);
         } else if (r_steps != all_steps) {
             throw std::runtime_error("Station shard step mismatch on rank " +
                                      std::to_string(rank));
         }
 
         const size_t n_samples = all_steps.size();
-        const size_t n_local_cont = r_cont.size();
-        const size_t n_local_strain = r_strain_idx.size();
-
-        auto merge_vec = [&](const char* name, std::vector<double>& dst) {
-            if (n_local_cont == 0 || n_samples == 0)
+        auto merge_field = [&](const char* name, size_t ncomp,
+                               const std::vector<int32_t>& local_indices, size_t n_global_cols,
+                               std::vector<double>& dst) {
+            const size_t n_local = local_indices.size();
+            if (n_local == 0 || n_samples == 0)
                 return;
             auto raw = read_dataset_flat<double>(file_id, name, H5T_NATIVE_DOUBLE);
             for (size_t s = 0; s < n_samples; ++s) {
-                for (size_t i = 0; i < n_local_cont; ++i) {
-                    const size_t gidx = static_cast<size_t>(r_cont[i]);
-                    std::copy_n(raw.begin() + (s * n_local_cont + i) * 3, 3,
-                                dst.begin() + (s * n_sta + gidx) * 3);
+                for (size_t i = 0; i < n_local; ++i) {
+                    const size_t gidx = static_cast<size_t>(local_indices[i]);
+                    std::copy_n(raw.begin() + (s * n_local + i) * ncomp, ncomp,
+                                dst.begin() + (s * n_global_cols + gidx) * ncomp);
                 }
             }
         };
+
         if (settings_.fields.displacement)
-            merge_vec("displacement", all_disp);
+            merge_field("displacement", 3, r_cont, n_sta, all_disp);
         if (settings_.fields.velocity)
-            merge_vec("velocity", all_vel);
+            merge_field("velocity", 3, r_cont, n_sta, all_vel);
         if (settings_.fields.acceleration)
-            merge_vec("acceleration", all_acc);
-        if (settings_.fields.strain && n_local_strain > 0 && n_samples > 0) {
-            auto raw = read_dataset_flat<double>(file_id, "strain", H5T_NATIVE_DOUBLE);
-            for (size_t s = 0; s < n_samples; ++s) {
-                for (size_t i = 0; i < n_local_strain; ++i) {
-                    const size_t gidx = static_cast<size_t>(r_strain_idx[i]);
-                    std::copy_n(raw.begin() + (s * n_local_strain + i) * 6, 6,
-                                all_strain.begin() + (s * n_str + gidx) * 6);
-                }
-            }
-        }
+            merge_field("acceleration", 3, r_cont, n_sta, all_acc);
+        if (settings_.fields.strain)
+            merge_field("strain", 6, r_strain_idx, n_str, all_strain);
+        if (settings_.fields.stress)
+            merge_field("stress", 6, r_strain_idx, n_str, all_stress);
+        if (settings_.fields.rotation)
+            merge_field("rotation", 3, r_strain_idx, n_str, all_rotation);
+        if (settings_.fields.divergence)
+            merge_field("divergence", 1, r_strain_idx, n_str, all_divergence);
+        if (settings_.fields.pressure)
+            merge_field("pressure", 1, r_strain_idx, n_str, all_pressure);
     }
 
-    write_final_file(all_steps, all_times, all_disp, all_vel, all_acc, all_strain);
+    write_final_file(all_steps, all_times, all_disp, all_vel, all_acc, all_strain, all_stress,
+                     all_rotation, all_divergence, all_pressure);
     for (int rank = 0; rank < effective_nprocs_; ++rank) {
         std::error_code ec;
         std::filesystem::remove(shard_path(rank), ec);

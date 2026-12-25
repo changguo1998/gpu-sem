@@ -476,10 +476,15 @@ int run_forward(const RunOptions& options) {
         // === Initialize configurable wavefield record writer ===
         std::vector<int32_t> output_cell_local;
         std::vector<int64_t> output_cell_global_ids;
+        std::vector<int32_t> output_node_rank;
+        std::vector<int64_t> output_node_global_ids;
+        std::vector<int32_t> output_cell2output_node;
+        bool output_nodes_are_identity = false;
         std::unique_ptr<RecordWriter> record_writer;
         std::vector<sem::Real> wavefield_displacement;
         std::vector<sem::Real> wavefield_velocity;
         std::vector<sem::Real> wavefield_acceleration;
+        std::vector<sem::Real> wavefield_cell_displacement;
         const auto& wf_cfg = cfg.wavefield_output;
         if (wf_cfg.enabled) {
             output_cell_local.reserve(n_local_cell);
@@ -495,22 +500,72 @@ int run_forward(const RunOptions& options) {
                                                          : part.local_cell_ids[e]);
                 }
             }
+
+            // Build deduplicated rank-level node map matching CG-SEM runtime storage.
+            std::vector<int32_t> rank_to_output_node(part.n_rank_node, -1);
+            std::vector<int64_t> rank_to_global_node(part.n_rank_node, -1);
+            const bool has_global_node_map =
+                (part.local_cell2global_node.size() == part.local_cell2rank_node.size());
+            for (int32_t local_cell : output_cell_local) {
+                const size_t cell_base =
+                    static_cast<size_t>(local_cell) * static_cast<size_t>(n_node);
+                for (int n = 0; n < n_node; ++n) {
+                    const int32_t rank_node = part.local_cell2rank_node[cell_base + n];
+                    rank_to_output_node[rank_node] = 0;
+                    if (rank_to_global_node[rank_node] < 0) {
+                        rank_to_global_node[rank_node] =
+                            has_global_node_map
+                                ? static_cast<int64_t>(part.local_cell2global_node[cell_base + n])
+                                : static_cast<int64_t>(rank_node);
+                    }
+                }
+            }
+            output_node_rank.reserve(part.n_rank_node);
+            output_node_global_ids.reserve(part.n_rank_node);
+            for (int32_t rank_node = 0; rank_node < part.n_rank_node; ++rank_node) {
+                if (rank_to_output_node[rank_node] < 0)
+                    continue;
+                rank_to_output_node[rank_node] = static_cast<int32_t>(output_node_rank.size());
+                output_node_rank.push_back(rank_node);
+                output_node_global_ids.push_back(rank_to_global_node[rank_node]);
+            }
+            output_cell2output_node.resize(output_cell_local.size() * static_cast<size_t>(n_node));
+            for (size_t out_idx = 0; out_idx < output_cell_local.size(); ++out_idx) {
+                const size_t src_base =
+                    static_cast<size_t>(output_cell_local[out_idx]) * static_cast<size_t>(n_node);
+                const size_t dst_base = out_idx * static_cast<size_t>(n_node);
+                for (int n = 0; n < n_node; ++n) {
+                    output_cell2output_node[dst_base + n] =
+                        rank_to_output_node[part.local_cell2rank_node[src_base + n]];
+                }
+            }
+            output_nodes_are_identity =
+                (static_cast<int>(output_node_rank.size()) == part.n_rank_node);
+
             record_writer = std::make_unique<RecordWriter>(
-                output_dir, rank, output_cell_local, output_cell_global_ids, n_local_cell, ngll,
-                wf_cfg, part.source_partition_start, part.source_partition_count);
+                output_dir, rank, output_cell_local, output_cell_global_ids, output_node_rank,
+                output_node_global_ids, output_cell2output_node, n_local_cell, part.n_rank_node,
+                ngll, wf_cfg, part.source_partition_start, part.source_partition_count);
             record_writer->write_map();
-            const size_t wf_vec_size = output_cell_local.size() * static_cast<size_t>(n_node) * 3;
-            if (wf_cfg.fields.displacement || wf_cfg.fields.strain)
-                wavefield_displacement.resize(wf_vec_size, 0.0);
-            if (wf_cfg.fields.velocity)
-                wavefield_velocity.resize(wf_vec_size, 0.0);
-            if (wf_cfg.fields.acceleration)
-                wavefield_acceleration.resize(wf_vec_size, 0.0);
-            logger.info("  wavefield output: " + std::to_string(output_cell_local.size()) + "/" +
-                        std::to_string(n_local_cell) +
-                        " cells, include_pml=" + (wf_cfg.include_pml ? "true" : "false") +
-                        " stride=" + std::to_string(wf_cfg.stride) +
-                        " precision=" + wf_cfg.precision);
+            if (!output_nodes_are_identity) {
+                const size_t node_vec_size = output_node_rank.size() * 3;
+                if (wf_cfg.fields.displacement)
+                    wavefield_displacement.resize(node_vec_size, 0.0);
+                if (wf_cfg.fields.velocity)
+                    wavefield_velocity.resize(node_vec_size, 0.0);
+                if (wf_cfg.fields.acceleration)
+                    wavefield_acceleration.resize(node_vec_size, 0.0);
+            }
+            if (wf_cfg.fields.any_element_local()) {
+                wavefield_cell_displacement.resize(
+                    output_cell_local.size() * static_cast<size_t>(n_node) * 3, 0.0);
+            }
+            logger.info(
+                "  wavefield output: " + std::to_string(output_cell_local.size()) + "/" +
+                std::to_string(n_local_cell) + " cells, " +
+                std::to_string(output_node_rank.size()) + "/" + std::to_string(part.n_rank_node) +
+                " nodes, include_pml=" + (wf_cfg.include_pml ? "true" : "false") +
+                " stride=" + std::to_string(wf_cfg.stride) + " precision=" + wf_cfg.precision);
         }
 
         // === Initialize configurable station recorder ===
@@ -521,7 +576,7 @@ int run_forward(const RunOptions& options) {
                 output_dir, rank, eff_nprocs, ngll, cfg.solver_dt, st_cfg, part.local_cell_ids);
             int owned_counts[2] = {station_recorder->local_continuous_count(),
                                    station_recorder->local_strain_count()};
-            int expected_strain = st_cfg.fields.strain ? st_cfg.n_strain_entries : 0;
+            int expected_strain = st_cfg.fields.any_element_local() ? st_cfg.n_strain_entries : 0;
             if (eff_nprocs == 1) {
                 if (owned_counts[0] != st_cfg.n_stations || owned_counts[1] != expected_strain) {
                     throw std::runtime_error(
@@ -585,20 +640,46 @@ int run_forward(const RunOptions& options) {
         }
 #endif
 
-        // Shared helper: compute strain ONLY on output_cell_local cells.
-        auto compute_subset_strain = [&](const sem::Real* subset_disp) -> std::vector<sem::Real> {
+        struct ElementFieldBuffers {
+            std::vector<sem::Real> strain;
+            std::vector<sem::Real> stress;
+            std::vector<sem::Real> rotation;
+            std::vector<sem::Real> divergence;
+            std::vector<sem::Real> pressure;
+        };
+
+        // Shared helper: compute enabled element-local derivative/constitutive fields
+        // ONLY on output_cell_local cells.
+        auto compute_subset_element_fields =
+            [&](const sem::Real* subset_disp) -> ElementFieldBuffers {
+            ElementFieldBuffers result;
             const size_t n_output_cell = output_cell_local.size();
-            std::vector<sem::Real> subset_strain(n_output_cell * n_node * 6, 0.0);
+            const size_t total_nodes = n_output_cell * static_cast<size_t>(n_node);
+            if (wf_cfg.fields.strain)
+                result.strain.assign(total_nodes * 6, 0.0);
+            if (wf_cfg.fields.stress)
+                result.stress.assign(total_nodes * 6, 0.0);
+            if (wf_cfg.fields.rotation)
+                result.rotation.assign(total_nodes * 3, 0.0);
+            if (wf_cfg.fields.divergence)
+                result.divergence.assign(total_nodes, 0.0);
+            if (wf_cfg.fields.pressure)
+                result.pressure.assign(total_nodes, 0.0);
+
             for (size_t out_idx = 0; out_idx < n_output_cell; ++out_idx) {
                 const int elem = output_cell_local[out_idx];
+                const size_t elem_node_base = static_cast<size_t>(elem) * n_node;
+                const bool is_pml_cell = !part.pml_region.empty() &&
+                                         static_cast<size_t>(elem) < part.pml_region.size() &&
+                                         part.pml_region[elem] != 0;
                 const sem::Real* disp_ptr = &subset_disp[out_idx * n_node * 3];
                 for (int i = 0; i < ngll; ++i) {
                     for (int j = 0; j < ngll; ++j) {
                         for (int k = 0; k < ngll; ++k) {
                             const int node_idx = (i * ngll + j) * ngll + k;
-                            const sem::Real* dxi_dx_ptr =
-                                &part.dxi_dx[static_cast<size_t>(elem) * n_node * 9 +
-                                             node_idx * 9];
+                            const size_t global_node =
+                                elem_node_base + static_cast<size_t>(node_idx);
+                            const sem::Real* dxi_dx_ptr = &part.dxi_dx[global_node * 9];
                             sem::Real dudxi[3] = {0.0, 0.0, 0.0};
                             sem::Real dudeta[3] = {0.0, 0.0, 0.0};
                             sem::Real dudzeta[3] = {0.0, 0.0, 0.0};
@@ -632,21 +713,95 @@ int run_forward(const RunOptions& options) {
                                     dudeta[component] * dxi_dx_ptr[7] +
                                     dudzeta[component] * dxi_dx_ptr[8];
                             }
-                            const size_t strain_offset = (out_idx * n_node + node_idx) * 6;
-                            subset_strain[strain_offset + 0] = displacement_gradient[0][0];
-                            subset_strain[strain_offset + 1] = displacement_gradient[1][1];
-                            subset_strain[strain_offset + 2] = displacement_gradient[2][2];
-                            subset_strain[strain_offset + 3] =
-                                0.5f * (displacement_gradient[0][1] + displacement_gradient[1][0]);
-                            subset_strain[strain_offset + 4] =
-                                0.5f * (displacement_gradient[0][2] + displacement_gradient[2][0]);
-                            subset_strain[strain_offset + 5] =
-                                0.5f * (displacement_gradient[1][2] + displacement_gradient[2][1]);
+
+                            const size_t flat_node =
+                                out_idx * n_node + static_cast<size_t>(node_idx);
+                            const sem::Real divergence = displacement_gradient[0][0] +
+                                                         displacement_gradient[1][1] +
+                                                         displacement_gradient[2][2];
+                            const sem::Real strain_voigt[6] = {
+                                displacement_gradient[0][0],
+                                displacement_gradient[1][1],
+                                displacement_gradient[2][2],
+                                static_cast<sem::Real>(0.5) *
+                                    (displacement_gradient[0][1] + displacement_gradient[1][0]),
+                                static_cast<sem::Real>(0.5) *
+                                    (displacement_gradient[0][2] + displacement_gradient[2][0]),
+                                static_cast<sem::Real>(0.5) *
+                                    (displacement_gradient[1][2] + displacement_gradient[2][1]),
+                            };
+
+                            if (wf_cfg.fields.strain) {
+                                const size_t offset = flat_node * 6;
+                                for (int comp = 0; comp < 6; ++comp)
+                                    result.strain[offset + comp] = strain_voigt[comp];
+                            }
+                            if (wf_cfg.fields.rotation) {
+                                const size_t offset = flat_node * 3;
+                                result.rotation[offset + 0] =
+                                    static_cast<sem::Real>(0.5) *
+                                    (displacement_gradient[2][1] - displacement_gradient[1][2]);
+                                result.rotation[offset + 1] =
+                                    static_cast<sem::Real>(0.5) *
+                                    (displacement_gradient[0][2] - displacement_gradient[2][0]);
+                                result.rotation[offset + 2] =
+                                    static_cast<sem::Real>(0.5) *
+                                    (displacement_gradient[1][0] - displacement_gradient[0][1]);
+                            }
+                            if (wf_cfg.fields.divergence) {
+                                result.divergence[flat_node] = divergence;
+                            }
+                            if (wf_cfg.fields.needs_constitutive()) {
+                                const sem::Real lambda_val = part.lambda_[global_node];
+                                const sem::Real mu_val = part.mu_[global_node];
+                                sem::Real stress_voigt[6] = {
+                                    lambda_val * divergence +
+                                        static_cast<sem::Real>(2.0) * mu_val * strain_voigt[0],
+                                    lambda_val * divergence +
+                                        static_cast<sem::Real>(2.0) * mu_val * strain_voigt[1],
+                                    lambda_val * divergence +
+                                        static_cast<sem::Real>(2.0) * mu_val * strain_voigt[2],
+                                    static_cast<sem::Real>(2.0) * mu_val * strain_voigt[3],
+                                    static_cast<sem::Real>(2.0) * mu_val * strain_voigt[4],
+                                    static_cast<sem::Real>(2.0) * mu_val * strain_voigt[5],
+                                };
+                                if (part.has_attenuation && !part.rmemory_sls.empty() &&
+                                    !is_pml_cell) {
+                                    sem::Real memory_sum[SLS::VOIGT_COMPONENTS] = {};
+                                    for (int mechanism = 0; mechanism < SLS::N_SLS; ++mechanism) {
+                                        for (int comp = 0; comp < SLS::VOIGT_COMPONENTS; ++comp) {
+                                            memory_sum[comp] +=
+                                                part.rmemory_sls[SLS::sls_memory_offset(
+                                                    global_node, mechanism, comp)];
+                                        }
+                                    }
+                                    stress_voigt[0] -=
+                                        memory_sum[SLS::DEVIATORIC_XX] + memory_sum[SLS::TRACE];
+                                    stress_voigt[1] -=
+                                        memory_sum[SLS::DEVIATORIC_YY] + memory_sum[SLS::TRACE];
+                                    stress_voigt[2] += memory_sum[SLS::DEVIATORIC_XX] +
+                                                       memory_sum[SLS::DEVIATORIC_YY] -
+                                                       memory_sum[SLS::TRACE];
+                                    stress_voigt[3] -= memory_sum[SLS::XY];
+                                    stress_voigt[4] -= memory_sum[SLS::XZ];
+                                    stress_voigt[5] -= memory_sum[SLS::YZ];
+                                }
+                                if (wf_cfg.fields.stress) {
+                                    const size_t offset = flat_node * 6;
+                                    for (int comp = 0; comp < 6; ++comp)
+                                        result.stress[offset + comp] = stress_voigt[comp];
+                                }
+                                if (wf_cfg.fields.pressure) {
+                                    result.pressure[flat_node] =
+                                        -(stress_voigt[0] + stress_voigt[1] + stress_voigt[2]) /
+                                        static_cast<sem::Real>(3.0);
+                                }
+                            }
                         }
                     }
                 }
             }
-            return subset_strain;
+            return result;
         };
 
         // === Newmark parameters ===
@@ -883,18 +1038,19 @@ int run_forward(const RunOptions& options) {
             const double step_time_s =
                 static_cast<double>(step) * static_cast<double>(cfg.solver_dt);
             if (station_recorder && st_cfg.stride > 0 && step % st_cfg.stride == 0) {
-                std::vector<sem::Real> st_disp, st_vel, st_acc, st_strain;
-                cuda_sample_stations(gpu_state, st_cfg.fields, st_disp, st_vel, st_acc, st_strain);
-                station_recorder->append_sample(step, step_time_s, st_disp, st_vel, st_acc,
-                                                st_strain);
+                StationSampleBatch batch;
+                cuda_sample_stations(gpu_state, st_cfg.fields, batch);
+                station_recorder->append_sample(step, step_time_s, batch);
             }
 
             // 2. Write restart (every restart_stride solver steps)
+            bool sls_copied_this_step = false;
             if (do_restart && step > 0 && step % restart_stride == 0) {
                 SEM_PROFILE_START(stage_start);
                 cuda_copy_state_to_host(gpu_state, displacement, velocity, acceleration);
                 cuda_copy_cpml_to_host(gpu_state, part);
                 cuda_copy_sls_to_host(gpu_state, part);
+                sls_copied_this_step = true;
                 restart_writer->write(step, step_time_s, displacement, velocity, acceleration,
                                       use_global_dof ? rank_node_damping : part.pml_damping,
                                       &part);
@@ -904,45 +1060,76 @@ int run_forward(const RunOptions& options) {
                 SEM_PROFILE_ACCUMULATE(profile.restart_io_s, stage_start);
             }
 
-            // 3. Write wavefield snapshot (selective D2H copy + compact gather + strain)
+            // 3. Write wavefield snapshot: deduplicated nodal fields + element-local fields
             if (record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0 &&
                 !output_cell_local.empty()) {
                 SEM_PROFILE_START(stage_start);
-                const bool need_disp = wf_cfg.fields.displacement || wf_cfg.fields.strain;
+                const bool need_element_fields = wf_cfg.fields.any_element_local();
+                const bool need_disp = wf_cfg.fields.displacement || need_element_fields;
                 if (need_disp)
                     cuda_copy_displacement_to_host(gpu_state, displacement);
                 if (wf_cfg.fields.velocity)
                     cuda_copy_velocity_to_host(gpu_state, velocity);
                 if (wf_cfg.fields.acceleration)
                     cuda_copy_acceleration_to_host(gpu_state, acceleration);
+                if (wf_cfg.fields.needs_constitutive() && part.has_attenuation &&
+                    !sls_copied_this_step) {
+                    cuda_copy_sls_memory_to_host(gpu_state, part);
+                }
                 SEM_PROFILE_ACCUMULATE(profile.snapshot_state_copy_s, stage_start);
 
                 SEM_PROFILE_RESTART(stage_start);
-                if (need_disp)
+                WavefieldStepData step_data;
+                if (wf_cfg.fields.displacement) {
+                    if (output_nodes_are_identity) {
+                        step_data.displacement = displacement.data();
+                    } else {
+                        extract_nodes_from_rank(displacement, output_node_rank,
+                                                wavefield_displacement);
+                        step_data.displacement = wavefield_displacement.data();
+                    }
+                }
+                if (wf_cfg.fields.velocity) {
+                    if (output_nodes_are_identity) {
+                        step_data.velocity = velocity.data();
+                    } else {
+                        extract_nodes_from_rank(velocity, output_node_rank, wavefield_velocity);
+                        step_data.velocity = wavefield_velocity.data();
+                    }
+                }
+                if (wf_cfg.fields.acceleration) {
+                    if (output_nodes_are_identity) {
+                        step_data.acceleration = acceleration.data();
+                    } else {
+                        extract_nodes_from_rank(acceleration, output_node_rank,
+                                                wavefield_acceleration);
+                        step_data.acceleration = wavefield_acceleration.data();
+                    }
+                }
+                if (need_element_fields) {
                     gather_cells_from_rank(displacement, part.local_cell2rank_node,
-                                           output_cell_local, n_node, wavefield_displacement);
-                if (wf_cfg.fields.velocity)
-                    gather_cells_from_rank(velocity, part.local_cell2rank_node, output_cell_local,
-                                           n_node, wavefield_velocity);
-                if (wf_cfg.fields.acceleration)
-                    gather_cells_from_rank(acceleration, part.local_cell2rank_node,
-                                           output_cell_local, n_node, wavefield_acceleration);
+                                           output_cell_local, n_node, wavefield_cell_displacement);
+                }
                 SEM_PROFILE_ACCUMULATE(profile.snapshot_gather_s, stage_start);
 
-                std::vector<sem::Real> subset_strain;
-                if (wf_cfg.fields.strain) {
+                ElementFieldBuffers elem_fields;
+                if (need_element_fields) {
                     SEM_PROFILE_RESTART(stage_start);
-                    subset_strain = compute_subset_strain(wavefield_displacement.data());
+                    elem_fields =
+                        compute_subset_element_fields(wavefield_cell_displacement.data());
+                    step_data.strain = wf_cfg.fields.strain ? elem_fields.strain.data() : nullptr;
+                    step_data.stress = wf_cfg.fields.stress ? elem_fields.stress.data() : nullptr;
+                    step_data.rotation =
+                        wf_cfg.fields.rotation ? elem_fields.rotation.data() : nullptr;
+                    step_data.divergence =
+                        wf_cfg.fields.divergence ? elem_fields.divergence.data() : nullptr;
+                    step_data.pressure =
+                        wf_cfg.fields.pressure ? elem_fields.pressure.data() : nullptr;
                     SEM_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
                 }
 
                 SEM_PROFILE_START(write_start);
-                record_writer->write_step(
-                    step, step_time_s,
-                    wf_cfg.fields.displacement ? wavefield_displacement.data() : nullptr,
-                    wf_cfg.fields.velocity ? wavefield_velocity.data() : nullptr,
-                    wf_cfg.fields.acceleration ? wavefield_acceleration.data() : nullptr,
-                    wf_cfg.fields.strain ? subset_strain.data() : nullptr);
+                record_writer->write_step(step, step_time_s, step_data);
                 SEM_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
             }
 #else
@@ -1128,36 +1315,62 @@ int run_forward(const RunOptions& options) {
                 SEM_PROFILE_ACCUMULATE(profile.restart_io_s, stage_start);
             }
 
-            // 3. Write wavefield snapshot (compact gather + strain only on enabled fields)
+            // 3. Write wavefield snapshot: deduplicated nodal fields + element-local fields
             if (record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0 &&
                 !output_cell_local.empty()) {
                 SEM_PROFILE_START(stage_start);
-                const bool need_disp = wf_cfg.fields.displacement || wf_cfg.fields.strain;
-                if (need_disp)
+                const bool need_element_fields = wf_cfg.fields.any_element_local();
+                WavefieldStepData step_data;
+                if (wf_cfg.fields.displacement) {
+                    if (output_nodes_are_identity) {
+                        step_data.displacement = displacement.data();
+                    } else {
+                        extract_nodes_from_rank(displacement, output_node_rank,
+                                                wavefield_displacement);
+                        step_data.displacement = wavefield_displacement.data();
+                    }
+                }
+                if (wf_cfg.fields.velocity) {
+                    if (output_nodes_are_identity) {
+                        step_data.velocity = velocity.data();
+                    } else {
+                        extract_nodes_from_rank(velocity, output_node_rank, wavefield_velocity);
+                        step_data.velocity = wavefield_velocity.data();
+                    }
+                }
+                if (wf_cfg.fields.acceleration) {
+                    if (output_nodes_are_identity) {
+                        step_data.acceleration = acceleration.data();
+                    } else {
+                        extract_nodes_from_rank(acceleration, output_node_rank,
+                                                wavefield_acceleration);
+                        step_data.acceleration = wavefield_acceleration.data();
+                    }
+                }
+                if (need_element_fields) {
                     gather_cells_from_rank(displacement, part.local_cell2rank_node,
-                                           output_cell_local, n_node, wavefield_displacement);
-                if (wf_cfg.fields.velocity)
-                    gather_cells_from_rank(velocity, part.local_cell2rank_node, output_cell_local,
-                                           n_node, wavefield_velocity);
-                if (wf_cfg.fields.acceleration)
-                    gather_cells_from_rank(acceleration, part.local_cell2rank_node,
-                                           output_cell_local, n_node, wavefield_acceleration);
+                                           output_cell_local, n_node, wavefield_cell_displacement);
+                }
                 SEM_PROFILE_ACCUMULATE(profile.snapshot_gather_s, stage_start);
 
-                std::vector<sem::Real> subset_strain;
-                if (wf_cfg.fields.strain) {
+                ElementFieldBuffers elem_fields;
+                if (need_element_fields) {
                     SEM_PROFILE_RESTART(stage_start);
-                    subset_strain = compute_subset_strain(wavefield_displacement.data());
+                    elem_fields =
+                        compute_subset_element_fields(wavefield_cell_displacement.data());
+                    step_data.strain = wf_cfg.fields.strain ? elem_fields.strain.data() : nullptr;
+                    step_data.stress = wf_cfg.fields.stress ? elem_fields.stress.data() : nullptr;
+                    step_data.rotation =
+                        wf_cfg.fields.rotation ? elem_fields.rotation.data() : nullptr;
+                    step_data.divergence =
+                        wf_cfg.fields.divergence ? elem_fields.divergence.data() : nullptr;
+                    step_data.pressure =
+                        wf_cfg.fields.pressure ? elem_fields.pressure.data() : nullptr;
                     SEM_PROFILE_ACCUMULATE(profile.snapshot_strain_s, stage_start);
                 }
 
                 SEM_PROFILE_START(write_start);
-                record_writer->write_step(
-                    step, step_time_s,
-                    wf_cfg.fields.displacement ? wavefield_displacement.data() : nullptr,
-                    wf_cfg.fields.velocity ? wavefield_velocity.data() : nullptr,
-                    wf_cfg.fields.acceleration ? wavefield_acceleration.data() : nullptr,
-                    wf_cfg.fields.strain ? subset_strain.data() : nullptr);
+                record_writer->write_step(step, step_time_s, step_data);
                 SEM_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
             }
 #endif

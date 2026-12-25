@@ -74,16 +74,27 @@ def test_load_receiver_signals_reads_wavefield_map_schema(tmp_path):
             "coords", data=coordinates.reshape(1, 1, 1, 2, 3), compression=None
         )
     with h5py.File(record_dir / "wavefield_map_0.h5", "w") as wmap:
-        wmap.attrs.update(n_output_cell=1, source_partition_start=0, source_partition_count=1)
+        wmap.attrs.update(
+            n_output_cell=1, n_output_node=2, source_partition_start=0, source_partition_count=1
+        )
         wmap.create_dataset(
             "output_cell_local", data=np.array([0], dtype=np.int32), compression=None
+        )
+        wmap.create_dataset(
+            "output_node_rank", data=np.array([0, 1], dtype=np.int32), compression=None
+        )
+        wmap.create_dataset(
+            "output_node_global_ids", data=np.array([0, 1], dtype=np.int64), compression=None
+        )
+        wmap.create_dataset(
+            "output_cell2output_node", data=np.array([[0, 1]], dtype=np.int32), compression=None
         )
 
     for step, values in ((0, [1.0, 2.0]), (5, [3.0, 4.0])):
         with h5py.File(record_dir / f"record_0_{step}.h5", "w") as record:
             record.attrs["time_s"] = step * 0.008
-            displacement = np.zeros((1, 1, 2, 3))
-            displacement[0, 0, :, 1] = values
+            displacement = np.zeros((1, 2, 3))
+            displacement[0, :, 1] = values
             record.create_dataset("displacement", data=displacement, compression=None)
 
     times_s, signals = load_receiver_signals(
@@ -107,16 +118,29 @@ def test_load_receiver_signals_reads_merged_multi_partition_map(tmp_path):
                 "coords", data=coords.reshape(1, 1, 1, 2, 3), compression=None
             )
     with h5py.File(record_dir / "wavefield_map_0.h5", "w") as wmap:
-        wmap.attrs.update(n_output_cell=2, source_partition_start=0, source_partition_count=2)
+        wmap.attrs.update(
+            n_output_cell=2, n_output_node=4, source_partition_start=0, source_partition_count=2
+        )
         wmap.create_dataset(
             "output_cell_local", data=np.array([0, 1], dtype=np.int32), compression=None
         )
+        wmap.create_dataset(
+            "output_node_rank", data=np.array([0, 1, 2, 3], dtype=np.int32), compression=None
+        )
+        wmap.create_dataset(
+            "output_node_global_ids", data=np.array([0, 1, 2, 3], dtype=np.int64), compression=None
+        )
+        wmap.create_dataset(
+            "output_cell2output_node",
+            data=np.array([[0, 1], [2, 3]], dtype=np.int32),
+            compression=None,
+        )
 
-    for step, vals in ((0, [[0.0, 1.0], [2.0, 0.0]]), (5, [[0.0, 3.0], [4.0, 0.0]])):
+    for step, vals in ((0, [0.0, 1.0, 2.0, 0.0]), (5, [0.0, 3.0, 4.0, 0.0])):
         with h5py.File(record_dir / f"record_0_{step}.h5", "w") as record:
             record.attrs["time_s"] = step * 0.008
-            displacement = np.zeros((1, 2, 2, 3))
-            displacement[0, :, :, 1] = vals
+            displacement = np.zeros((1, 4, 3))
+            displacement[0, :, 1] = vals
             record.create_dataset("displacement", data=displacement, compression=None)
 
     targets = np.array([[1500.0, 500.0, 500.0], [3000.0, 500.0, 500.0]])

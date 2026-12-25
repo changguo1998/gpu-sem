@@ -16,12 +16,20 @@ def extract(work, key):
     component = settings["periodic_component"]
     step = settings["nsteps"] - 1
     assert step * settings["solver_dt"] == 15
+    with h5py.File(work / "output/wavefield_map_0.h5") as wavefield_map:
+        cell2output_node = np.asarray(
+            wavefield_map["output_cell2output_node"], dtype=np.int64
+        ).ravel()
+        n_output_node = int(wavefield_map.attrs["n_output_node"])
     with h5py.File(work / "partitions/partition_0.h5") as partition:
         cells = partition["field/cell"]
-        mass = cells["mass"][:].ravel()
-        x, indices = np.unique(cells["coords"][:].reshape(-1, 3)[:, 0], return_inverse=True)
+        cell_mass = cells["mass"][:].ravel()
+        mass = np.bincount(cell2output_node, weights=cell_mass, minlength=n_output_node)
+        node_x = np.empty(n_output_node, dtype=np.float64)
+        node_x[cell2output_node] = cells["coords"][:].reshape(-1, 3)[:, 0]
+        x, indices = np.unique(node_x, return_inverse=True)
     with h5py.File(work / "output" / f"record_0_{step}.h5") as snapshot:
-        values = snapshot["displacement"][:].reshape(-1, 3) / settings["periodic_amplitude_m"]
+        values = snapshot["displacement"][0] / settings["periodic_amplitude_m"]
     weights = np.bincount(indices, weights=mass)
     means = np.column_stack(
         [np.bincount(indices, weights=mass * column) / weights for column in values.T]

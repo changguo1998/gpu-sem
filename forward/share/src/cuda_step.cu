@@ -3,6 +3,7 @@
 // and CG-SEM global scatter/gather.
 // Keeps all state on device, no per-step H2D/D2H copies.
 
+#include "sem/attenuation.hpp"
 #include "sem/cuda_check.hpp"
 #include "sem/cuda_step.hpp"
 #include "sem/pml.hpp"
@@ -343,14 +344,18 @@ __global__ void station_interp_vector_kernel(const sem::Real* d_rank_node_field,
     d_out[entry * 3 + 2] = static_cast<sem::Real>(sum2);
 }
 
-__global__ void station_strain_kernel(const sem::Real* d_rank_node_displacement,
-                                      const int* d_local_cell2rank_node, const int32_t* d_cells,
-                                      const sem::Real* d_grad_weights, sem::Real* d_out,
-                                      int n_entries, int n_node) {
+__global__ void station_element_fields_kernel(
+    const sem::Real* d_rank_node_displacement, const int* d_local_cell2rank_node,
+    const int32_t* d_cells, const sem::Real* d_basis_weights, const sem::Real* d_grad_weights,
+    const sem::Real* d_lambda, const sem::Real* d_mu, const int32_t* d_pml_region,
+    const sem::Real* d_rmemory_sls, bool has_attenuation, sem::Real* d_strain_out,
+    sem::Real* d_stress_out, sem::Real* d_rotation_out, sem::Real* d_divergence_out,
+    sem::Real* d_pressure_out, int n_entries, int n_node) {
     const int entry = blockIdx.x * blockDim.x + threadIdx.x;
     if (entry >= n_entries)
         return;
-    const size_t map_base = static_cast<size_t>(d_cells[entry]) * static_cast<size_t>(n_node);
+    const int32_t local_cell = d_cells[entry];
+    const size_t map_base = static_cast<size_t>(local_cell) * static_cast<size_t>(n_node);
     const size_t ref_dof = static_cast<size_t>(d_local_cell2rank_node[map_base]) * 3;
     const double u_ref0 = static_cast<double>(d_rank_node_displacement[ref_dof + 0]);
     const double u_ref1 = static_cast<double>(d_rank_node_displacement[ref_dof + 1]);
@@ -377,12 +382,88 @@ __global__ void station_strain_kernel(const sem::Real* d_rank_node_displacement,
         du_dx[2][1] += uz * gy;
         du_dx[2][2] += uz * gz;
     }
-    d_out[entry * 6 + 0] = static_cast<sem::Real>(du_dx[0][0]);
-    d_out[entry * 6 + 1] = static_cast<sem::Real>(du_dx[1][1]);
-    d_out[entry * 6 + 2] = static_cast<sem::Real>(du_dx[2][2]);
-    d_out[entry * 6 + 3] = static_cast<sem::Real>(0.5 * (du_dx[0][1] + du_dx[1][0]));
-    d_out[entry * 6 + 4] = static_cast<sem::Real>(0.5 * (du_dx[0][2] + du_dx[2][0]));
-    d_out[entry * 6 + 5] = static_cast<sem::Real>(0.5 * (du_dx[1][2] + du_dx[2][1]));
+
+    const double divergence = du_dx[0][0] + du_dx[1][1] + du_dx[2][2];
+    const double strain_voigt[6] = {
+        du_dx[0][0],
+        du_dx[1][1],
+        du_dx[2][2],
+        0.5 * (du_dx[0][1] + du_dx[1][0]),
+        0.5 * (du_dx[0][2] + du_dx[2][0]),
+        0.5 * (du_dx[1][2] + du_dx[2][1]),
+    };
+
+    if (d_strain_out != nullptr) {
+        d_strain_out[entry * 6 + 0] = static_cast<sem::Real>(strain_voigt[0]);
+        d_strain_out[entry * 6 + 1] = static_cast<sem::Real>(strain_voigt[1]);
+        d_strain_out[entry * 6 + 2] = static_cast<sem::Real>(strain_voigt[2]);
+        d_strain_out[entry * 6 + 3] = static_cast<sem::Real>(strain_voigt[3]);
+        d_strain_out[entry * 6 + 4] = static_cast<sem::Real>(strain_voigt[4]);
+        d_strain_out[entry * 6 + 5] = static_cast<sem::Real>(strain_voigt[5]);
+    }
+    if (d_rotation_out != nullptr) {
+        d_rotation_out[entry * 3 + 0] = static_cast<sem::Real>(0.5 * (du_dx[2][1] - du_dx[1][2]));
+        d_rotation_out[entry * 3 + 1] = static_cast<sem::Real>(0.5 * (du_dx[0][2] - du_dx[2][0]));
+        d_rotation_out[entry * 3 + 2] = static_cast<sem::Real>(0.5 * (du_dx[1][0] - du_dx[0][1]));
+    }
+    if (d_divergence_out != nullptr) {
+        d_divergence_out[entry] = static_cast<sem::Real>(divergence);
+    }
+
+    if (d_stress_out != nullptr || d_pressure_out != nullptr) {
+        const sem::Real* bw =
+            d_basis_weights + static_cast<size_t>(entry) * static_cast<size_t>(n_node);
+        double lambda_val = 0.0;
+        double mu_val = 0.0;
+        for (int n = 0; n < n_node; ++n) {
+            const double weight = static_cast<double>(bw[n]);
+            lambda_val += weight * static_cast<double>(d_lambda[map_base + n]);
+            mu_val += weight * static_cast<double>(d_mu[map_base + n]);
+        }
+        double stress_voigt[6] = {
+            lambda_val * divergence + 2.0 * mu_val * strain_voigt[0],
+            lambda_val * divergence + 2.0 * mu_val * strain_voigt[1],
+            lambda_val * divergence + 2.0 * mu_val * strain_voigt[2],
+            2.0 * mu_val * strain_voigt[3],
+            2.0 * mu_val * strain_voigt[4],
+            2.0 * mu_val * strain_voigt[5],
+        };
+        const bool is_pml_cell = (d_pml_region != nullptr && d_pml_region[local_cell] != 0);
+        if (has_attenuation && d_rmemory_sls != nullptr && !is_pml_cell) {
+            double memory_sum[SLS::VOIGT_COMPONENTS] = {};
+            for (int n = 0; n < n_node; ++n) {
+                const double weight = static_cast<double>(bw[n]);
+                const size_t node_idx = map_base + static_cast<size_t>(n);
+                for (int mechanism = 0; mechanism < SLS::N_SLS; ++mechanism) {
+                    for (int comp = 0; comp < SLS::VOIGT_COMPONENTS; ++comp) {
+                        memory_sum[comp] +=
+                            weight *
+                            static_cast<double>(
+                                d_rmemory_sls[SLS::sls_memory_offset(node_idx, mechanism, comp)]);
+                    }
+                }
+            }
+            stress_voigt[0] -= memory_sum[SLS::DEVIATORIC_XX] + memory_sum[SLS::TRACE];
+            stress_voigt[1] -= memory_sum[SLS::DEVIATORIC_YY] + memory_sum[SLS::TRACE];
+            stress_voigt[2] += memory_sum[SLS::DEVIATORIC_XX] + memory_sum[SLS::DEVIATORIC_YY] -
+                               memory_sum[SLS::TRACE];
+            stress_voigt[3] -= memory_sum[SLS::XY];
+            stress_voigt[4] -= memory_sum[SLS::XZ];
+            stress_voigt[5] -= memory_sum[SLS::YZ];
+        }
+        if (d_stress_out != nullptr) {
+            d_stress_out[entry * 6 + 0] = static_cast<sem::Real>(stress_voigt[0]);
+            d_stress_out[entry * 6 + 1] = static_cast<sem::Real>(stress_voigt[1]);
+            d_stress_out[entry * 6 + 2] = static_cast<sem::Real>(stress_voigt[2]);
+            d_stress_out[entry * 6 + 3] = static_cast<sem::Real>(stress_voigt[3]);
+            d_stress_out[entry * 6 + 4] = static_cast<sem::Real>(stress_voigt[4]);
+            d_stress_out[entry * 6 + 5] = static_cast<sem::Real>(stress_voigt[5]);
+        }
+        if (d_pressure_out != nullptr) {
+            d_pressure_out[entry] = static_cast<sem::Real>(
+                -(stress_voigt[0] + stress_voigt[1] + stress_voigt[2]) / 3.0);
+        }
+    }
 }
 
 void cuda_upload_station_data(CudaDeviceState& state, const StationRecorder& recorder) {
@@ -400,8 +481,7 @@ void cuda_upload_station_data(CudaDeviceState& state, const StationRecorder& rec
         SEM_CUDA_CHECK(cudaMemcpy(d_ptr, host_vec.data(), bytes, cudaMemcpyHostToDevice));
     };
 
-    if (state.n_station_cont > 0 &&
-        (fields.displacement || fields.velocity || fields.acceleration)) {
+    if (state.n_station_cont > 0 && fields.any_nodal()) {
         upload(state.d_station_cont_cells, recorder.local_continuous_cells());
         upload(state.d_station_cont_weights, recorder.local_continuous_weights());
         const size_t vec_bytes = static_cast<size_t>(state.n_station_cont) * 3 * sizeof(sem::Real);
@@ -413,20 +493,28 @@ void cuda_upload_station_data(CudaDeviceState& state, const StationRecorder& rec
             SEM_CUDA_CHECK(cudaMalloc(&state.d_station_acc_out, vec_bytes));
     }
 
-    if (state.n_station_strain > 0 && fields.strain) {
+    if (state.n_station_strain > 0 && fields.any_element_local()) {
         upload(state.d_station_strain_cells, recorder.local_strain_cells());
         upload(state.d_station_strain_grad_weights, recorder.local_strain_grad_weights());
-        const size_t strain_bytes =
-            static_cast<size_t>(state.n_station_strain) * 6 * sizeof(sem::Real);
-        SEM_CUDA_CHECK(cudaMalloc(&state.d_station_strain_out, strain_bytes));
+        if (fields.needs_constitutive())
+            upload(state.d_station_strain_weights, recorder.local_strain_weights());
+        const size_t count = static_cast<size_t>(state.n_station_strain);
+        if (fields.strain)
+            SEM_CUDA_CHECK(cudaMalloc(&state.d_station_strain_out, count * 6 * sizeof(sem::Real)));
+        if (fields.stress)
+            SEM_CUDA_CHECK(cudaMalloc(&state.d_station_stress_out, count * 6 * sizeof(sem::Real)));
+        if (fields.rotation)
+            SEM_CUDA_CHECK(
+                cudaMalloc(&state.d_station_rotation_out, count * 3 * sizeof(sem::Real)));
+        if (fields.divergence)
+            SEM_CUDA_CHECK(cudaMalloc(&state.d_station_divergence_out, count * sizeof(sem::Real)));
+        if (fields.pressure)
+            SEM_CUDA_CHECK(cudaMalloc(&state.d_station_pressure_out, count * sizeof(sem::Real)));
     }
 }
 
 void cuda_sample_stations(const CudaDeviceState& state, const OutputFieldMask& fields,
-                          std::vector<sem::Real>& h_displacement,
-                          std::vector<sem::Real>& h_velocity,
-                          std::vector<sem::Real>& h_acceleration,
-                          std::vector<sem::Real>& h_strain) {
+                          StationSampleBatch& batch) {
     if (!state.allocated || !state.use_global_dof)
         return;
 
@@ -435,49 +523,68 @@ void cuda_sample_stations(const CudaDeviceState& state, const OutputFieldMask& f
         const size_t count = static_cast<size_t>(state.n_station_cont) * 3;
         const size_t bytes = count * sizeof(sem::Real);
         if (fields.displacement && state.d_station_disp_out != nullptr) {
-            h_displacement.resize(count);
+            batch.displacement.resize(count);
             station_interp_vector_kernel<<<blocks, 128>>>(
                 state.d_rank_node_displacement, state.d_local_cell2rank_node,
                 state.d_station_cont_cells, state.d_station_cont_weights, state.d_station_disp_out,
                 state.n_station_cont, state.n_node);
             SEM_CUDA_CHECK(cudaGetLastError());
-            SEM_CUDA_CHECK(cudaMemcpy(h_displacement.data(), state.d_station_disp_out, bytes,
+            SEM_CUDA_CHECK(cudaMemcpy(batch.displacement.data(), state.d_station_disp_out, bytes,
                                       cudaMemcpyDeviceToHost));
         }
         if (fields.velocity && state.d_station_vel_out != nullptr) {
-            h_velocity.resize(count);
+            batch.velocity.resize(count);
             station_interp_vector_kernel<<<blocks, 128>>>(
                 state.d_rank_node_velocity, state.d_local_cell2rank_node,
                 state.d_station_cont_cells, state.d_station_cont_weights, state.d_station_vel_out,
                 state.n_station_cont, state.n_node);
             SEM_CUDA_CHECK(cudaGetLastError());
-            SEM_CUDA_CHECK(cudaMemcpy(h_velocity.data(), state.d_station_vel_out, bytes,
+            SEM_CUDA_CHECK(cudaMemcpy(batch.velocity.data(), state.d_station_vel_out, bytes,
                                       cudaMemcpyDeviceToHost));
         }
         if (fields.acceleration && state.d_station_acc_out != nullptr) {
-            h_acceleration.resize(count);
+            batch.acceleration.resize(count);
             station_interp_vector_kernel<<<blocks, 128>>>(
                 state.d_rank_node_acceleration, state.d_local_cell2rank_node,
                 state.d_station_cont_cells, state.d_station_cont_weights, state.d_station_acc_out,
                 state.n_station_cont, state.n_node);
             SEM_CUDA_CHECK(cudaGetLastError());
-            SEM_CUDA_CHECK(cudaMemcpy(h_acceleration.data(), state.d_station_acc_out, bytes,
+            SEM_CUDA_CHECK(cudaMemcpy(batch.acceleration.data(), state.d_station_acc_out, bytes,
                                       cudaMemcpyDeviceToHost));
         }
     }
 
-    if (state.n_station_strain > 0 && fields.strain && state.d_station_strain_out != nullptr) {
+    if (state.n_station_strain > 0 && fields.any_element_local()) {
         const int blocks = grid_blocks(state.n_station_strain, 128);
-        const size_t count = static_cast<size_t>(state.n_station_strain) * 6;
-        const size_t bytes = count * sizeof(sem::Real);
-        h_strain.resize(count);
-        station_strain_kernel<<<blocks, 128>>>(
+        const size_t n_entries = static_cast<size_t>(state.n_station_strain);
+        station_element_fields_kernel<<<blocks, 128>>>(
             state.d_rank_node_displacement, state.d_local_cell2rank_node,
-            state.d_station_strain_cells, state.d_station_strain_grad_weights,
-            state.d_station_strain_out, state.n_station_strain, state.n_node);
+            state.d_station_strain_cells, state.d_station_strain_weights,
+            state.d_station_strain_grad_weights, state.d_lambda_, state.d_mu_,
+            state.has_cpml ? state.d_pml_region : nullptr,
+            state.has_attenuation ? state.d_rmemory_sls : nullptr, state.has_attenuation,
+            fields.strain ? state.d_station_strain_out : nullptr,
+            fields.stress ? state.d_station_stress_out : nullptr,
+            fields.rotation ? state.d_station_rotation_out : nullptr,
+            fields.divergence ? state.d_station_divergence_out : nullptr,
+            fields.pressure ? state.d_station_pressure_out : nullptr, state.n_station_strain,
+            state.n_node);
         SEM_CUDA_CHECK(cudaGetLastError());
-        SEM_CUDA_CHECK(cudaMemcpy(h_strain.data(), state.d_station_strain_out, bytes,
-                                  cudaMemcpyDeviceToHost));
+
+        auto download = [&](bool enabled, sem::Real* d_ptr, size_t ncomp,
+                            std::vector<sem::Real>& host_out) {
+            if (!enabled || d_ptr == nullptr)
+                return;
+            host_out.resize(n_entries * ncomp);
+            SEM_CUDA_CHECK(cudaMemcpy(host_out.data(), d_ptr,
+                                      n_entries * ncomp * sizeof(sem::Real),
+                                      cudaMemcpyDeviceToHost));
+        };
+        download(fields.strain, state.d_station_strain_out, 6, batch.strain);
+        download(fields.stress, state.d_station_stress_out, 6, batch.stress);
+        download(fields.rotation, state.d_station_rotation_out, 3, batch.rotation);
+        download(fields.divergence, state.d_station_divergence_out, 1, batch.divergence);
+        download(fields.pressure, state.d_station_pressure_out, 1, batch.pressure);
     }
 }
 
@@ -1183,6 +1290,14 @@ void cuda_copy_sls_to_host(const CudaDeviceState& state, RankData& part) {
                               part.strain_old.size() * sizeof(sem::Real), cudaMemcpyDeviceToHost));
 }
 
+void cuda_copy_sls_memory_to_host(const CudaDeviceState& state, RankData& part) {
+    if (!state.has_attenuation || !part.has_attenuation)
+        return;
+    SEM_CUDA_CHECK(cudaMemcpy(part.rmemory_sls.data(), state.d_rmemory_sls,
+                              part.rmemory_sls.size() * sizeof(sem::Real),
+                              cudaMemcpyDeviceToHost));
+}
+
 /// Free SLS attenuation device buffers.
 void cuda_free_sls_data(CudaDeviceState& state) {
     if (!state.has_attenuation)
@@ -1244,11 +1359,16 @@ void cuda_free_state(CudaDeviceState& state) {
     f(state.d_station_cont_cells);
     f(state.d_station_cont_weights);
     f(state.d_station_strain_cells);
+    f(state.d_station_strain_weights);
     f(state.d_station_strain_grad_weights);
     f(state.d_station_disp_out);
     f(state.d_station_vel_out);
     f(state.d_station_acc_out);
     f(state.d_station_strain_out);
+    f(state.d_station_stress_out);
+    f(state.d_station_rotation_out);
+    f(state.d_station_divergence_out);
+    f(state.d_station_pressure_out);
     state.n_station_cont = 0;
     state.n_station_strain = 0;
     state.allocated = false;

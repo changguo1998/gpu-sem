@@ -36,4 +36,9 @@ void gather_cells_from_rank(const std::vector<sem::Real>& rank_node_field,
                             const std::vector<int32_t>& output_cell_local, int n_node,
                             std::vector<sem::Real>& output_cell_field);
 
+/// Extract a deduplicated subset of rank-level nodal vector values (3 components/node).
+void extract_nodes_from_rank(const std::vector<sem::Real>& rank_node_field,
+                             const std::vector<int32_t>& output_node_rank,
+                             std::vector<sem::Real>& output_node_field);
+
 }  // namespace sem

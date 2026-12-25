@@ -13,6 +13,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "sem/gll.hpp"
 #include "sem/types.hpp"
 
 namespace sem {
@@ -225,10 +226,57 @@ OutputFieldMask parse_output_fields(const std::string& csv) {
             mask.acceleration = true;
         else if (token == "strain")
             mask.strain = true;
+        else if (token == "stress")
+            mask.stress = true;
+        else if (token == "rotation")
+            mask.rotation = true;
+        else if (token == "divergence")
+            mask.divergence = true;
+        else if (token == "pressure")
+            mask.pressure = true;
         else
             throw std::runtime_error("Unknown output field name: '" + token + "'");
     }
     return mask;
+}
+
+std::vector<sem::Real> compute_lagrange_weights_batch(int polynomial_order,
+                                                      const std::vector<double>& xi_flat,
+                                                      int n_entries) {
+    const std::vector<sem::Real> nodes_real = gll_nodes(polynomial_order);
+    const int ngll = polynomial_order + 1;
+    std::vector<double> nodes(ngll);
+    for (int i = 0; i < ngll; ++i)
+        nodes[i] = static_cast<double>(nodes_real[i]);
+
+    auto eval_1d = [&](double xi_eval, std::vector<double>& basis) {
+        basis.assign(ngll, 1.0);
+        for (int i = 0; i < ngll; ++i) {
+            for (int j = 0; j < ngll; ++j) {
+                if (i != j)
+                    basis[i] *= (xi_eval - nodes[j]) / (nodes[i] - nodes[j]);
+            }
+        }
+    };
+
+    const int n_node = ngll * ngll * ngll;
+    std::vector<sem::Real> weights(static_cast<size_t>(n_entries) * static_cast<size_t>(n_node));
+    std::vector<double> basis_x, basis_y, basis_z;
+    for (int entry = 0; entry < n_entries; ++entry) {
+        eval_1d(xi_flat[static_cast<size_t>(entry) * 3 + 0], basis_x);
+        eval_1d(xi_flat[static_cast<size_t>(entry) * 3 + 1], basis_y);
+        eval_1d(xi_flat[static_cast<size_t>(entry) * 3 + 2], basis_z);
+        const size_t base = static_cast<size_t>(entry) * static_cast<size_t>(n_node);
+        for (int i = 0; i < ngll; ++i) {
+            for (int j = 0; j < ngll; ++j) {
+                for (int k = 0; k < ngll; ++k) {
+                    weights[base + (i * ngll + j) * ngll + k] =
+                        static_cast<sem::Real>(basis_x[i] * basis_y[j] * basis_z[k]);
+                }
+            }
+        }
+    }
+    return weights;
 }
 
 }  // anonymous namespace
@@ -514,7 +562,10 @@ RankData read_partition_all(const std::string& partition_dir) {
     merged.source_partition_start = 0;
     merged.source_partition_count = n_partitions;
 
-    // n_rank_node = max global node ID + 1 (global IDs are 0..n_global_node-1)
+    // n_rank_node = max global node ID + 1 (global IDs are 0..n_global_node-1).
+    // Mirror into local_cell2global_node so single-rank/single-GPU wavefield maps
+    // record exact global node IDs consistently with multi-rank runs.
+    merged.local_cell2global_node = merged.local_cell2rank_node;
     if (!merged.local_cell2rank_node.empty()) {
         int max_id = *std::max_element(merged.local_cell2rank_node.begin(),
                                        merged.local_cell2rank_node.end());
@@ -776,10 +827,13 @@ ConfigData read_config(const std::string& path) {
             cfg.wavefield_output.precision =
                 cfg.snapshot_precision.empty() ? "float32" : cfg.snapshot_precision;
             cfg.wavefield_output.include_pml = is_periodic;
+            cfg.wavefield_output.fields = OutputFieldMask{};
             if (is_periodic) {
-                cfg.wavefield_output.fields = {true, true, true, false};
+                cfg.wavefield_output.fields.displacement = true;
+                cfg.wavefield_output.fields.velocity = true;
+                cfg.wavefield_output.fields.acceleration = true;
             } else {
-                cfg.wavefield_output.fields = {false, false, false, true};
+                cfg.wavefield_output.fields.strain = true;
             }
         }
     };
@@ -828,6 +882,20 @@ ConfigData read_config(const std::string& path) {
                 read_dataset_impl<int32_t>(st_grp, "strain_station_index");
             cfg.station_output.strain_cell_ids =
                 read_dataset_impl<int64_t>(st_grp, "strain_cell_ids");
+            cfg.station_output.strain_weights =
+                try_read_dataset<sem::Real>(st_grp, "strain_weights");
+            if (cfg.station_output.strain_weights.empty() &&
+                cfg.station_output.fields.needs_constitutive()) {
+                auto strain_xi = try_read_dataset<double>(st_grp, "strain_xi");
+                if (strain_xi.size() !=
+                    static_cast<size_t>(cfg.station_output.n_strain_entries) * 3) {
+                    throw std::runtime_error(
+                        "Station stress/pressure output requires /output/stations/strain_weights "
+                        "or strain_xi");
+                }
+                cfg.station_output.strain_weights = compute_lagrange_weights_batch(
+                    cfg.polynomial_order, strain_xi, cfg.station_output.n_strain_entries);
+            }
             cfg.station_output.strain_grad_weights =
                 read_dataset_impl<sem::Real>(st_grp, "strain_grad_weights");
             cfg.station_output.strain_cell_centroids =

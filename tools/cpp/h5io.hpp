@@ -94,6 +94,26 @@ inline std::vector<int32_t> read_int32_1d(hid_t loc_id, const std::string& name)
     return data;
 }
 
+// Read N-D int32 dataset, returning flattened vector and shape.
+inline std::vector<int32_t> read_int32_nd(hid_t loc_id, const std::string& name,
+                                          std::vector<hsize_t>& shape) {
+    hid_t dset = H5Dopen2(loc_id, name.c_str(), H5P_DEFAULT);
+    if (dset < 0)
+        throw std::runtime_error("Cannot open dataset: " + name);
+    hid_t space = H5Dget_space(dset);
+    int ndims = H5Sget_simple_extent_ndims(space);
+    shape.resize(ndims);
+    H5Sget_simple_extent_dims(space, shape.data(), nullptr);
+    hsize_t total = 1;
+    for (int i = 0; i < ndims; ++i)
+        total *= shape[i];
+    std::vector<int32_t> data(total);
+    H5Dread(dset, H5T_NATIVE_INT32, H5S_ALL, H5S_ALL, H5P_DEFAULT, data.data());
+    H5Sclose(space);
+    H5Dclose(dset);
+    return data;
+}
+
 // Read 2-D float64 dataset into vector<vector<double>>
 inline std::vector<std::vector<double>> read_float64_2d(hid_t loc_id, const std::string& name) {
     hid_t dset = H5Dopen2(loc_id, name.c_str(), H5P_DEFAULT);

@@ -10,7 +10,16 @@ import h5py
 import numpy as np
 import numpy.typing as npt
 
-_STATION_FIELDS = ("displacement", "velocity", "acceleration", "strain")
+_STATION_FIELDS = (
+    "displacement",
+    "velocity",
+    "acceleration",
+    "strain",
+    "stress",
+    "rotation",
+    "divergence",
+    "pressure",
+)
 _WAVEFIELD_MAP_RE = re.compile(r"wavefield_map_(\d+)\.h5")
 _RECORD_FILE_RE = re.compile(r"record_(\d+)_(\d+)\.h5")
 
@@ -142,15 +151,18 @@ def resolve_partitions_dir(output_dir: Path, partitions_dir: Path | str | None =
 
 def _load_rank_coords(
     map_path: Path, part_dir: Path
-) -> tuple[npt.NDArray[np.float64], tuple[int, int, int, int]]:
-    """Return flattened (n_out_cell * n_node, 3) coords and cell shape for one wavefield map."""
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], tuple[int, int, int, int]]:
+    """Return (deduplicated node_coords, flat cell_coords, cell_shape) for one wavefield map."""
     with h5py.File(map_path, "r") as map_file:
         n_output_cell = int(map_file.attrs["n_output_cell"])
+        n_output_node = int(map_file.attrs["n_output_node"])
         partition_start = int(map_file.attrs["source_partition_start"])
         partition_count = int(map_file.attrs["source_partition_count"])
         if n_output_cell == 0:
-            return np.empty((0, 3), dtype=np.float64), (0, 0, 0, 0)
+            empty = np.empty((0, 3), dtype=np.float64)
+            return empty, empty, (0, 0, 0, 0)
         output_cell_local = np.asarray(map_file["output_cell_local"], dtype=np.int64)
+        cell2output_node = np.asarray(map_file["output_cell2output_node"], dtype=np.int64).ravel()
 
     coord_chunks = []
     for partition_index in range(partition_start, partition_start + partition_count):
@@ -160,7 +172,10 @@ def _load_rank_coords(
     merged_coords = np.concatenate(coord_chunks, axis=0)
     selected_coords = merged_coords[output_cell_local]
     cell_shape = tuple(int(dim) for dim in selected_coords.shape[:-1])
-    return selected_coords.reshape(-1, 3), cell_shape
+    flat_cell_coords = selected_coords.reshape(-1, 3)
+    node_coords = np.empty((n_output_node, 3), dtype=np.float64)
+    node_coords[cell2output_node] = flat_cell_coords
+    return node_coords, flat_cell_coords, cell_shape
 
 
 def load_wavefield_index(
@@ -191,32 +206,47 @@ def load_wavefield_index(
         raise FileNotFoundError(f"No record_<rank>_<step>.h5 found in {out_path}")
 
     steps = sorted(records_by_step)
-    all_coords: list[npt.NDArray[np.float64]] = []
-    rank_ranges: list[dict[str, Any]] = []
-    offset = 0
+    all_node_coords: list[npt.NDArray[np.float64]] = []
+    all_cell_coords: list[npt.NDArray[np.float64]] = []
+    node_rank_ranges: list[dict[str, Any]] = []
+    cell_rank_ranges: list[dict[str, Any]] = []
+    node_offset = 0
+    cell_offset = 0
     for rank in sorted(map_by_rank):
-        flat_coords, cell_shape = _load_rank_coords(map_by_rank[rank], part_dir)
-        if flat_coords.shape[0] == 0:
+        node_coords, flat_cell_coords, cell_shape = _load_rank_coords(map_by_rank[rank], part_dir)
+        if flat_cell_coords.shape[0] == 0:
             continue
-        all_coords.append(flat_coords)
-        n_flat = int(flat_coords.shape[0])
-        rank_ranges.append(
+        all_node_coords.append(node_coords)
+        all_cell_coords.append(flat_cell_coords)
+        n_node_rank = int(node_coords.shape[0])
+        n_cell_flat = int(flat_cell_coords.shape[0])
+        node_rank_ranges.append(
             {
                 "rank": rank,
-                "start": offset,
-                "stop": offset + n_flat,
-                "coords": flat_coords,
+                "start": node_offset,
+                "stop": node_offset + n_node_rank,
+                "coords": node_coords,
+            }
+        )
+        cell_rank_ranges.append(
+            {
+                "rank": rank,
+                "start": cell_offset,
+                "stop": cell_offset + n_cell_flat,
+                "coords": flat_cell_coords,
                 "cell_shape": cell_shape,
             }
         )
-        offset += n_flat
+        node_offset += n_node_rank
+        cell_offset += n_cell_flat
 
-    if not rank_ranges:
+    if not cell_rank_ranges:
         raise ValueError(f"All wavefield maps in {out_path} have zero output cells")
 
     times_s: list[float] = []
     field_dtypes: dict[str, np.dtype] = {}
     field_components: dict[str, int] = {}
+    field_layouts: dict[str, str] = {}
     for step in steps:
         first_path = next(iter(records_by_step[step].values()))
         with h5py.File(first_path, "r") as record_file:
@@ -224,16 +254,21 @@ def load_wavefield_index(
             if not field_dtypes:
                 for key in record_file.keys():
                     if isinstance(record_file[key], h5py.Dataset):
-                        field_dtypes[key] = record_file[key].dtype
-                        field_components[key] = int(record_file[key].shape[-1])
+                        dset = record_file[key]
+                        field_dtypes[key] = dset.dtype
+                        field_components[key] = int(dset.shape[-1])
+                        field_layouts[key] = "nodal" if dset.ndim == 3 else "element"
 
     time_array = np.asarray(times_s, dtype=np.float64)
     dt_s = float(time_array[1] - time_array[0]) if len(time_array) > 1 else 0.0
     return {
         "output_dir": out_path,
         "partitions_dir": part_dir,
-        "coords": np.concatenate(all_coords, axis=0),
-        "rank_ranges": rank_ranges,
+        "coords": np.concatenate(all_node_coords, axis=0),
+        "element_coords": np.concatenate(all_cell_coords, axis=0),
+        "node_rank_ranges": node_rank_ranges,
+        "cell_rank_ranges": cell_rank_ranges,
+        "rank_ranges": node_rank_ranges,
         "records_by_step": records_by_step,
         "steps": np.asarray(steps, dtype=np.int64),
         "time_s": time_array,
@@ -241,6 +276,7 @@ def load_wavefield_index(
         "n_steps": len(steps),
         "field_dtypes": field_dtypes,
         "field_components": field_components,
+        "field_layouts": field_layouts,
         "displacement_dtype": field_dtypes.get("displacement", np.dtype(np.float32)),
     }
 
@@ -250,26 +286,33 @@ def load_wavefield_subset(
     sample_indices: list[int] | npt.ArrayLike,
     field: str = "displacement",
 ) -> npt.NDArray[Any]:
-    """Read selected flat-node indices for a single field across all recorded steps."""
+    """Read selected indices for a single field across all recorded steps."""
     if field not in wavefield_index["field_dtypes"]:
         raise KeyError(
             f"field {field!r} not present in {wavefield_index['output_dir']} "
             f"(available: {sorted(wavefield_index['field_dtypes'])})"
         )
+    layout = wavefield_index["field_layouts"][field]
+    is_nodal = layout == "nodal"
+    rank_ranges = (
+        wavefield_index["node_rank_ranges"] if is_nodal else wavefield_index["cell_rank_ranges"]
+    )
+    coords = wavefield_index["coords"] if is_nodal else wavefield_index["element_coords"]
+
     indices = np.asarray(sample_indices, dtype=np.int64)
     n_steps = int(wavefield_index["n_steps"])
     n_comp = int(wavefield_index["field_components"][field])
     dtype = wavefield_index["field_dtypes"][field]
     if indices.size == 0:
         return np.empty((n_steps, 0, n_comp), dtype=dtype)
-    n_total = int(wavefield_index["coords"].shape[0])
+    n_total = int(coords.shape[0])
     if indices.min() < 0 or indices.max() >= n_total:
-        raise IndexError("sample node index outside merged wavefield coordinates")
+        raise IndexError(f"sample {layout} index outside merged wavefield coordinates")
 
     sampled = np.empty((n_steps, indices.size, n_comp), dtype=dtype)
     steps = wavefield_index["steps"]
     records_by_step = wavefield_index["records_by_step"]
-    for entry in wavefield_index["rank_ranges"]:
+    for entry in rank_ranges:
         rank = int(entry["rank"])
         start = int(entry["start"])
         stop = int(entry["stop"])
@@ -305,7 +348,11 @@ def load_wavefield_at_points(
             f"field {field!r} not present in {wavefield_index['output_dir']} "
             f"(available: {sorted(wavefield_index['field_dtypes'])})"
         )
-    all_coords = wavefield_index["coords"]
+    all_coords = (
+        wavefield_index["coords"]
+        if wavefield_index["field_layouts"][field] == "nodal"
+        else wavefield_index["element_coords"]
+    )
     requested = np.asarray(points_xyz_m, dtype=np.float64)
     if requested.ndim == 1:
         requested = requested.reshape(1, 3)

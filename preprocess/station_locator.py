@@ -127,6 +127,7 @@ def locate_stations(
             "strain_station_index": np.zeros((0,), dtype=np.int32),
             "strain_cell_ids": np.zeros((0,), dtype=np.int64),
             "strain_xi": np.zeros((0, 3), dtype=np.float64),
+            "strain_weights": np.zeros((0, n_node), dtype=np.float64),
             "strain_grad_weights": np.zeros((0, n_node, 3), dtype=np.float64),
             "strain_cell_centroids": np.zeros((0, 3), dtype=np.float64),
             "strain_vp_m_s": np.zeros((0,), dtype=np.float64),
@@ -164,6 +165,7 @@ def locate_stations(
     strain_station_index: list[int] = []
     strain_cell_ids: list[int] = []
     strain_xi: list[npt.NDArray[np.float64]] = []
+    strain_weights: list[npt.NDArray[np.float64]] = []
     strain_grad_weights: list[npt.NDArray[np.float64]] = []
     strain_cell_centroids: list[npt.NDArray[np.float64]] = []
     strain_vp: list[float] = []
@@ -224,6 +226,7 @@ def locate_stations(
             strain_station_index.append(station_idx)
             strain_cell_ids.append(cell_index)
             strain_xi.append(xi_clamped)
+            strain_weights.append(weights_3d.reshape(-1))
             strain_grad_weights.append(grad_weights)
             strain_cell_centroids.append(centroid)
             strain_vp.append(float(np.sum(weights_3d * vp[cell_index])))
@@ -240,6 +243,7 @@ def locate_stations(
         "strain_station_index": np.asarray(strain_station_index, dtype=np.int32),
         "strain_cell_ids": np.asarray(strain_cell_ids, dtype=np.int64),
         "strain_xi": np.asarray(strain_xi, dtype=np.float64),
+        "strain_weights": np.asarray(strain_weights, dtype=np.float64),
         "strain_grad_weights": np.asarray(strain_grad_weights, dtype=np.float64),
         "strain_cell_centroids": np.asarray(strain_cell_centroids, dtype=np.float64),
         "strain_vp_m_s": np.asarray(strain_vp, dtype=np.float64),

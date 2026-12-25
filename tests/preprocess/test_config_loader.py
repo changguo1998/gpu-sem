@@ -172,13 +172,31 @@ source_y_m = 500.0
 source_force_vector = [0.6, 0.3, 0.7]
 wavefield_output = {
     "enabled": True,
-    "fields": ["displacement", "strain"],
+    "fields": [
+        "displacement",
+        "velocity",
+        "acceleration",
+        "strain",
+        "stress",
+        "rotation",
+        "divergence",
+        "pressure",
+    ],
     "dt_s": 0.02,
     "include_pml": False,
 }
 station_output = {
     "enabled": True,
-    "fields": ["displacement", "velocity", "acceleration", "strain"],
+    "fields": [
+        "displacement",
+        "velocity",
+        "acceleration",
+        "strain",
+        "stress",
+        "rotation",
+        "divergence",
+        "pressure",
+    ],
     "dt_s": 0.01,
     "stations": [{"name": "STA1", "x_m": 250.0, "y_m": 250.0, "z_m": 250.0}],
 }
@@ -195,7 +213,16 @@ def density_kg_m3(x, y, z): return 2500.0
         assert resolve_source_force_vector(mod) == [0.6, 0.3, 0.7]
         wf = resolve_wavefield_output(mod)
         assert wf["precision"] == "float32"
-        assert wf["fields"] == ["displacement", "strain"]
+        assert wf["fields"] == [
+            "displacement",
+            "velocity",
+            "acceleration",
+            "strain",
+            "stress",
+            "rotation",
+            "divergence",
+            "pressure",
+        ]
         assert wf["include_pml"] is False
         st = resolve_station_output(mod)
         assert st["precision"] == "float32"

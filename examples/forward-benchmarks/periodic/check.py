@@ -22,14 +22,26 @@ def check(root):
         with h5py.File(root / f"partitions/partition_{rank}.h5") as partition:
             fields = partition["field/cell"]
             total_mass += fields["mass"][:].sum()
-            indices.append(fields["local_cell2global_node"][:].ravel())
-            positions.append(fields["coords"][:].reshape(-1, 3))
+            cell_coords = fields["coords"][:].reshape(-1, 3)
+        with h5py.File(root / f"output/wavefield_map_{rank}.h5") as wavefield_map:
+            node_global_ids = np.asarray(wavefield_map["output_node_global_ids"], dtype=np.int64)
+            cell2output_node = np.asarray(
+                wavefield_map["output_cell2output_node"], dtype=np.int64
+            ).ravel()
+            n_output_node = int(wavefield_map.attrs["n_output_node"])
+        node_positions = np.empty((n_output_node, 3), dtype=np.float64)
+        node_positions[cell2output_node] = cell_coords
+        np.testing.assert_allclose(
+            cell_coords % 15000, node_positions[cell2output_node] % 15000, atol=1e-10, rtol=0
+        )
+        indices.append(node_global_ids)
+        positions.append(node_positions)
         for step, arrays in records.items():
             with h5py.File(root / f"output/record_{rank}_{step}.h5") as snapshot:
                 arrays.append(
                     np.stack(
                         [
-                            snapshot[name][:].reshape(-1, 3)
+                            snapshot[name][0]
                             for name in ("displacement", "velocity", "acceleration")
                         ],
                         axis=1,

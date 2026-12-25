@@ -59,4 +59,16 @@ void gather_cells_from_rank(const std::vector<sem::Real>& rank_node_field,
     }
 }
 
+void extract_nodes_from_rank(const std::vector<sem::Real>& rank_node_field,
+                             const std::vector<int32_t>& output_node_rank,
+                             std::vector<sem::Real>& output_node_field) {
+    for (size_t out_idx = 0; out_idx < output_node_rank.size(); ++out_idx) {
+        const size_t src_base = static_cast<size_t>(output_node_rank[out_idx]) * 3;
+        const size_t dst_base = out_idx * 3;
+        output_node_field[dst_base + 0] = rank_node_field[src_base + 0];
+        output_node_field[dst_base + 1] = rank_node_field[src_base + 1];
+        output_node_field[dst_base + 2] = rank_node_field[src_base + 2];
+    }
+}
+
 }  // namespace sem

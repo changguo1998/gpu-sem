@@ -32,7 +32,9 @@ struct RankMap {
     int rank = -1;
     int ngll = 0;
     int n_node = 0;
+    int64_t n_output_node = 0;
     std::vector<int64_t> global_cell_ids;
+    std::vector<int32_t> cell2output_node;  // [n_output_cell * n_node]
 };
 
 void print_usage(const char* prog) {
@@ -42,7 +44,8 @@ void print_usage(const char* prog) {
                  "  --input-dir DIR    Solver output directory (default: output)\n"
                  "  --vtk-dir DIR      Output VTK directory (default: vtk)\n"
                  "  --step N           Convert only solver step N (default: all)\n"
-                 "  --fields CSV       Subset of displacement,velocity,acceleration,strain\n"
+                 "  --fields CSV       Subset of displacement,velocity,acceleration,strain,stress,"
+                 "rotation,divergence,pressure\n"
                  "  --verbose, -v      Verbose output\n"
                  "  --help, -h         Show help\n",
                  prog);
@@ -56,7 +59,8 @@ std::set<std::string> parse_fields(const std::string& csv) {
         if (token.empty())
             continue;
         if (token != "displacement" && token != "velocity" && token != "acceleration" &&
-            token != "strain") {
+            token != "strain" && token != "stress" && token != "rotation" &&
+            token != "divergence" && token != "pressure") {
             throw std::runtime_error("Unknown field name: '" + token + "'");
         }
         out.insert(token);
@@ -88,10 +92,15 @@ std::vector<RankMap> load_wavefield_maps(const std::filesystem::path& input_dir)
         rmap.rank = rank;
         rmap.ngll = read_attr_int32_group(file.id(), ".", "ngll");
         rmap.n_node = rmap.ngll * rmap.ngll * rmap.ngll;
+        rmap.n_output_node = read_attr_int32_group(file.id(), ".", "n_output_node");
         const int n_output_cell = read_attr_int32_group(file.id(), ".", "n_output_cell");
         if (n_output_cell > 0) {
             rmap.global_cell_ids = read_int64_1d(file.id(), "output_cell_global_ids");
-            if (static_cast<int>(rmap.global_cell_ids.size()) != n_output_cell) {
+            std::vector<hsize_t> map_shape;
+            rmap.cell2output_node = read_int32_nd(file.id(), "output_cell2output_node", map_shape);
+            if (static_cast<int>(rmap.global_cell_ids.size()) != n_output_cell ||
+                map_shape.size() != 2 || static_cast<int>(map_shape[0]) != n_output_cell ||
+                static_cast<int>(map_shape[1]) != rmap.n_node) {
                 throw std::runtime_error("Corrupt wavefield map: " + path.string());
             }
         }
@@ -112,6 +121,35 @@ std::vector<int> discover_steps(const std::filesystem::path& input_dir) {
             steps.insert(std::stoi(match[2].str()));
     }
     return std::vector<int>(steps.begin(), steps.end());
+}
+
+std::vector<float> read_field_3d_float(hid_t file_id, const std::string& name,
+                                       int64_t expected_nodes, int expected_comp) {
+    hid_t dset = H5Dopen2(file_id, name.c_str(), H5P_DEFAULT);
+    if (dset < 0)
+        throw std::runtime_error("Cannot open dataset: " + name);
+    hid_t space = H5Dget_space(dset);
+    int ndims = H5Sget_simple_extent_ndims(space);
+    if (ndims != 3) {
+        H5Sclose(space);
+        H5Dclose(dset);
+        throw std::runtime_error("Expected 3D nodal dataset for " + name);
+    }
+    hsize_t dims[3];
+    H5Sget_simple_extent_dims(space, dims, nullptr);
+    H5Sclose(space);
+    if (dims[0] != 1 || static_cast<int64_t>(dims[1]) != expected_nodes ||
+        static_cast<int>(dims[2]) != expected_comp) {
+        H5Dclose(dset);
+        throw std::runtime_error("Unexpected shape for nodal dataset " + name);
+    }
+    std::vector<float> buffer(static_cast<size_t>(dims[1] * dims[2]));
+    if (H5Dread(dset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, buffer.data()) < 0) {
+        H5Dclose(dset);
+        throw std::runtime_error("H5Dread failed for " + name);
+    }
+    H5Dclose(dset);
+    return buffer;
 }
 
 std::vector<float> read_field_4d_float(hid_t file_id, const std::string& name,
@@ -247,8 +285,11 @@ int main(int argc, char** argv) {
 
         for (int step : steps) {
             std::vector<float> recorded_flag(n_cell, 0.0f);
-            bool has_disp = false, has_vel = false, has_acc = false, has_strain = false;
-            std::vector<float> cell_disp, cell_vel, cell_acc, cell_strain;
+            bool has_disp = false, has_vel = false, has_acc = false;
+            bool has_strain = false, has_stress = false, has_rot = false;
+            bool has_div = false, has_pres = false;
+            std::vector<float> cell_disp, cell_vel, cell_acc;
+            std::vector<float> cell_strain, cell_stress, cell_rot, cell_div, cell_pres;
 
             auto want = [&](const std::string& field) {
                 return requested_fields.empty() || requested_fields.count(field) > 0;
@@ -271,8 +312,36 @@ int main(int argc, char** argv) {
                     recorded_flag[gid] = 1.0f;
                 }
 
-                auto accumulate_field = [&](const std::string& name, int ncomp, bool& present_flag,
-                                            std::vector<float>& cell_array) {
+                auto accumulate_nodal_field = [&](const std::string& name, int ncomp,
+                                                  bool& present_flag,
+                                                  std::vector<float>& cell_array) {
+                    if (!want(name) || !dataset_exists(rec_file.id(), name))
+                        return;
+                    auto raw = read_field_3d_float(rec_file.id(), name, rm.n_output_node, ncomp);
+                    if (!present_flag) {
+                        cell_array.assign(static_cast<size_t>(n_cell) * ncomp, 0.0f);
+                        present_flag = true;
+                    }
+#pragma omp parallel for
+                    for (int64_t c = 0; c < n_out; ++c) {
+                        const int64_t gid = rm.global_cell_ids[c];
+                        const size_t map_base = static_cast<size_t>(c) * n_node;
+                        for (int comp = 0; comp < ncomp; ++comp) {
+                            double sum = 0.0;
+                            for (int n = 0; n < n_node; ++n) {
+                                const int32_t out_node = rm.cell2output_node[map_base + n];
+                                sum += static_cast<double>(
+                                    raw[static_cast<size_t>(out_node) * ncomp + comp]);
+                            }
+                            cell_array[static_cast<size_t>(gid) * ncomp + comp] =
+                                static_cast<float>(sum * inv_node);
+                        }
+                    }
+                };
+
+                auto accumulate_element_field = [&](const std::string& name, int ncomp,
+                                                    bool& present_flag,
+                                                    std::vector<float>& cell_array) {
                     if (!want(name) || !dataset_exists(rec_file.id(), name))
                         return;
                     auto raw = read_field_4d_float(rec_file.id(), name, n_out, n_node, ncomp);
@@ -294,13 +363,18 @@ int main(int argc, char** argv) {
                     }
                 };
 
-                accumulate_field("displacement", 3, has_disp, cell_disp);
-                accumulate_field("velocity", 3, has_vel, cell_vel);
-                accumulate_field("acceleration", 3, has_acc, cell_acc);
-                accumulate_field("strain", 6, has_strain, cell_strain);
+                accumulate_nodal_field("displacement", 3, has_disp, cell_disp);
+                accumulate_nodal_field("velocity", 3, has_vel, cell_vel);
+                accumulate_nodal_field("acceleration", 3, has_acc, cell_acc);
+                accumulate_element_field("strain", 6, has_strain, cell_strain);
+                accumulate_element_field("stress", 6, has_stress, cell_stress);
+                accumulate_element_field("rotation", 3, has_rot, cell_rot);
+                accumulate_element_field("divergence", 1, has_div, cell_div);
+                accumulate_element_field("pressure", 1, has_pres, cell_pres);
             }
 
-            if (!requested_fields.empty() && !has_disp && !has_vel && !has_acc && !has_strain) {
+            if (!requested_fields.empty() && !has_disp && !has_vel && !has_acc && !has_strain &&
+                !has_stress && !has_rot && !has_div && !has_pres) {
                 throw std::runtime_error("None of requested fields (" + fields_csv +
                                          ") found in step " + std::to_string(step));
             }
@@ -320,12 +394,26 @@ int main(int argc, char** argv) {
                 vtk.write_vector_field("velocity", cell_vel);
             if (has_acc)
                 vtk.write_vector_field("acceleration", cell_acc);
+            if (has_rot)
+                vtk.write_vector_field("rotation", cell_rot);
+            if (has_div)
+                vtk.write_scalar_field("divergence", cell_div);
+            if (has_pres)
+                vtk.write_scalar_field("pressure", cell_pres);
             if (has_strain) {
                 std::vector<float> comp_buf(n_cell);
                 for (int comp = 0; comp < 6; ++comp) {
                     for (int64_t ci = 0; ci < n_cell; ++ci)
                         comp_buf[ci] = cell_strain[static_cast<size_t>(ci) * 6 + comp];
                     vtk.write_scalar_field(std::string("strain_") + VOIGT_LABELS[comp], comp_buf);
+                }
+            }
+            if (has_stress) {
+                std::vector<float> comp_buf(n_cell);
+                for (int comp = 0; comp < 6; ++comp) {
+                    for (int64_t ci = 0; ci < n_cell; ++ci)
+                        comp_buf[ci] = cell_stress[static_cast<size_t>(ci) * 6 + comp];
+                    vtk.write_scalar_field(std::string("stress_") + VOIGT_LABELS[comp], comp_buf);
                 }
             }
         }

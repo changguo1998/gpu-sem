@@ -123,7 +123,16 @@ source_force_vector = [0.6, 0.3, 0.7]
 f0_for_pml_hz = 2.0
 wavefield_output = {
     "enabled": True,
-    "fields": ["displacement", "velocity", "acceleration", "strain"],
+    "fields": [
+        "displacement",
+        "velocity",
+        "acceleration",
+        "strain",
+        "stress",
+        "rotation",
+        "divergence",
+        "pressure",
+    ],
     "dt_s": 0.1,
     "precision": "float32",
     "include_pml": False,
@@ -242,26 +251,56 @@ def density_kg_m3(x, y, z): return 2600.0
             if n_out == 0:
                 continue
             gids = np.asarray(mf["output_cell_global_ids"])
+            cell2node = np.asarray(mf["output_cell2output_node"], dtype=np.int64)
         with h5py.File(tmp_path / "output" / f"record_{rank}_{last_step}.h5", "r") as rf:
-            disp = np.asarray(rf["displacement"][0], dtype=np.float32)
+            disp_nodal = np.asarray(rf["displacement"][0], dtype=np.float32)
+            disp_local = disp_nodal[cell2node]
             strain = np.asarray(rf["strain"][0], dtype=np.float32)
+            stress = np.asarray(rf["stress"][0], dtype=np.float32)
+            rotation = np.asarray(rf["rotation"][0], dtype=np.float32)
+            divergence = np.asarray(rf["divergence"][0, ..., 0], dtype=np.float32)
+            pressure = np.asarray(rf["pressure"][0, ..., 0], dtype=np.float32)
         for local_idx, gid in enumerate(gids):
             np.testing.assert_allclose(
                 wf_vtk["cell_data"]["displacement"][gid],
-                disp[local_idx].mean(axis=0),
+                disp_local[local_idx].astype(np.float64).mean(axis=0),
                 rtol=1e-5,
                 atol=1e-12,
             )
             np.testing.assert_allclose(
                 wf_vtk["cell_data"]["strain_xx"][gid],
-                strain[local_idx, :, 0].mean(),
+                strain[local_idx, :, 0].astype(np.float64).mean(),
                 rtol=1e-5,
                 atol=1e-12,
+            )
+            np.testing.assert_allclose(
+                wf_vtk["cell_data"]["stress_yy"][gid],
+                stress[local_idx, :, 1].astype(np.float64).mean(),
+                rtol=1e-5,
+                atol=1e-10,
+            )
+            np.testing.assert_allclose(
+                wf_vtk["cell_data"]["rotation"][gid],
+                rotation[local_idx].astype(np.float64).mean(axis=0),
+                rtol=1e-5,
+                atol=1e-12,
+            )
+            np.testing.assert_allclose(
+                wf_vtk["cell_data"]["divergence"][gid],
+                divergence[local_idx].astype(np.float64).mean(),
+                rtol=1e-5,
+                atol=1e-12,
+            )
+            np.testing.assert_allclose(
+                wf_vtk["cell_data"]["pressure"][gid],
+                pressure[local_idx].astype(np.float64).mean(),
+                rtol=1e-5,
+                atol=1e-10,
             )
         n_pts = n_out * 27
         np.testing.assert_allclose(
             detail_vtk["point_data"]["displacement"][offset : offset + n_pts],
-            disp.reshape(-1, 3),
+            disp_local.reshape(-1, 3),
             rtol=1e-6,
             atol=1e-12,
         )
@@ -270,5 +309,29 @@ def density_kg_m3(x, y, z): return 2600.0
             strain[..., 2].reshape(-1),
             rtol=1e-6,
             atol=1e-12,
+        )
+        np.testing.assert_allclose(
+            detail_vtk["point_data"]["stress_xz"][offset : offset + n_pts],
+            stress[..., 4].reshape(-1),
+            rtol=1e-6,
+            atol=1e-10,
+        )
+        np.testing.assert_allclose(
+            detail_vtk["point_data"]["rotation"][offset : offset + n_pts],
+            rotation.reshape(-1, 3),
+            rtol=1e-6,
+            atol=1e-12,
+        )
+        np.testing.assert_allclose(
+            detail_vtk["point_data"]["divergence"][offset : offset + n_pts],
+            divergence.reshape(-1),
+            rtol=1e-6,
+            atol=1e-12,
+        )
+        np.testing.assert_allclose(
+            detail_vtk["point_data"]["pressure"][offset : offset + n_pts],
+            pressure.reshape(-1),
+            rtol=1e-6,
+            atol=1e-10,
         )
         offset += n_pts

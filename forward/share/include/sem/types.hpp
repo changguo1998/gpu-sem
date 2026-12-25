@@ -14,8 +14,17 @@ struct OutputFieldMask {
     bool velocity = false;
     bool acceleration = false;
     bool strain = false;
+    bool stress = false;
+    bool rotation = false;
+    bool divergence = false;
+    bool pressure = false;
 
-    bool any() const noexcept { return displacement || velocity || acceleration || strain; }
+    bool any_nodal() const noexcept { return displacement || velocity || acceleration; }
+    bool any_element_local() const noexcept {
+        return strain || stress || rotation || divergence || pressure;
+    }
+    bool needs_constitutive() const noexcept { return stress || pressure; }
+    bool any() const noexcept { return any_nodal() || any_element_local(); }
 };
 
 struct WavefieldOutputSettings {
@@ -41,6 +50,7 @@ struct StationOutputSettings {
     std::vector<sem::Real> canonical_weights;    // [n_stations * n_node]
     std::vector<int32_t> strain_station_index;   // [n_strain_entries]
     std::vector<int64_t> strain_cell_ids;        // [n_strain_entries]
+    std::vector<sem::Real> strain_weights;       // [n_strain_entries * n_node]
     std::vector<sem::Real> strain_grad_weights;  // [n_strain_entries * n_node * 3]
     std::vector<double> strain_cell_centroids;   // [n_strain_entries * 3]
     std::vector<double> strain_vp_m_s;           // [n_strain_entries]

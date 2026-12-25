@@ -218,15 +218,29 @@ def _extract_traces(
     part_coords = []
     for rank_index in range(n_ranks):
         with h5py.File(work_dir / "partitions" / f"partition_{rank_index}.h5", "r") as part:
-            part_coords.append(
-                np.asarray(part["field/cell/coords"], dtype=np.float64).reshape(-1, 3)
-            )
-    all_coords = np.concatenate(part_coords, axis=0)
+            part_coords.append(np.asarray(part["field/cell/coords"], dtype=np.float64))
+
+    record_ranks = range(n_ranks) if use_mpi else range(1)
+    rank_node_coords = []
+    for rank_index in record_ranks:
+        with h5py.File(work_dir / "output" / f"wavefield_map_{rank_index}.h5", "r") as wmap:
+            output_cell_local = np.asarray(wmap["output_cell_local"], dtype=np.int64)
+            cell2output_node = np.asarray(wmap["output_cell2output_node"], dtype=np.int64).ravel()
+            n_output_node = int(wmap.attrs["n_output_node"])
+            p_start = int(wmap.attrs["source_partition_start"])
+            p_count = int(wmap.attrs["source_partition_count"])
+        merged_coords = np.concatenate(part_coords[p_start : p_start + p_count], axis=0)
+        selected_coords = merged_coords[output_cell_local].reshape(-1, 3)
+        node_coords = np.empty((n_output_node, 3), dtype=np.float64)
+        node_coords[cell2output_node] = selected_coords
+        rank_node_coords.append(node_coords)
+
+    all_coords = np.concatenate(rank_node_coords, axis=0)
     targets = source_xyz[None, :] + target_offsets_m
     distances, indices = cKDTree(all_coords).query(targets)
     assert float(np.max(distances)) < 1.0e-5, f"receiver mismatch: {distances}"
 
-    stops = np.cumsum([len(arr) for arr in part_coords]) if use_mpi else [len(all_coords)]
+    stops = np.cumsum([len(arr) for arr in rank_node_coords])
     displacement = np.full((expected_frames, len(indices), 3), np.nan, dtype=np.float64)
     start = 0
     for rank_index, stop in enumerate(stops):
@@ -235,13 +249,13 @@ def _extract_traces(
         start = stop
         if local.size == 0:
             continue
-        cell_ids, inverse = np.unique(local // 125, return_inverse=True)
+        unique_local, inverse = np.unique(local, return_inverse=True)
         for frame_index, step in enumerate(steps):
             rec_path = work_dir / "output" / f"record_{rank_index}_{step}.h5"
             with h5py.File(rec_path, "r") as record:
                 displacement[frame_index, mask] = np.asarray(
-                    record["displacement"][0, cell_ids, :, :], dtype=np.float64
-                )[inverse, local % 125]
+                    record["displacement"][0], dtype=np.float64
+                )[unique_local][inverse]
     assert np.all(np.isfinite(displacement))
     return {
         "source": source_xyz,

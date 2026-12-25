@@ -47,14 +47,21 @@ def run(axis, count):
     subprocess.run([root / "bin/sem_solver_elastic_cuda", "--output-dir", "output"], check=True)
 
     # Subtract the initial interface displacement from each travelling wave.
-    distance = x - args.length / 2
+    with h5py.File("output/wavefield_map_0.h5") as wavefield_map:
+        cell2output_node = np.asarray(
+            wavefield_map["output_cell2output_node"], dtype=np.int64
+        ).ravel()
+        n_output_node = int(wavefield_map.attrs["n_output_node"])
+    node_x = np.empty(n_output_node, dtype=np.float64)
+    node_x[cell2output_node] = x
+    distance = node_x - args.length / 2
     speed = args.vp if axis == "x" else args.vs
     wavenumber = 2 * np.pi * args.mode / args.length
     rows = []
     for step in range(stride, intervals + 1, stride):
         travel = step * args.dt * speed
         with h5py.File(f"output/record_0_{step}.h5") as file:
-            values = file["displacement"][0].reshape(-1, 3)[:, "xy".index(axis)]
+            values = file["displacement"][0, :, "xy".index(axis)]
         for sign in (-1, 1):
             mask = (sign * distance > 0) & (sign * distance < travel)
             if not mask.any():

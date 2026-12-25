@@ -68,6 +68,7 @@ struct StationLocationResult {
     std::vector<int32_t> strain_station_index;  // [n_strain_entries]
     std::vector<int64_t> strain_cell_ids;       // [n_strain_entries]
     std::vector<double> strain_xi;              // [n_strain_entries * 3]
+    std::vector<double> strain_weights;         // [n_strain_entries * n_node]
     std::vector<double> strain_grad_weights;    // [n_strain_entries * n_node * 3]
     std::vector<double> strain_cell_centroids;  // [n_strain_entries * 3]
     std::vector<double> strain_vp_m_s;          // [n_strain_entries]

@@ -208,7 +208,7 @@ TEST_CASE("Read config data round-trip", "[io]") {
     write_int_attr(wf, "stride", 10);
     write_string_attr(wf, "precision", "float32");
     write_int_attr(wf, "include_pml", 1);
-    write_string_attr(wf, "fields", "displacement,strain");
+    write_string_attr(wf, "fields", "displacement,strain,stress,rotation,divergence,pressure");
     H5Gclose(wf);
     H5Gclose(out);
     H5Fclose(file);
@@ -230,7 +230,12 @@ TEST_CASE("Read config data round-trip", "[io]") {
     REQUIRE(cfg.wavefield_output.include_pml);
     REQUIRE(cfg.wavefield_output.fields.displacement);
     REQUIRE_FALSE(cfg.wavefield_output.fields.velocity);
+    REQUIRE_FALSE(cfg.wavefield_output.fields.acceleration);
     REQUIRE(cfg.wavefield_output.fields.strain);
+    REQUIRE(cfg.wavefield_output.fields.stress);
+    REQUIRE(cfg.wavefield_output.fields.rotation);
+    REQUIRE(cfg.wavefield_output.fields.divergence);
+    REQUIRE(cfg.wavefield_output.fields.pressure);
 
     std::remove("test_config.h5");
 }

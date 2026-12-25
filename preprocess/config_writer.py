@@ -226,6 +226,7 @@ def _write_outputs(
         "strain_station_index",
         "strain_cell_ids",
         "strain_xi",
+        "strain_weights",
         "strain_grad_weights",
         "strain_cell_centroids",
         "strain_vp_m_s",

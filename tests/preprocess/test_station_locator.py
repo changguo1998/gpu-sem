@@ -48,8 +48,10 @@ def test_polynomial_interpolation_and_gradient_exactness() -> None:
     assert result["n_stations"] == 1
     assert result["n_strain_entries"] == 1
     weights = result["canonical_weights"][0]
+    strain_weights = result["strain_weights"][0]
     grad_w = result["strain_grad_weights"][0]
     assert np.sum(weights) == pytest.approx(1.0, abs=1e-13)
+    np.testing.assert_allclose(strain_weights, weights, atol=1e-14)
     np.testing.assert_allclose(np.sum(grad_w, axis=0), 0.0, atol=1e-14)
 
     # Evaluate f(x,y,z) = 1.2 + 0.3x - 0.5y + 0.7z + 1e-4 x^2 y - 2e-4 y z^2 (degree 3)

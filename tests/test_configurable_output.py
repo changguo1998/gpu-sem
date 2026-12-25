@@ -175,17 +175,36 @@ def test_station_matches_wavefield_at_gll_node_and_include_pml(tmp_path: Path) -
     # At N=2 on [0,4000] with 4 cells, node (2,2,2) corner is at (2000, 2000, 2000)
     st = """{
         "enabled": True,
-        "fields": ["displacement", "velocity", "acceleration", "strain"],
+        "fields": [
+            "displacement",
+            "velocity",
+            "acceleration",
+            "strain",
+            "stress",
+            "rotation",
+            "divergence",
+            "pressure",
+        ],
         "dt_s": 0.05,
         "precision": "float64",
         "stations": [{"name": "GLL", "x_m": 2000.0, "y_m": 2000.0, "z_m": 2000.0}],
     }"""
     counts = {}
+    node_counts = {}
     for inc in (False, True):
         case_dir = tmp_path / f"pml_{inc}"
         wf = f"""{{
             "enabled": True,
-            "fields": ["displacement", "velocity", "acceleration", "strain"],
+            "fields": [
+                "displacement",
+                "velocity",
+                "acceleration",
+                "strain",
+                "stress",
+                "rotation",
+                "divergence",
+                "pressure",
+            ],
             "dt_s": 0.05,
             "precision": "float64",
             "include_pml": {inc},
@@ -207,9 +226,14 @@ def test_station_matches_wavefield_at_gll_node_and_include_pml(tmp_path: Path) -
         _run_solver(case_dir, backend="mpi", n_ranks=1)
         with h5py.File(case_dir / "output" / "wavefield_map_0.h5", "r") as mf:
             counts[inc] = int(mf.attrs["n_output_cell"])
+            node_counts[inc] = int(mf.attrs["n_output_node"])
 
     assert counts[False] == 8
     assert counts[True] == 64
+    # True deduplication: 8 cells (2x2x2, N=2) have 5^3 = 125 unique nodes (< 8 * 27 = 216);
+    # 64 cells (4x4x4, N=2) have 9^3 = 729 unique nodes (< 64 * 27 = 1728).
+    assert node_counts[False] == 125
+    assert node_counts[True] == 729
 
     # Verify station sample matches wavefield record at exact cell/GLL node for canonical cell.
     case_dir = tmp_path / "pml_True"
@@ -222,18 +246,40 @@ def test_station_matches_wavefield_at_gll_node_and_include_pml(tmp_path: Path) -
     with h5py.File(case_dir / "output" / "wavefield_map_0.h5", "r") as mf:
         gids = np.asarray(mf["output_cell_global_ids"])
         wf_idx = int(np.flatnonzero(gids == canon_cell)[0])
+        cell2node = np.asarray(mf["output_cell2output_node"], dtype=np.int64)
+        out_node = int(cell2node[wf_idx, gll_node])
     with h5py.File(case_dir / "output" / "stations.h5", "r") as sf:
         step = int(sf["steps"][-1])
         with h5py.File(case_dir / "output" / f"record_0_{step}.h5", "r") as rf:
             for field in ("displacement", "velocity", "acceleration"):
+                assert rf[field].shape == (1, 729, 3)
                 np.testing.assert_allclose(
-                    sf[field][-1, 0], rf[field][0, wf_idx, gll_node], rtol=1e-5, atol=1e-12
+                    sf[field][-1, 0], rf[field][0, out_node], rtol=1e-5, atol=1e-12
                 )
+            for field, ncomp in (
+                ("strain", 6),
+                ("stress", 6),
+                ("rotation", 3),
+                ("divergence", 1),
+                ("pressure", 1),
+            ):
+                assert rf[field].shape == (1, 64, 27, ncomp)
+                np.testing.assert_allclose(
+                    sf[field][-1, strain_entry],
+                    rf[field][0, wf_idx, gll_node],
+                    rtol=1e-4,
+                    atol=1e-10,
+                )
+            # Physical identities on element-local snapshot fields
+            strain_arr = np.asarray(rf["strain"][0], dtype=np.float64)
+            stress_arr = np.asarray(rf["stress"][0], dtype=np.float64)
+            div_arr = np.asarray(rf["divergence"][0, ..., 0], dtype=np.float64)
+            pres_arr = np.asarray(rf["pressure"][0, ..., 0], dtype=np.float64)
             np.testing.assert_allclose(
-                sf["strain"][-1, strain_entry],
-                rf["strain"][0, wf_idx, gll_node],
-                rtol=1e-4,
-                atol=1e-10,
+                div_arr, np.sum(strain_arr[..., :3], axis=-1), rtol=1e-5, atol=1e-12
+            )
+            np.testing.assert_allclose(
+                pres_arr, -np.sum(stress_arr[..., :3], axis=-1) / 3.0, rtol=1e-5, atol=1e-10
             )
 
 
@@ -242,7 +288,16 @@ def test_interface_station_strain_jump_and_cpu_cuda_consistency(tmp_path: Path) 
     wf = '{"enabled": False}'
     st = """{
         "enabled": True,
-        "fields": ["displacement", "velocity", "acceleration", "strain"],
+        "fields": [
+            "displacement",
+            "velocity",
+            "acceleration",
+            "strain",
+            "stress",
+            "rotation",
+            "divergence",
+            "pressure",
+        ],
         "dt_s": 0.05,
         "precision": "float64",
         "stations": [{"name": "IFACE", "x_m": 2250.0, "y_m": 2250.0, "z_m": 2000.0}],
@@ -268,8 +323,19 @@ def test_interface_station_strain_jump_and_cpu_cuda_consistency(tmp_path: Path) 
         e_zz_norm = float(np.linalg.norm(strain[:, :, 2]))
         assert e_zz_norm > 0.0
         assert e_zz_diff / e_zz_norm > 0.05, "Expected distinct normal strain across interface"
-        cpu_disp = np.asarray(sf["displacement"], dtype=np.float64)
-        cpu_strain = strain
+        cpu_fields = {
+            name: np.asarray(sf[name], dtype=np.float64)
+            for name in (
+                "displacement",
+                "velocity",
+                "acceleration",
+                "strain",
+                "stress",
+                "rotation",
+                "divergence",
+                "pressure",
+            )
+        }
 
     bin_dir = _resolve_bin_dir()
     if (bin_dir / "sem_solver_elastic_cuda").is_file() and _cuda_gpu_available():
@@ -277,9 +343,89 @@ def test_interface_station_strain_jump_and_cpu_cuda_consistency(tmp_path: Path) 
         _run_preprocess(cuda_dir, cfg_text, 4, 4, 4, (4000.0, 4000.0, 4000.0))
         _run_solver(cuda_dir, backend="cuda", n_ranks=1)
         with h5py.File(cuda_dir / "output" / "stations.h5", "r") as sf:
-            cuda_disp = np.asarray(sf["displacement"], dtype=np.float64)
-            cuda_strain = np.asarray(sf["strain"], dtype=np.float64)
-        rel_disp = float(np.linalg.norm(cuda_disp - cpu_disp) / np.linalg.norm(cpu_disp))
-        rel_strain = float(np.linalg.norm(cuda_strain - cpu_strain) / np.linalg.norm(cpu_strain))
-        assert rel_disp < 1.0e-4, f"CPU vs CUDA disp rel_l2={rel_disp:.3e}"
-        assert rel_strain < 1.0e-4, f"CPU vs CUDA strain rel_l2={rel_strain:.3e}"
+            for name, cpu_val in cpu_fields.items():
+                cuda_val = np.asarray(sf[name], dtype=np.float64)
+                rel = float(np.linalg.norm(cuda_val - cpu_val) / np.linalg.norm(cpu_val))
+                assert rel < 1.0e-4, f"CPU vs CUDA {name} rel_l2={rel:.3e}"
+
+
+def test_viscoelastic_sls_stress_and_pressure_cpu_vs_cuda(tmp_path: Path) -> None:
+    """Viscoelastic stress/pressure subtract SLS memory stress and match CPU-MPI vs CUDA."""
+    bin_dir = _resolve_bin_dir()
+    visco_mpi = bin_dir / "sem_solver_viscoelastic_mpi"
+    visco_cuda = bin_dir / "sem_solver_viscoelastic_cuda"
+    if not visco_mpi.is_file() or shutil.which("mpirun") is None:
+        pytest.skip("viscoelastic MPI solver unavailable")
+
+    cfg_text = (
+        _make_config(
+            force_vector=[0.4, 0.5, 0.8],
+            wavefield_output="""{
+                "enabled": True,
+                "fields": ["displacement", "strain", "stress", "rotation", "divergence", "pressure"],
+                "dt_s": 0.05,
+                "precision": "float64",
+                "include_pml": True,
+            }""",
+            station_output="""{
+                "enabled": True,
+                "fields": ["displacement", "strain", "stress", "rotation", "divergence", "pressure"],
+                "dt_s": 0.05,
+                "precision": "float64",
+                "stations": [{"name": "VIS", "x_m": 2250.0, "y_m": 2250.0, "z_m": 2250.0}],
+            }""",
+            n_ranks=2,
+        )
+        + "\nq_mu = 20.0\nq_kappa = 25.0\nn_sls = 3\n"
+    )
+    cpu_dir = tmp_path / "visco_cpu"
+    _run_preprocess(cpu_dir, cfg_text, 4, 4, 4, (4000.0, 4000.0, 4000.0))
+    subprocess.run(
+        [shutil.which("mpirun"), "-n", "2", str(visco_mpi), "--output-dir", "output"],
+        cwd=cpu_dir,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    with h5py.File(cpu_dir / "model.h5", "r") as mf:
+        lam = float(mf["field/cell/lambda"][0, 0, 0, 0])
+        mu = float(mf["field/cell/mu"][0, 0, 0, 0])
+    with h5py.File(cpu_dir / "output" / "stations.h5", "r") as sf:
+        cpu_strain = np.asarray(sf["strain"], dtype=np.float64)
+        cpu_stress = np.asarray(sf["stress"], dtype=np.float64)
+        cpu_pressure = np.asarray(sf["pressure"], dtype=np.float64)
+        cpu_div = np.asarray(sf["divergence"], dtype=np.float64)
+        cpu_rot = np.asarray(sf["rotation"], dtype=np.float64)
+        assert np.any(cpu_rot != 0.0)
+        trial_stress = np.empty_like(cpu_strain)
+        for comp in range(3):
+            trial_stress[..., comp] = lam * cpu_div[..., 0] + 2.0 * mu * cpu_strain[..., comp]
+        trial_stress[..., 3:] = 2.0 * mu * cpu_strain[..., 3:]
+        sls_diff = float(np.linalg.norm(cpu_stress - trial_stress) / np.linalg.norm(trial_stress))
+        assert sls_diff > 1.0e-3, f"Expected SLS memory stress contribution, got {sls_diff:.3e}"
+        np.testing.assert_allclose(
+            cpu_pressure[..., 0], -np.sum(cpu_stress[..., :3], axis=-1) / 3.0, rtol=1e-5, atol=1e-8
+        )
+
+    if visco_cuda.is_file() and _cuda_gpu_available():
+        cuda_dir = tmp_path / "visco_cuda"
+        _run_preprocess(cuda_dir, cfg_text, 4, 4, 4, (4000.0, 4000.0, 4000.0))
+        subprocess.run(
+            [str(visco_cuda), "--output-dir", "output"],
+            cwd=cuda_dir,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        with h5py.File(cuda_dir / "output" / "stations.h5", "r") as sf:
+            for name, cpu_val in (
+                ("strain", cpu_strain),
+                ("stress", cpu_stress),
+                ("rotation", cpu_rot),
+                ("divergence", cpu_div),
+                ("pressure", cpu_pressure),
+            ):
+                cuda_val = np.asarray(sf[name], dtype=np.float64)
+                rel = float(np.linalg.norm(cuda_val - cpu_val) / np.linalg.norm(cpu_val))
+                assert rel < 1.0e-4, f"Visco CPU vs CUDA {name} rel_l2={rel:.3e}"

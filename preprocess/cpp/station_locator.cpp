@@ -310,6 +310,7 @@ StationLocationResult locate_stations(const std::vector<StationSpec>& stations,
                     for (int k = 0; k < ngll; ++k) {
                         const int local_node = (i * ngll + j) * ngll + k;
                         const double weight = lx[i] * ly[j] * lz[k];
+                        result.strain_weights.push_back(weight);
                         const Vec3 dphi_ref(dlx[i] * ly[j] * lz[k], lx[i] * dly[j] * lz[k],
                                             lx[i] * ly[j] * dlz[k]);
                         const Vec3 dphi_dx = inv_jac.transpose() * dphi_ref;

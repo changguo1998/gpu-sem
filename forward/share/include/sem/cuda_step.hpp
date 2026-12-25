@@ -92,11 +92,16 @@ struct CudaDeviceState {
     int32_t* d_station_cont_cells = nullptr;
     sem::Real* d_station_cont_weights = nullptr;
     int32_t* d_station_strain_cells = nullptr;
+    sem::Real* d_station_strain_weights = nullptr;
     sem::Real* d_station_strain_grad_weights = nullptr;
     sem::Real* d_station_disp_out = nullptr;
     sem::Real* d_station_vel_out = nullptr;
     sem::Real* d_station_acc_out = nullptr;
     sem::Real* d_station_strain_out = nullptr;
+    sem::Real* d_station_stress_out = nullptr;
+    sem::Real* d_station_rotation_out = nullptr;
+    sem::Real* d_station_divergence_out = nullptr;
+    sem::Real* d_station_pressure_out = nullptr;
 
     bool allocated = false;
 };
@@ -167,10 +172,7 @@ void cuda_upload_station_data(CudaDeviceState& state, const StationRecorder& rec
 
 /// Sample enabled station fields natively on GPU and copy only tiny station arrays D2H.
 void cuda_sample_stations(const CudaDeviceState& state, const OutputFieldMask& fields,
-                          std::vector<sem::Real>& h_displacement,
-                          std::vector<sem::Real>& h_velocity,
-                          std::vector<sem::Real>& h_acceleration,
-                          std::vector<sem::Real>& h_strain);
+                          StationSampleBatch& batch);
 
 /// Upload state vectors from host when resuming a run.
 void cuda_copy_state_from_host(CudaDeviceState& state,
@@ -198,6 +200,8 @@ void cuda_free_cpml_data(CudaDeviceState& state);
 void cuda_upload_sls_data(CudaDeviceState& state, const struct RankData& part, int n_node);
 /// Download SLS runtime state before writing a restart file.
 void cuda_copy_sls_to_host(const CudaDeviceState& state, struct RankData& part);
+/// Download only SLS memory stresses (e.g. for viscoelastic stress/pressure snapshots).
+void cuda_copy_sls_memory_to_host(const CudaDeviceState& state, struct RankData& part);
 /// Free SLS device buffers.
 void cuda_free_sls_data(CudaDeviceState& state);
 

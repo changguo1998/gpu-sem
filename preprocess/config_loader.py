@@ -9,7 +9,16 @@ from types import ModuleType
 
 import numpy as np
 
-VALID_OUTPUT_FIELDS = ("displacement", "velocity", "acceleration", "strain")
+VALID_OUTPUT_FIELDS = (
+    "displacement",
+    "velocity",
+    "acceleration",
+    "strain",
+    "stress",
+    "rotation",
+    "divergence",
+    "pressure",
+)
 _WAVEFIELD_OUTPUT_KEYS = {"enabled", "fields", "dt_s", "precision", "include_pml"}
 _STATION_OUTPUT_KEYS = {"enabled", "fields", "dt_s", "precision", "stations"}
 _STATION_ITEM_KEYS = {"name", "x_m", "y_m", "z_m", "allow_pml"}

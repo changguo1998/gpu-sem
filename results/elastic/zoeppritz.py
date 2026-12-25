@@ -828,22 +828,15 @@ def run_case_mesh(
             text=True,
         )
 
-        # Map element-local snapshot back to unique global nodes (averaging duplicated interface).
-        with h5py.File(work_dir / "partitions" / "partition_0.h5", "r") as part_file:
-            node_ids = np.asarray(
-                part_file["field/cell/local_cell2rank_node"], dtype=np.int32
-            ).ravel()
+        # Read deduplicated rank-level nodal displacement directly via wavefield_map_0.h5.
+        with h5py.File(work_dir / "output" / "wavefield_map_0.h5", "r") as map_file:
+            output_node_rank = np.asarray(map_file["output_node_rank"], dtype=np.int32)
         record_path = work_dir / "output" / f"record_0_{final_step}.h5"
         with h5py.File(record_path, "r") as record_file:
-            local_disp = np.asarray(record_file["displacement"][0], dtype=np.float64).reshape(
-                -1, 3
-            )
+            nodal_disp = np.asarray(record_file["displacement"][0], dtype=np.float64)
 
         sem_displacement = np.zeros((n_unique_nodes, 3), dtype=np.float64)
-        counts = np.zeros(n_unique_nodes, dtype=np.float64)
-        np.add.at(sem_displacement, node_ids, local_disp)
-        np.add.at(counts, node_ids, 1.0)
-        sem_displacement /= counts[:, None]
+        sem_displacement[output_node_rank] = nodal_disp
 
     assert np.all(np.isfinite(sem_displacement))
 

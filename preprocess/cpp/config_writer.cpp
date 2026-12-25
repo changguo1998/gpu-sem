@@ -248,6 +248,8 @@ void write_config_h5(const char* config_path, const Config& cfg, double solver_d
                           H5T_NATIVE_INT64, {n_str});
             write_dataset(st_grp, "strain_xi", station_result->strain_xi, H5T_NATIVE_DOUBLE,
                           {n_str, 3});
+            write_dataset(st_grp, "strain_weights", station_result->strain_weights,
+                          H5T_NATIVE_DOUBLE, {n_str, n_node});
             write_dataset(st_grp, "strain_grad_weights", station_result->strain_grad_weights,
                           H5T_NATIVE_DOUBLE, {n_str, n_node, 3});
             write_dataset(st_grp, "strain_cell_centroids", station_result->strain_cell_centroids,

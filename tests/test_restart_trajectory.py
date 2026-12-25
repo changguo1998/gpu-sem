@@ -83,7 +83,16 @@ f0_for_pml_hz = 2.0
 
 wavefield_output = {{
     "enabled": True,
-    "fields": ["displacement", "velocity", "acceleration", "strain"],
+    "fields": [
+        "displacement",
+        "velocity",
+        "acceleration",
+        "strain",
+        "stress",
+        "rotation",
+        "divergence",
+        "pressure",
+    ],
     "dt_s": {output_dt_s:.12f},
     "precision": "float64",
     "include_pml": True,
@@ -91,7 +100,16 @@ wavefield_output = {{
 
 station_output = {{
     "enabled": True,
-    "fields": ["displacement", "velocity", "acceleration", "strain"],
+    "fields": [
+        "displacement",
+        "velocity",
+        "acceleration",
+        "strain",
+        "stress",
+        "rotation",
+        "divergence",
+        "pressure",
+    ],
     "dt_s": {output_dt_s:.12f},
     "precision": "float64",
     "stations": [
@@ -282,7 +300,16 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
             del shard_file["time_s"]
             shard_file.create_dataset("steps", data=new_steps, compression=None)
             shard_file.create_dataset("time_s", data=new_times, compression=None)
-            for field_name in ("displacement", "velocity", "acceleration", "strain"):
+            for field_name in (
+                "displacement",
+                "velocity",
+                "acceleration",
+                "strain",
+                "stress",
+                "rotation",
+                "divergence",
+                "pressure",
+            ):
                 if field_name not in shard_file:
                     continue
                 old_arr = np.asarray(shard_file[field_name], dtype=np.float64)
@@ -350,7 +377,16 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
         h5py.File(resumed_dir / "output" / "stations.h5", "r") as res_sta,
     ):
         np.testing.assert_array_equal(res_sta["steps"][:], cont_sta["steps"][:])
-        for field_name in ("displacement", "velocity", "acceleration", "strain"):
+        for field_name in (
+            "displacement",
+            "velocity",
+            "acceleration",
+            "strain",
+            "stress",
+            "rotation",
+            "divergence",
+            "pressure",
+        ):
             cont_val = np.asarray(cont_sta[field_name], dtype=np.float64)
             res_val = np.asarray(res_sta[field_name], dtype=np.float64)
             assert res_val.shape == cont_val.shape
