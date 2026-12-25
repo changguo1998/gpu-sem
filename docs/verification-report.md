@@ -11,6 +11,19 @@ No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; e
 - **Toolchain** (`source scripts/env.sh`): `openmpi@5.0.10`, `cuda@13.2.1`, `hdf5@1.14.6`, `eigen@3.4.0`, `metis@5.1.0`, `llvm@22.1.5`
 - **Build tested**: FP32 Release/Debug CUDA+MPI (default, restored after verification), FP64 Release/Debug CUDA+MPI, C++/CUDA Catch2 (`ctest`), and Python pytest suite (`.venv/bin/pytest`)
 
+## Scientific Correctness Criteria Summary
+
+| # | Scientific / Numerical Criterion | Verified Benchmarks | Key Quantitative Evidence |
+| --- | --- | --- | --- |
+| 1 | 3D elastodynamics & constitutive laws | `oblique-deformed`, `fullspace-cubic`, `fullspace-expanded`, `finite-q-coupled`, `cpml-nonuniform` | Mode-purity invariants `1.11e-4–1.96e-4`; Stokes `corr >= 0.9998`, `scale=1.001`; `pressure == -tr(stress)/3` error `3.43e-8–3.51e-8` (FP32) / `0–4.52e-16` (FP64) |
+| 2 | High-order SEM spatial discretization & curvilinear geometry | `oblique-deformed`, `results/refinement/periodic.sh`, `meshsize` | Non-diagonal `dxi_dx` all 8 fields `5.57e-6–3.34e-4`, monotonic `N=2→3→4` `p`-convergence (`7.44e-3→7.58e-6`); FP64 `h`-convergence to `5.04e-7` (P) / `7.10e-6` (S), order `4.1–8.6`, exact 1D modal match `<= 3.65e-12`; `meshsize` `18³–28³` `fitted L2` `0.0041→0.0023` |
+| 3 | Explicit Newmark time integration & conservation | `results/periodic/suite.sh` | `48³` exact 2nd-order temporal convergence `1.98–2.00`, 4× phase-lag drop per `dt` halving; 15 s `\|energy drift\| <= 9.32e-13` (`24³–48³`), parasitic `leakage <= 2.61e-15` |
+| 4 | Free-surface BC & surface waves | `free-surface-rayleigh`, `halfspace`, `halfspace-50x50x25` | Zero traction (`z=0`) `2.17e-4` (FP32) / `1.28e-4` (FP64), phase speed err `3.47e-6`, retrograde `1.12e-2 rad`, depth reversal `-0.2024`; 3D Lamb `500 m–14 km` `corr=0.99938–1.0000` |
+| 5 | Welded interfaces & layered propagation | `results/elastic/`, `visco-interface`, `layer`, `layer-shallow-source`, `layer-surface-source-cpp` | Normal `R=-0.2 / T=+0.8` err `<= 6.7e-6`; oblique P/SV/SH & supercritical evanescent `L2=0.080%–0.176%`; viscoelastic complex Zoeppritz err `<= 5.12e-4`, normal traction `0.29%–1.61%`, element-local strain jump preserved; layered vs PyFK 0–2 s `corr=0.99989–0.99999`, `fitted L2=0.52%–1.54%` |
+| 6 | Three-mechanism SLS attenuation & causal dispersion | `finite-q-s`, `finite-q-p`, `finite-q-coupled`, `results/sls/convergence.py` | Independent/coupled `Q_mu`/`Q_kappa` spectral checks pass (`kappa*(f0)/kappa_U` `0.06% / 0.0005 rad`); vs patched SeisCL 3D `0.44%–0.85%` at `dt=8.33 ms`, `corr >= 0.99996` |
+| 7 | C-PML absorbing boundaries & long-time stability | `cpml-nonuniform`, `grazing` vs `expanded`, `results/sls/convergence.py` (`pml_scan`) | Asymmetric stretched 6-face widths, 20 s `late/peak <= 1.49e-4`, decaying tail RMS; grazing `refl_ratio=0.10%–1.68%` (`GLOBAL=0.17%`); monotonic `pml5/7` vs `pml10` reflection drop `0.015%–0.238%` |
+| 8 | Backend, parallel, precision & restart invariance | `periodic --smoke`, CPU-MPI cross-checks, FP32 vs FP64, `tests/test_restart_trajectory.py` | CUDA vs 1/2/3/4/8/16-rank CPU MPI: FP64 `<= 2.51e-18`, FP32 4–6 digits; FP32 vs FP64 roundoff floor quantified; small-grid `--resume` trajectory invariance with C-PML, SLS, and stations |
+
 ## Acceptance Thresholds
 
 | Suite / Case | Acceptance Criteria |
@@ -293,7 +306,7 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 ## Automated Test Suite & Pipeline Checks
 
 - `source scripts/env.sh && ctest --test-dir build-debug --output-on-failure`: **49/49 passed, 0 failed** (1.40 s, 12 Catch2 targets including `test_element_cuda` and 2-rank MPI `test_exchange`)
-- `source scripts/env.sh && .venv/bin/pytest tests -q`: **264 passed, 2 skipped** (default, 16.01 s)
+- `source scripts/env.sh && .venv/bin/pytest tests -q`: **268 passed, 2 skipped** (default, 16.94 s; the 2 skipped tests are `test_cpp_preprocess_smoke.py`, verified separately below)
 - `source scripts/env.sh && SEM_RUN_CPP_PREPROCESS_SMOKE=1 .venv/bin/pytest tests/preprocess/test_cpp_preprocess_smoke.py -v`: **2/2 passed** (7.65 s, `bottom_width = 1000.0 / 1250.0`)
 - `bash scripts/run_all_examples.sh`: **3/3 PASSED** (`halfspace`, `layer`, `fullspace-cubic`, `0 failed, 0 skipped`, `2m04s`)
 - `.venv/bin/python examples/canonical/layer/plot_compare.py --input examples/canonical/layer/layer_comparison.npz --backend gnuplot --no-show`: generated all 6 `pngcairo` comparison PNGs (`96–111 KiB` each) on real PyFK output (PASS)
@@ -303,6 +316,16 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
   - Complex SLS `moduli` (`Q_s/Q_k = 20/1e9, 1e9/10, 20/10, 1e9/1e9`): max rel err `4.49e-16` (`2.76e-17` elastic limit)
   - SeisCL 3D `displacement` (`x/y/z`): `1.76e-15 / 1.73e-15 / 1.80e-15`; `Stokes` velocity: ratio `1.0000000000000000–1.0000000000000002`, rel L2 `2.31e-14–2.32e-14`
   - Layered PyFK elastic limit (`Q = 1e9` vs exact `tau_epsilon == tau_sigma`): `layer = 2.01e-9`, `halfspace = 7.26e-10` (`rtol=1e-8, atol=1e-8 * peak`)
+
+## Deferred Long-Running Benchmarks (Not Executed)
+
+Environment-ready cases intentionally left unexecuted due to runtime, scratch-disk cost, or missing external archives:
+
+- `examples/studies/fullspace-40cube/forward.sh` (`40³` forward solve; reference time-convergence script `check_reference_convergence.py` already verified)
+- `examples/verification/loh1/forward.sh` and `examples/verification/loh3/forward.sh` (`50×50×30` point-force runs; `--check` only, standard moment-tensor source not yet supported)
+- `examples/studies/halfspace-50x50x25/run_depth_sweep.py` and post-processing (`check_reference_convergence.py`, `compare_sem_depths.py`, `summarize_reference_convergence.py`; default single-depth `run.sh` already verified)
+- `examples/studies/layered-50x50x25/run_depth_sweep.py` and `compare_depths.py` (7-depth `50×50×25` sweep requiring `>= 360 GiB` free scratch space)
+- `results/sls/convergence.py surface_wide` (requires external archived PyFK `.npz` files supplied via `--archive-dir`)
 
 ## Validation Boundaries & Known Limitations
 
