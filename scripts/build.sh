@@ -9,7 +9,9 @@
 #   scripts/build.sh                           # build all, auto-detect backend
 #   scripts/build.sh --backend cpu             # CPU only
 #   scripts/build.sh --backend cuda            # CPU + CUDA
-#   scripts/build.sh --debug                   # diagnostic build + tests
+#   scripts/build.sh --debug                   # diagnostic FP32 build + tests (build-debug/, bin-debug/)
+#   scripts/build.sh --double                  # FP64 Release build (build-fp64/, bin-fp64/)
+#   scripts/build.sh --debug --double          # FP64 Debug build + tests (build-debug-fp64/, bin-debug-fp64/)
 #   scripts/build.sh --clean                   # clean selected build
 #   scripts/build.sh --target sem_solver_elastic_mpi  # single target
 #
@@ -17,7 +19,8 @@
 #   --backend cpu|cuda    Device backend (default: auto-detect)
 #   --target TARGET       Build a specific target
 #   --debug               Compile diagnostic code and tests
-#   --double              Use FP64 for forward solvers (default: FP32)
+#   --double | --fp64     Use FP64 for forward solvers (build-fp64/, bin-fp64/)
+#   --fp32                Use FP32 for forward solvers (default: build/, bin/)
 #   --clean               Remove selected build directory and rebuild
 #   -j N                  Parallel jobs (default: nproc)
 #   -h, --help            Show this help
@@ -47,25 +50,34 @@ NC='\033[0m'
 usage() {
 	local code="${1:-0}"
 	cat <<EOF
-Usage: $0 [--backend BACKEND] [--target TARGET] [--debug] [--tests] [--double] [--clean] [-j N]
+Usage: $0 [--backend BACKEND] [--target TARGET] [--debug] [--tests] [--double|--fp64|--fp32] [--clean] [-j N]
 
 Options:
   --backend cpu|cuda    Device backend (default: auto-detect)
   --target TARGET       Build a specific target (e.g. sem_solver_elastic_mpi)
-  --debug               Compile diagnostic code and tests (uses build-debug/)
+  --debug               Compile diagnostic code and tests (adds -debug suffix)
   --tests               Build C++/CUDA unit tests (enabled automatically by --debug)
-  --double              Use FP64 for forward solvers (default: FP32)
+  --double, --fp64      Use FP64 for forward solvers (adds -fp64 suffix)
+  --fp32                Use FP32 for forward solvers (default)
   --clean               Remove selected build directory and rebuild
   -j N                  Parallel jobs (default: \$(nproc))
   -h, --help            Show this help
 
+Output directories:
+  Release FP32 (default):  build/            -> bin/
+  Debug   FP32 (--debug):  build-debug/      -> bin-debug/
+  Release FP64 (--fp64):   build-fp64/       -> bin-fp64/
+  Debug   FP64:            build-debug-fp64/ -> bin-debug-fp64/
+
 Examples:
-  $0                                     # build all, auto-backend
-  $0 --backend cpu                       # CPU only
-  $0 --backend cuda                      # CPU + CUDA
-  $0 --debug                              # diagnostic build + tests
+  $0                                     # build all, auto-backend (FP32 Release)
+  $0 --backend cpu                       # CPU only (FP32 Release)
+  $0 --backend cuda                      # CPU + CUDA (FP32 Release)
+  $0 --debug                             # diagnostic FP32 build + tests
+  $0 --fp64                              # FP64 Release build (build-fp64/, bin-fp64/)
+  $0 --debug --fp64                      # FP64 Debug build + tests (build-debug-fp64/, bin-debug-fp64/)
   $0 --clean                             # clean rebuild
-  $0 --target sem_solver_elastic_mpi      # single target
+  $0 --target sem_solver_elastic_mpi     # single target
 EOF
 	exit "$code"
 }
@@ -74,7 +86,11 @@ EOF
 
 configure() {
 	local backend="${1:-CPU}"
-	echo -e "${YELLOW}Configuring CMake (SEM_DEVICE_BACKEND=${backend})...${NC}"
+	local precision_label="FP32"
+	if [ "$DOUBLE_PRECISION" = "ON" ]; then
+		precision_label="FP64"
+	fi
+	echo -e "${YELLOW}Configuring CMake (SEM_DEVICE_BACKEND=${backend}, precision=${precision_label}, build=${BUILD_DIR}, bin=${BIN_DIR})...${NC}"
 
 	# Resolve Spack package prefixes for cmake (spack load sets env
 	# but cmake find_package needs explicit hints).
@@ -91,7 +107,27 @@ configure() {
 		[ -n "$metis_root" ] && spack_prefixes="${metis_root};${spack_prefixes}"
 	fi
 
-	local cmake_args=(-B "$BUILD_DIR" -DSEM_DEVICE_BACKEND="$backend" -DDEBUG="$DEBUG_MODE" -DBUILD_TESTING="$TESTS_MODE" -DSEM_ENABLE_DIAGNOSTICS="$DEBUG_MODE" -DSEM_DOUBLE_PRECISION="$DOUBLE_PRECISION")
+	# Reuse an existing sibling Catch2 source tree to keep independent offline debug builds fast.
+	local catch2_src="${BUILD_DIR}/_deps/catch2-src"
+	local catch2_subbuild="${BUILD_DIR}/_deps/catch2-subbuild"
+	if [ "$TESTS_MODE" = "ON" ] && [ ! -d "$catch2_src" ]; then
+		local sibling_src
+		for sibling_src in \
+			"${PROJECT_ROOT}/build-debug/_deps/catch2-src" \
+			"${PROJECT_ROOT}/build-debug-fp64/_deps/catch2-src"; do
+			if [ -d "$sibling_src" ]; then
+				mkdir -p "${BUILD_DIR}/_deps"
+				cp -a "$sibling_src" "$catch2_src"
+				echo -e "${YELLOW}Seeded Catch2 sources from ${sibling_src}${NC}"
+				break
+			fi
+		done
+	fi
+
+	local cmake_args=(-B "$BUILD_DIR" -DSEM_DEVICE_BACKEND="$backend" -DDEBUG="$DEBUG_MODE" -DBUILD_TESTING="$TESTS_MODE" -DSEM_ENABLE_DIAGNOSTICS="$DEBUG_MODE" -DSEM_DOUBLE_PRECISION="$DOUBLE_PRECISION" -DSEM_RUNTIME_OUTPUT_DIRECTORY="$BIN_DIR")
+	if [ -d "$catch2_src" ] && [ ! -d "$catch2_subbuild" ]; then
+		cmake_args+=(-DFETCHCONTENT_SOURCE_DIR_CATCH2="$catch2_src")
+	fi
 	if [ -n "$spack_prefixes" ]; then
 		cmake_args+=(-DCMAKE_PREFIX_PATH="$spack_prefixes")
 	fi
@@ -122,8 +158,12 @@ while [ $# -gt 0 ]; do
 		TARGET="$2"
 		shift 2
 		;;
-	--double)
+	--double | --fp64)
 		DOUBLE_PRECISION=ON
+		shift
+		;;
+	--fp32)
+		DOUBLE_PRECISION=OFF
 		shift
 		;;
 	--debug)
@@ -156,12 +196,19 @@ while [ $# -gt 0 ]; do
 done
 
 JOBS="${JOBS:-$(nproc)}"
+DIR_SUFFIX=""
 if [ "$DEBUG_MODE" = "ON" ]; then
-	BUILD_DIR="${PROJECT_ROOT}/build-debug"
-	BIN_DIR="${PROJECT_ROOT}/bin-debug"
-else
-	BUILD_DIR="${PROJECT_ROOT}/build"
-	BIN_DIR="${PROJECT_ROOT}/bin"
+	DIR_SUFFIX="${DIR_SUFFIX}-debug"
+fi
+if [ "$DOUBLE_PRECISION" = "ON" ]; then
+	DIR_SUFFIX="${DIR_SUFFIX}-fp64"
+fi
+BUILD_DIR="${PROJECT_ROOT}/build${DIR_SUFFIX}"
+BIN_DIR="${PROJECT_ROOT}/bin${DIR_SUFFIX}"
+
+PRECISION_LABEL="FP32"
+if [ "$DOUBLE_PRECISION" = "ON" ]; then
+	PRECISION_LABEL="FP64"
 fi
 
 if $CLEAN; then
@@ -190,11 +237,13 @@ else
 	echo -e "${YELLOW}Building all targets...${NC}"
 	cmake --build "$BUILD_DIR" -j "$JOBS"
 	echo ""
-	echo -e "${GREEN}=== Build complete ===${NC}"
+	echo -e "${GREEN}=== Build complete (${PRECISION_LABEL}) ===${NC}"
+	echo "  Build dir: ${BUILD_DIR}"
+	echo "  Bin dir:   ${BIN_DIR}"
 	echo ""
 
 	if [ -d "${BIN_DIR}" ]; then
-		echo "Built executables:"
+		echo "Built executables in ${BIN_DIR}:"
 		ls -1 "${BIN_DIR}/" 2>/dev/null | while read -r f; do
 			printf "  %s\n" "$f"
 		done

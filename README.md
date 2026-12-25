@@ -29,8 +29,11 @@ bash scripts/build.sh
 # Diagnostic build with verbose logging, profiling hooks, and C++/CUDA unit tests
 bash scripts/build.sh --debug
 
-# Double-precision forward solver (FP64)
-bash scripts/build.sh --debug --double
+# Double-precision forward solver (FP64 Release -> build-fp64/, bin-fp64/)
+bash scripts/build.sh --fp64
+
+# Double-precision debug build + tests (build-debug-fp64/, bin-debug-fp64/)
+bash scripts/build.sh --debug --fp64
 
 # CPU-only build (disables CUDA even when CUDAToolkit is installed)
 bash scripts/build.sh --backend cpu
@@ -43,14 +46,16 @@ Note on `UV_DEFAULT_INDEX`: if your shell or user uv config overrides the PyPI m
 
 ## Build Modes & Options
 
-Forward solvers default to **FP32** across CPU, MPI, and CUDA. Pass `--double` (or CMake `-DSEM_DOUBLE_PRECISION=ON`) to compile **FP64**, and omit it to return to FP32. Snapshot output precision is controlled separately by `wavefield_output["precision"]` / `station_output["precision"]` (or fallback `snapshot_precision`) in `config.py`.
+Forward solvers default to **FP32** across CPU, MPI, and CUDA. Pass `--double` / `--fp64` (or CMake `-DSEM_DOUBLE_PRECISION=ON`) to compile **FP64** into separate `build-fp64/` + `bin-fp64/` (or `build-debug-fp64/` + `bin-debug-fp64/` with `--debug`) directories so FP32 and FP64 builds coexist without overwriting each other. Snapshot output precision is controlled separately by `wavefield_output["precision"]` / `station_output["precision"]` (or fallback `snapshot_precision`) in `config.py`.
 
 | Mode | Command | Output directories | Output schema | Diagnostics & tests |
 | --- | --- | --- | --- | --- |
-| Release (`DEBUG=OFF`) | `bash scripts/build.sh` | `build/`, `bin/` | Strictly follows `wavefield_output` and `station_output` in `config.h5` | Excluded (`SEM_ENABLE_DIAGNOSTICS=OFF`) |
-| Debug (`DEBUG=ON`) | `bash scripts/build.sh --debug` | `build-debug/`, `bin-debug/` | Identical to Release | Diagnostics, profiling (`SEM_FORWARD_PROFILE=1`), Catch2 & CTest enabled |
+| Release FP32 (default) | `bash scripts/build.sh` | `build/`, `bin/` | Strictly follows `wavefield_output` and `station_output` in `config.h5` | Excluded (`SEM_ENABLE_DIAGNOSTICS=OFF`) |
+| Debug FP32 (`DEBUG=ON`) | `bash scripts/build.sh --debug` | `build-debug/`, `bin-debug/` | Identical to Release | Diagnostics, profiling (`SEM_FORWARD_PROFILE=1`), Catch2 & CTest enabled |
+| Release FP64 (`--fp64`) | `bash scripts/build.sh --fp64` | `build-fp64/`, `bin-fp64/` | Identical to Release | Excluded (`SEM_ENABLE_DIAGNOSTICS=OFF`) |
+| Debug FP64 (`--debug --fp64`) | `bash scripts/build.sh --debug --fp64` | `build-debug-fp64/`, `bin-debug-fp64/` | Identical to Release | Diagnostics, profiling (`SEM_FORWARD_PROFILE=1`), Catch2 & CTest enabled |
 
-Both modes write latest-only restart files (`output/restart_{r}.h5` when `restart_dt_s > 0`) and disable HDF5 compression. Pass `--tests` independently to build C++/CUDA tests without `--debug`, or `--backend cpu|cuda` to control `SEM_DEVICE_BACKEND`.
+Select FP64 binaries at runtime via `scripts/solver.sh --fp64` (or `--debug --fp64`) or `SEM_BIN_DIR="$PWD/bin-fp64"`. Both Release and Debug modes write latest-only restart files (`output/restart_{r}.h5` when `restart_dt_s > 0`) and disable HDF5 compression. Pass `--tests` independently to build C++/CUDA tests without `--debug`, or `--backend cpu|cuda` to control `SEM_DEVICE_BACKEND`.
 
 ## Install
 

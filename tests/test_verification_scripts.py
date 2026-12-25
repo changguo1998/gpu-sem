@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -125,3 +126,30 @@ def test_reference_solver_shared_imports() -> None:
 
     assert callable(fk_model.predict)
     assert callable(reference.compute_green_tensor)
+
+
+def test_build_and_solver_scripts_expose_fp64_directories() -> None:
+    build_help = subprocess.run(
+        ["bash", str(PROJECT_ROOT / "scripts/build.sh"), "--help"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    for expected in ("--fp64", "build-fp64/", "bin-fp64/", "build-debug-fp64/", "bin-debug-fp64/"):
+        assert expected in build_help.stdout
+
+    solver_fp64_help = subprocess.run(
+        ["bash", str(PROJECT_ROOT / "scripts/solver.sh"), "--fp64", "--help"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "bin-fp64" in solver_fp64_help.stdout
+
+    solver_debug_fp64_help = subprocess.run(
+        ["bash", str(PROJECT_ROOT / "scripts/solver.sh"), "--debug", "--fp64", "--help"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "bin-debug-fp64" in solver_debug_fp64_help.stdout

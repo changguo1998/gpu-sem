@@ -12,7 +12,7 @@ spack load llvm
 
 # find target files
 SKIP_DIRS=(.venv '*.pyfk-venv' '*.egg-info' __pycache__ .pytest_cache .ruff_cache
-	build build-debug build-install build_mpi build_test build_tmp build.bak bin bin-debug CMakeFiles
+	build 'build-*' build-debug build-install build_mpi build_test build_tmp build.bak bin 'bin-*' bin-debug CMakeFiles
 	.git .pi .pi-subagents
 	tmp reference_solvers
 	log wavefields vtk partitions external_reference_codes)

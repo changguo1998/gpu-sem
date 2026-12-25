@@ -131,7 +131,7 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 
 ### 7. `periodic --smoke` (FP64 Debug, 1/2/3-rank CPU MPI & CUDA)
 
-- **Command**: `SEM_BIN_DIR="$PWD/bin-debug" bash examples/verification/periodic/forward.sh --smoke`
+- **Command**: `SEM_BIN_DIR="$PWD/bin-debug-fp64" bash examples/verification/periodic/forward.sh --smoke` (auto-selects `bin-debug-fp64/` when present and `SEM_BIN_DIR` is unset)
 - **CLI option validation**: rejected `--dt 0.1` (`CFL limit`), `--output-dt 0.007` (`positive multiples`), and `--output-dt 0.03` (`must divide duration`).
 
 | Wave | Step `0` rel L2 `[disp, vel, acc]` | Step `20` rel L2 `[disp, vel, acc]` | Max abs diff vs 1-rank CPU (`2r / 3r / CUDA`) | Verdict |
@@ -151,7 +151,7 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 
 ### 9. FP32 vs FP64 Precision Comparison (CUDA Release)
 
-| Benchmark | Metric | FP32 (`bin/`) | FP64 (`bin/`, `--double`) | Observation |
+| Benchmark | Metric | FP32 (`bin/`) | FP64 (`bin-fp64/`, `--fp64`) | Observation |
 | --- | --- | --- | --- | --- |
 | `oblique-deformed` (P, `N=4`) | `disp / vel / acc / strain / stress / rot(inv) / div / p` | `7.58e-6 / 2.21e-5 / 9.54e-5 / 2.10e-4 / 1.75e-4 / 1.11e-4 / 1.53e-4 / 1.53e-4` | `7.55e-6 / 2.18e-5 / 9.04e-5 / 2.10e-4 / 1.75e-4 / 1.11e-4 / 1.53e-4 / 1.53e-4` | Spatial/temporal error dominates |
 | `oblique-deformed` (S, `N=4`) | `disp / vel / acc / strain / stress / rot / div(inv) / p(inv)` | `5.58e-6 / 2.03e-5 / 1.60e-4 / 2.53e-4 / 3.34e-4 / 1.95e-4 / 1.96e-4 / 1.42e-4` | `5.54e-6 / 1.98e-5 / 1.44e-4 / 2.53e-4 / 3.34e-4 / 1.95e-4 / 1.96e-4 / 1.41e-4` | Slight `acc` improvement |
@@ -236,7 +236,7 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 
 ### 2. Space-Time Convergence, Energy & Dispersion (`results/periodic/suite.sh`, 10 FP64 CUDA runs)
 
-- **Command**: `SEM_BIN_DIR="$PWD/bin" bash results/periodic/suite.sh` (31 frames per case, `0–15 s`, `output_dt = 0.5 s`; `3,720` error records, `310` dispersion records, `310` energy records, **0 non-finite**).
+- **Command**: `SEM_BIN_DIR="$PWD/bin-fp64" bash results/periodic/suite.sh` (defaults to `bin-fp64/`; 31 frames per case, `0–15 s`, `output_dt = 0.5 s`; `3,720` error records, `310` dispersion records, `310` energy records, **0 non-finite**).
 
 | Case | Solve (s) | Max `\|energy drift\|` | Max `\|phase_rad\|` | Max `\|amp_change\|` | Max `leakage` | `disp L2` (`15 s`) | `vel L2` (`15 s`) | `acc L2` (`15 s`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

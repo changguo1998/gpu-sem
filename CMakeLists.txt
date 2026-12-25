@@ -6,23 +6,47 @@ include(GNUInstallDirs)
 option(DEBUG "Build diagnostic record, profiling, verbose logging, and tests" OFF)
 # Independent switch for verbose debug logging and runtime profiling.
 option(SEM_ENABLE_DIAGNOSTICS "Enable verbose debug logging and runtime profiling" ${DEBUG})
+# Precision selection for forward solvers: FP32 (OFF, default) or FP64 (ON).
+option(SEM_DOUBLE_PRECISION "Use FP64 instead of FP32 in forward solvers" OFF)
+
+set(_sem_dir_suffix "")
+if(DEBUG)
+    set(_sem_dir_suffix "${_sem_dir_suffix}-debug")
+endif()
+if(SEM_DOUBLE_PRECISION)
+    set(_sem_dir_suffix "${_sem_dir_suffix}-fp64")
+endif()
+if(NOT DEFINED SEM_RUNTIME_OUTPUT_DIRECTORY)
+    set(SEM_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin${_sem_dir_suffix}")
+endif()
+
+if(SEM_DOUBLE_PRECISION)
+    set(_sem_precision_label "FP64")
+else()
+    set(_sem_precision_label "FP32")
+endif()
+
 if(DEBUG)
     add_compile_definitions(DEBUG=1)
-    set(SEM_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin-debug")
     if(NOT CMAKE_BUILD_TYPE)
         set(CMAKE_BUILD_TYPE
             Debug
             CACHE STRING "CMake build type" FORCE)
     endif()
-    message(STATUS "DEBUG build: diagnostics and tests enabled")
+    message(
+        STATUS
+            "DEBUG build (${_sem_precision_label}): diagnostics and tests enabled -> ${SEM_RUNTIME_OUTPUT_DIRECTORY}"
+    )
 else()
-    set(SEM_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin")
     if(NOT CMAKE_BUILD_TYPE)
         set(CMAKE_BUILD_TYPE
             Release
             CACHE STRING "CMake build type" FORCE)
     endif()
-    message(STATUS "Release build: optimized solver targets")
+    message(
+        STATUS
+            "Release build (${_sem_precision_label}): optimized solver targets -> ${SEM_RUNTIME_OUTPUT_DIRECTORY}"
+    )
 endif()
 
 if(SEM_ENABLE_DIAGNOSTICS)

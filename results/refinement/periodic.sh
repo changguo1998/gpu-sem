@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eo pipefail
 cd "$(dirname "$0")/../.."
-export SEM_BIN_DIR="$PWD/bin" OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+export SEM_BIN_DIR="${SEM_BIN_DIR:-$PWD/bin-fp64}" OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 mkdir -p tmp/refine
 for wave in P S; do
     for elements in 8 12 16 24; do

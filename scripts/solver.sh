@@ -9,6 +9,7 @@
 # Usage:
 #   scripts/solver.sh                                    # interactive menu
 #   scripts/solver.sh --physics elastic --backend cpu --mpi -- --output-dir output
+#   scripts/solver.sh --physics elastic --backend cuda --fp64 -- --output-dir output
 #   scripts/solver.sh --physics elastic --backend cuda -- --output-dir output
 #
 # Options:
@@ -16,6 +17,9 @@
 #   --backend  cpu|cuda              Device backend (required in CLI mode)
 #   --mpi                             Enable MPI (default: auto-detect)
 #   --n-ranks N                       Number of MPI ranks (default: from config.py)
+#   --debug                           Use bin-debug/ (or bin-debug-fp64/ with --fp64)
+#   --fp64 | --double                 Use bin-fp64/ (or bin-debug-fp64/ with --debug)
+#   --bin-dir DIR                     Explicit binary directory override
 #   -h, --help                        Show this help
 # ===========================================================================
 
@@ -24,6 +28,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BIN_DIR="${SEM_BIN_DIR:-${PROJECT_ROOT}/bin}"
+BIN_DIR_EXPLICIT=false
+USE_DEBUG=false
+USE_FP64=false
+SHOW_HELP=false
 MEMLIMIT="${SCRIPT_DIR}/with_mem_limit.sh" # host RAM cap (SEM_MEM_LIMIT_GB, default 60, 0=off)
 
 # ── Colors ────────────────────────────────────────────────────────────────
@@ -52,19 +60,22 @@ usage() {
 	cat <<EOF
 ${BOLD}gpu-sem solver selector${NC}
 
-Usage: $0 [--physics PHYSICS] [--backend BACKEND] [--mpi] [--n-ranks N] [--bin-dir DIR] [-- SOLVER_ARGS...]
+Usage: $0 [--physics PHYSICS] [--backend BACKEND] [--mpi] [--n-ranks N] [--debug] [--fp64|--double] [--bin-dir DIR] [-- SOLVER_ARGS...]
 
 ${BOLD}Options:${NC}
   --physics elastic|viscoelastic    Solver physics
   --backend  cpu|cuda              Device backend
   --mpi                             Force MPI mode (auto-detected if omitted)
   --n-ranks N                       Number of MPI ranks (default: from config.py)
+  --debug                           Use bin-debug/ (or bin-debug-fp64/ with --fp64)
+  --fp64, --double                  Use bin-fp64/ (or bin-debug-fp64/ with --debug)
   --bin-dir DIR                     Directory containing solver binaries (default: \$SEM_BIN_DIR or bin/)
   -h, --help                        Show this help
 
 ${BOLD}Examples:${NC}
   $0 --physics elastic --backend cpu --mpi -- --output-dir output
   $0 --physics elastic --backend cuda -- --output-dir output
+  $0 --physics elastic --backend cuda --fp64 -- --output-dir output
   $0 --physics viscoelastic --backend cpu --mpi --n-ranks 16 -- --resume
   $0                                              # interactive mode
 
@@ -208,7 +219,10 @@ main() {
 	# Parse options
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-h | --help) usage 0 ;;
+		-h | --help)
+			SHOW_HELP=true
+			shift
+			;;
 		--physics)
 			[ $# -ge 2 ] || { echo -e "${RED}Missing value for --physics${NC}" >&2; usage 1; }
 			PHYSICS="$2"
@@ -223,6 +237,14 @@ main() {
 			USE_MPI="mpi"
 			shift
 			;;
+		--debug)
+			USE_DEBUG=true
+			shift
+			;;
+		--fp64 | --double)
+			USE_FP64=true
+			shift
+			;;
 		--n-ranks)
 			[ $# -ge 2 ] || { echo -e "${RED}Missing value for --n-ranks${NC}" >&2; usage 1; }
 			N_RANKS="$2"
@@ -232,6 +254,7 @@ main() {
 		--bin-dir)
 			[ $# -ge 2 ] || { echo -e "${RED}Missing value for --bin-dir${NC}" >&2; usage 1; }
 			BIN_DIR="$2"
+			BIN_DIR_EXPLICIT=true
 			shift 2
 			;;
 		--)
@@ -249,6 +272,17 @@ main() {
 		esac
 	done
 	local solver_args=("$@")
+
+	if ! $BIN_DIR_EXPLICIT && { $USE_DEBUG || $USE_FP64; }; then
+		local bin_suffix=""
+		if $USE_DEBUG; then bin_suffix="${bin_suffix}-debug"; fi
+		if $USE_FP64; then bin_suffix="${bin_suffix}-fp64"; fi
+		BIN_DIR="${PROJECT_ROOT}/bin${bin_suffix}"
+	fi
+
+	if $SHOW_HELP; then
+		usage 0
+	fi
 
 	# Interactive if no physics
 	if [ -z "$PHYSICS" ]; then

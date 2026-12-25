@@ -12,6 +12,9 @@ echo "Output: $work"
 cd "$work"
 "${CXX:-c++}" -std=c++17 -I"$root/preprocess/include" "$case_dir/config_user.cpp" -o parameters
 if [[ ${1:-} == --smoke ]]; then
+    if [[ -z ${SEM_BIN_DIR:-} && -d "$root/bin-debug-fp64" ]]; then
+        export SEM_BIN_DIR="$root/bin-debug-fp64"
+    fi
     PYTHONPATH="$root" python "$case_dir/check.py" --smoke
     exit 0
 fi

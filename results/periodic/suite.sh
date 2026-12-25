@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eo pipefail
 cd "$(dirname "$0")/../.."
-export OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+export SEM_BIN_DIR="${SEM_BIN_DIR:-$PWD/bin-fp64}" OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 mkdir -p tmp/periodic
 for wave in P S; do
     for pair in 12:0.00125 24:0.00125 48:0.00125 48:0.0025 48:0.005; do
