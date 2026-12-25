@@ -185,17 +185,27 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 | `postcritical_p_65deg` | `280×3×2` | `0.1632% / 0.1025%` | `r_p=3.73e-4, r_s=1.07e-3, t_p=3.07e-4, t_s=2.97e-4` | PASS |
 | `postcritical_p_65deg` | `400×5×2` | `0.1494% / 0.1514%` | `r_p=1.41e-3, r_s=5.00e-4, t_p=1.36e-3, t_s=4.00e-4` | PASS |
 
-### 2. Canonical Pipelines (`examples/canonical/`)
+### 2. Canonical Pipelines (`examples/canonical/`, `bash scripts/run_all_examples.sh`)
+
+Full suite result: **3/3 PASSED** (`halfspace`, `layer`, `fullspace-cubic`, `0 failed, 0 skipped`, total wall time `2m04s`).
 
 | Case | Setup | Key Metrics | Verdict |
 | --- | --- | --- | --- |
-| `fullspace-cubic` | `5,832` elements (`18³`), 50 interior receivers vs Stokes | `mean_corr=1.0000`, `mean_l2=0.0083`, `scale=1.001`, `scale-fitted L2=0.0064` (`[0,2) lambda_s`: `1.0000`, `[2,4)`: `0.9999`) | PASS |
+| `fullspace-cubic` | `5,832` elements (`18³`), CUDA (`480` steps in `5.44 s`), 50 interior receivers vs Stokes | `mean_corr=1.0000`, `mean_l2=0.0083`, `scale=1.001`, `scale-fitted L2=0.0064` (`[0,2) lambda_s`: `1.0000`, `[2,4)`: `0.9999`) | PASS |
 | `fullspace-cubic` (GPU vs 16r CPU MPI) | `compare_solvers.py` strain (`n_common=35,937`, no partition symlink) | Step `240`: `rel_l2=8.84e-6, corr=1.00000000`; Step `420`: `rel_l2=3.04e-3, corr=0.99999539` | CONSISTENT |
-| `halfspace` | 16-rank CPU MPI (`5,324` elements, `1,000` steps in `16.11 s`) vs Johnson (1974) Lamb | P01 (0–2 s): `corr=0.999772, fitted_rel_l2=0.021340, scale=1.004514`; 10 stations 0–2 s `corr=0.9997–1.0000, rel_l2=0.0072–0.0226, scale=0.9914–1.0032`; 0–5 s `corr=0.9973–1.0000, rel_l2=0.0091–0.0730` | PASS |
+| `halfspace` | 16-rank CPU MPI (`5,324` elements, `1,000` steps in `19.4 s`) vs Johnson (1974) Lamb | P01 (0–2 s): `corr=0.999772, fitted_rel_l2=0.021340, scale=1.004514`; 0–5 s `compare.py`: `rel_l2=2.19e-2, scale=0.9951, fitted_l2=2.14e-2`; 10 stations 0–2 s `corr=0.9997–1.0000, rel_l2=0.0072–0.0226, scale=0.9914–1.0032`; 0–5 s `corr=0.9973–1.0000, rel_l2=0.0091–0.0730` | PASS |
+| `layer` | 16-rank CPU MPI (`5,324` elements, `1,000` steps in `19.92 s`) vs PyFK (`sdep=278 m, rdep=0 m`) | P01 (0–2 s): `corr=0.999981, fitted_rel_l2=0.006079, scale=1.000158`; 0–5 s `compare.py`: `rel_l2=5.78e-3, max_abs=2.35e+4, scale=0.999631, fitted_l2=5.77e-3` | PASS |
 
 ### 3. Studies (`examples/studies/`)
 
-- **`layer-surface-source-cpp/run.sh`** (pure C++ preprocess + strict free-surface source): `5,324` elements (`22×22×11`), `484` free / `1,452` absorbing surfaces, `solver_dt=5.0e-3 s`, `1,000` steps in `7.59 s` CUDA; `500` wavefield records + `stations.h5` verified finite and nonzero -> **PASS**.
+- **`layer-shallow-source/compare.sh`** (16-rank CPU MPI, `5,324` elements, `1,000` steps in `20.53 s`, `source_z=100 m` vs PyFK `sdep=100 m, rdep=0 m`):
+  - 0–2 s `verify_waveform.py`: `corr=0.999987`, `fitted_rel_l2=0.005158`, `scale=0.998705` -> **PASS**.
+  - 0–5 s `compare.py`: `rel_l2=5.09e-3`, `max_abs=2.91e+4`, `best-fit scale=1.000965`, `scaled rel_l2=5.00e-3`.
+- **`layer-surface-source-cpp`** (`run.sh` + `compare_theory.sh`, pure C++ preprocess, strict free-surface `source_z=0 m`, `5,324` elements, `484` free / `1,452` absorbing surfaces, `solver_dt=5.0e-3 s`, `1,000` steps in `8.61 s` CUDA vs PyFK `sdep=1 m, rdep=0 m` approximation):
+  - `verify_output`: `500` wavefield records + `stations.h5` verified finite and nonzero -> **PASS**.
+  - 0–2 s `verify_waveform.py`: `corr=0.999887`, `fitted_rel_l2=0.015383`, `scale=0.999302` -> **PASS**.
+  - Window breakdown: `[0,2.5)s` `corr=0.999752, fitted_rel_l2=0.023221, scale=0.999818`; `[0,3.0)s` `corr=0.998989, fitted_rel_l2=0.046900, scale=0.998930`.
+  - Full 0–5 s `compare.py`: `rel_l2=8.90e-1, max_abs=2.29e+7` caused solely by PyFK late-time `suppression_sigma=8.0` un-damping blow-up for `sdep=1 m, rdep=0 m` (`[3,4)s` `max|ref|=1.72e+6`, `[4,5)s` `max|ref|=2.29e+7` from `step_response` tail amplification before clamping to 0 at `4.90–4.99 s`; SEM decays cleanly from `5.62e+6` in `[1,2)s` to `2.90e+6`, `4.07e+5`, and `5.60e+4` in `[4,5)s`).
 - **`fullspace-expanded/compare.sh`**: `21,952` elements (`28³`), `17.69 s` CUDA, 50 interior receivers vs Stokes: `mean_corr=0.9998`, `mean_l2=0.0178`, `scale=1.001`, `scale-fitted L2=0.0143` (`[0,2): 1.0000`, `[2,4): 0.9998`, `[4,6): 0.9996`) -> **PASS**.
 - **`fullspace-40cube/check_reference_convergence.py`** (15 interior receivers, refinements `1..128`): final relative change `1.1356e-4` (`<= 2e-3`), final exact relative error `1.7382e-5` (`<= 5e-4`), `legacy_relative_error = 0.3080` -> **PASS**.
 - **`halfspace-50x50x25/run.sh`** (`62,500` elements / `4,080,501` nodes, `14.8 s` preprocess, `28.0 s` CUDA solve, Johnson Lamb `refinement=64..128`):
@@ -214,6 +224,30 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 | `fullspace22` | `68,921` | `1.0000` | `0.0027` | `1.000` | `0.0024` | `14.3` | PASS |
 | `fullspace24` | `68,921` | `1.0000` | `0.0026` | `1.000` | `0.0024` | `23.1` | PASS |
 | `fullspace28` | `117,649` | `1.0000` | `0.0026` | `1.000` | `0.0023` | `82.4` | PASS |
+
+### 4. SLS Viscoelastic Convergence & Error Decomposition (`results/sls/convergence.py`)
+
+- **Command**: `source scripts/env.sh && OPENBLAS_NUM_THREADS=1 .venv/bin/python -u results/sls/convergence.py pml_scan wide_decomp --output tmp/sls_convergence.csv` (13 CUDA runs via `bin/sem_solver_viscoelastic_cuda` vs patched SeisCL 3D in `reference_solvers/.venv`; total wall time `8m15s`).
+- `surface_wide` requires external archived PyFK `.npz` files via `--archive-dir` and is not run here.
+
+| Group | Case | `dt` (ms) | `rel_l2` vs SeisCL | `early / late L2` | `scale` | `corr` | `lag` (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `pml_scan` | `bulk_pml5` (`pt0/1`) | `16.67` | `0.926% / 2.262%` | `0.797/0.472%`, `1.193/1.922%` | `0.9999 / 1.0047` | `0.99996 / 0.99976` | `-0.88 / -1.30` |
+| `pml_scan` | `bulk_pml7` (`pt0/1`) | `16.67` | `0.920% / 2.238%` | `0.796/0.460%`, `1.195/1.892%` | `0.9999 / 1.0045` | `0.99996 / 0.99976` | `-0.88 / -1.30` |
+| `pml_scan` | `bulk_pml10` (`pt0/1`) | `16.67` | `0.917% / 2.227%` | `0.796/0.456%`, `1.195/1.879%` | `0.9999 / 1.0044` | `0.99996 / 0.99976` | `-0.88 / -1.30` |
+| `pml_scan` | `joint_pml5` (`pt0/1/2`) | `16.67` | `2.272% / 2.545% / 2.374%` | `2.094/0.881%`, `1.047/2.320%`, `2.151/1.004%` | `1.0024 / 1.0003 / 1.0157` | `0.99975 / 0.99968 / 0.99985` | `-1.34 / -0.77 / -1.34` |
+| `pml_scan` | `joint_pml7` (`pt0/1/2`) | `16.67` | `2.281% / 2.572% / 2.377%` | `2.100/0.890%`, `1.053/2.347%`, `2.148/1.018%` | `1.0025 / 1.0003 / 1.0157` | `0.99974 / 0.99967 / 0.99985` | `-1.34 / -0.77 / -1.34` |
+| `pml_scan` | `joint_pml10` (`pt0/1/2`) | `16.67` | `2.283% / 2.585% / 2.382%` | `2.102/0.891%`, `1.055/2.360%`, `2.147/1.030%` | `1.0025 / 1.0003 / 1.0157` | `0.99974 / 0.99967 / 0.99984` | `-1.34 / -0.77 / -1.33` |
+| `wide_decomp` | `bulk_wide_pml5_dt1` (`pt0/1`) | `16.67` | `0.781% / 1.392%` | `0.690/0.366%`, `1.107/0.844%` | `0.9999 / 1.0004` | `0.99997 / 0.99990` | `-0.86 / -1.55` |
+| `wide_decomp` | `bulk_wide_pml5_dt2` (`pt0/1`) | `8.33` | `0.444% / 0.790%` | `0.254/0.365%`, `0.275/0.741%` | `0.9998 / 1.0002` | `0.99999 / 0.99997` | `-0.25 / -0.41` |
+| `wide_decomp` | `bulk_wide_pml7_dt2` (`pt0/1`) | `8.33` | `0.443% / 0.787%` | `0.254/0.363%`, `0.275/0.738%` | `0.9998 / 1.0002` | `0.99999 / 0.99997` | `-0.25 / -0.41` |
+| `wide_decomp` | `joint_wide_pml5_dt1` (`pt0/1/2`) | `16.67` | `1.220% / 0.863% / 1.136%` | `1.015/0.677%`, `0.596/0.625%`, `0.780/0.826%` | `1.0005 / 1.0001 / 1.0004` | `0.99993 / 0.99996 / 0.99994` | `-1.45 / -0.77 / -1.04` |
+| `wide_decomp` | `joint_wide_pml5_dt2` (`pt0/1/2`) | `8.33` | `0.762% / 0.652% / 0.846%` | `0.347/0.678%`, `0.188/0.624%`, `0.184/0.826%` | `1.0002 / 0.9999 / 1.0001` | `0.99997 / 0.99998 / 0.99996` | `-0.46 / -0.21 / -0.11` |
+| `wide_decomp` | `joint_wide_pml7_dt2` (`pt0/1/2`) | `8.33` | `0.762% / 0.653% / 0.845%` | `0.347/0.679%`, `0.188/0.625%`, `0.184/0.825%` | `1.0002 / 0.9999 / 1.0001` | `0.99997 / 0.99998 / 0.99996` | `-0.46 / -0.21 / -0.11` |
+| `wide_decomp` | `joint_fine_h667` (`pt0/1/2`) | `8.33` | `0.872% / 1.358% / 1.288%` | `0.344/0.801%`, `0.155/1.349%`, `0.362/1.236%` | `1.0001 / 1.0000 / 0.9999` | `0.99996 / 0.99991 / 0.99992` | `-0.36 / -0.19 / -0.24` |
+
+- `pml_scan` vs `pml10` control: `bulk_pml5 = 0.060% / 0.238%`, `bulk_pml7 = 0.017% / 0.076%`; `joint_pml5 = 0.040% / 0.053% / 0.048%`, `joint_pml7 = 0.015% / 0.016% / 0.021%` (late-window C-PML reflection shrinks monotonically with thickness).
+- Halving `dt` (`16.67 -> 8.33 ms`) cuts early-window error ~2.7–4.2× and phase lag ~3.5–4× (`-0.86..-1.55 ms -> -0.11..-0.46 ms`), confirming Newmark timestep dispersion dominates the early arrival mismatch.
 
 ## FP64 Spatial & Temporal Convergence Studies (`results/`)
 
@@ -261,7 +295,8 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 - `source scripts/env.sh && ctest --test-dir build-debug --output-on-failure`: **49/49 passed, 0 failed** (1.40 s, 12 Catch2 targets including `test_element_cuda` and 2-rank MPI `test_exchange`)
 - `source scripts/env.sh && .venv/bin/pytest tests -q`: **264 passed, 2 skipped** (default, 16.01 s)
 - `source scripts/env.sh && SEM_RUN_CPP_PREPROCESS_SMOKE=1 .venv/bin/pytest tests/preprocess/test_cpp_preprocess_smoke.py -v`: **2/2 passed** (7.65 s, `bottom_width = 1000.0 / 1250.0`)
-- `bash scripts/run_all_examples.sh --dry-run`: lists `examples/canonical/{halfspace,layer,fullspace-cubic}` (PASS)
+- `bash scripts/run_all_examples.sh`: **3/3 PASSED** (`halfspace`, `layer`, `fullspace-cubic`, `0 failed, 0 skipped`, `2m04s`)
+- `.venv/bin/python examples/canonical/layer/plot_compare.py --input examples/canonical/layer/layer_comparison.npz --backend gnuplot --no-show`: generated all 6 `pngcairo` comparison PNGs (`96–111 KiB` each) on real PyFK output (PASS)
 - `forward.sh --check` across all 19 verification/study/canonical entries (PASS)
 - `.venv/bin/ruff check examples tests preprocess tools`: All checks passed
 - `OPENBLAS_NUM_THREADS=1 reference_solvers/.venv/bin/python -B reference_solvers/tests/check.py`: **PASS**
@@ -285,5 +320,5 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
 1. **External reference & plotting dependencies**:
-   - `reference_solvers/build.sh` defaults to `../examples/canonical/layer/.venv/bin/python` (override via `REFERENCE_SOLVER_PYTHON`). Python 3.9.25 PyFK/SeisCL environments (`examples/canonical/layer/.venv`, `examples/studies/layer-shallow-source/.venv`, `reference_solvers/.venv` with `pyfk==0.3.0`, `numpy==1.26.4`, `scipy==1.13.1`, `obspy==1.5.2`, `cython==0.29.37`, `setuptools==69.5.1`) are installed and pass `reference_solvers/tests/check.py`; end-to-end SEM-vs-PyFK/SeisCL case runs can now be executed directly.
+   - `reference_solvers/build.sh` defaults to `../examples/canonical/layer/.venv/bin/python` (override via `REFERENCE_SOLVER_PYTHON`). Python 3.9.25 PyFK/SeisCL environments (`examples/canonical/layer/.venv`, `examples/studies/layer-shallow-source/.venv`, `reference_solvers/.venv` with `pyfk==0.3.0`, `numpy==1.26.4`, `scipy==1.13.1`, `obspy==1.5.2`, `cython==0.29.37`, `setuptools==69.5.1`) are installed, pass `reference_solvers/tests/check.py`, and end-to-end SEM-vs-PyFK/SeisCL runs (`examples/canonical/layer/compare.sh`, `examples/studies/layer-shallow-source/compare.sh`, `examples/studies/layer-surface-source-cpp/compare_theory.sh`, and `results/sls/convergence.py pml_scan wide_decomp`) are verified. Note that PyFK's `sdep=1 m, rdep=0 m` approximation exhibits late-time (`t > 3 s`) `suppression_sigma=8.0` un-damping blow-up, so `layer-surface-source-cpp` is validated over `[0, 2) s` (and remains accurate through `[0, 3) s`). `results/sls/convergence.py surface_wide` requires external archived PyFK `.npz` files (`--archive-dir`).
    - Plotting scripts (`examples/_shared/plot_compare.py`, `results/periodic/report.py`, `examples/studies/halfspace-50x50x25/summarize_reference_convergence.py`) prefer `gnuplot` (`pngcairo` / `svg`), falling back to optional `matplotlib` only if `gnuplot` is unavailable. `.venv` intentionally omits `matplotlib`.
