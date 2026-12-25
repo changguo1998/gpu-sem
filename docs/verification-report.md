@@ -9,7 +9,7 @@ No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; e
 - **Date**: 2026-12-25
 - **GPU**: NVIDIA GeForce RTX 5060 Ti (16,311 MiB VRAM)
 - **Toolchain** (`source scripts/env.sh`): `openmpi@5.0.10`, `cuda@13.2.1`, `hdf5@1.14.6`, `eigen@3.4.0`, `metis@5.1.0`, `llvm@22.1.5`
-- **Build tested**: FP32 Release CUDA+MPI (`SEM_BIN_DIR=$PWD/bin`) + Python pytest suite (`.venv/bin/pytest`)
+- **Build tested**: FP32 Release/Debug CUDA+MPI (default, restored after verification), FP64 Release/Debug CUDA+MPI, C++/CUDA Catch2 (`ctest`), and Python pytest suite (`.venv/bin/pytest`)
 
 ## Acceptance Thresholds
 
@@ -42,10 +42,14 @@ No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; e
 
 | Wave | Backend | `displacement` | `velocity` | `acceleration` | `strain` | `stress` | `rotation` | `divergence` | `pressure` | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| P (`N=4`) | CUDA | `7.58e-6` | `2.21e-5` | `9.54e-5` | `2.10e-4` | `1.75e-4` | `1.11e-4` (inv) | `1.53e-4` | `1.53e-4` | PASS |
+| P (`N=4`) | CUDA (FP32) | `7.58e-6` | `2.21e-5` | `9.54e-5` | `2.10e-4` | `1.75e-4` | `1.11e-4` (inv) | `1.53e-4` | `1.53e-4` | PASS |
 | P (`N=4`) | CPU MPI (2 ranks) | `7.52e-6` | `2.23e-5` | `9.73e-5` | `2.10e-4` | `1.75e-4` | `1.11e-4` (inv) | `1.53e-4` | `1.53e-4` | PASS |
-| S (`N=4`) | CUDA | `5.58e-6` | `2.03e-5` | `1.60e-4` | `2.53e-4` | `3.34e-4` | `1.95e-4` | `1.96e-4` (inv) | `1.42e-4` (inv) | PASS |
+| P (`N=4`) | CPU MPI (4 ranks) | `7.47e-6` | `2.25e-5` | `9.89e-5` | `2.10e-4` | `1.75e-4` | `1.11e-4` (inv) | `1.53e-4` | `1.53e-4` | PASS |
+| P (`N=4`) | CPU MPI (8 ranks) | `7.38e-6` | `2.29e-5` | `1.02e-4` | `2.10e-4` | `1.75e-4` | `1.11e-4` (inv) | `1.53e-4` | `1.53e-4` | PASS |
+| S (`N=4`) | CUDA (FP32) | `5.58e-6` | `2.03e-5` | `1.60e-4` | `2.53e-4` | `3.34e-4` | `1.95e-4` | `1.96e-4` (inv) | `1.42e-4` (inv) | PASS |
 | S (`N=4`) | CPU MPI (2 ranks) | `5.57e-6` | `2.04e-5` | `1.63e-4` | `2.53e-4` | `3.34e-4` | `1.95e-4` | `1.96e-4` (inv) | `1.42e-4` (inv) | PASS |
+| S (`N=4`) | CPU MPI (4 ranks) | `5.58e-6` | `2.07e-5` | `1.67e-4` | `2.53e-4` | `3.34e-4` | `1.95e-4` | `1.96e-4` (inv) | `1.42e-4` (inv) | PASS |
+| S (`N=4`) | CPU MPI (8 ranks) | `5.57e-6` | `2.10e-5` | `1.73e-4` | `2.53e-4` | `3.34e-4` | `1.95e-4` | `1.96e-4` (inv) | `1.42e-4` (inv) | PASS |
 
 Spectral order convergence (`CUDA`, monotonic `N=2, 3, 4`):
 
@@ -125,8 +129,136 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 | `finite-q-p` (`Q_kappa = 20`) | `SEM_BIN_DIR="$PWD/bin" bash examples/verification/finite-q-p/run.sh cuda` | `0.750 / 0.875 / 1.000 Hz`: `amp_err = 0.0758 / 0.0363 / 0.0094`, `phase_err = 0.0390 / 0.0606 / 0.0888 rad` | PASS |
 | `grazing` vs `expanded` | `SEM_BIN_DIR="$PWD/bin" bash examples/verification/grazing/run.sh cuda` | `4/8/12/16/20 km` `refl_ratio = 0.001002 / 0.001524 / 0.003168 / 0.010679 / 0.016825`; `GLOBAL = 0.001720` | PASS |
 
+### 7. `periodic --smoke` (FP64 Debug, 1/2/3-rank CPU MPI & CUDA)
+
+- **Command**: `SEM_BIN_DIR="$PWD/bin-debug" bash examples/verification/periodic/forward.sh --smoke`
+- **CLI option validation**: rejected `--dt 0.1` (`CFL limit`), `--output-dt 0.007` (`positive multiples`), and `--output-dt 0.03` (`must divide duration`).
+
+| Wave | Step `0` rel L2 `[disp, vel, acc]` | Step `20` rel L2 `[disp, vel, acc]` | Max abs diff vs 1-rank CPU (`2r / 3r / CUDA`) | Verdict |
+| --- | --- | --- | --- | --- |
+| P | `[1.23e-15, 6.90e-16, 6.54e-4]` | `[9.96e-5, 8.87e-5, 5.77e-4]` | `8.06e-19 / 8.06e-19 / 1.43e-18` (`< 1e-16`) | PASS |
+| S | `[2.32e-15, 2.17e-15, 4.09e-3]` | `[4.61e-4, 8.87e-4, 3.88e-3]` | `2.51e-19 / 5.49e-19 / 2.51e-18` (`< 1e-16`) | PASS |
+
+### 8. CPU / CPU-MPI Cross-Validation (FP32)
+
+| Benchmark | Backend | Key Metrics | Verdict |
+| --- | --- | --- | --- |
+| `visco-interface` | CPU (1 rank) | P-SV `disp=2.99e-3, vel=3.05e-3, strain=3.53e-3, stress=3.17e-3, p=3.11e-3, sls_vs_elastic=2.43e-2, iface_traction=2.90e-3, iface_strain_jump=9.67e-1`, `r_p=0.999972 (2.80e-5), r_s=0.999930 (7.00e-5), t_p=1.000050 (5.03e-5), t_s=0.999938 (6.21e-5)`; SH `disp=4.47e-3, vel=4.54e-3, strain=5.53e-3, stress=5.46e-3, sls_vs_elastic=3.45e-2, iface_traction=1.61e-2, iface_strain_jump=8.53e-1`, `r_sh=0.999488 (5.12e-4), t_sh=1.000022 (2.25e-5)` | PASS |
+| `finite-q-coupled` | CPU MPI (2 ranks) | Shear `0.750/0.875/1.000 Hz`: `amp=0.0132/0.0080/0.0019`, `phase=0.0024/0.0021/0.0067 rad`; longitudinal: `amp=0.0428/0.0017/0.0433`, `phase=0.0641/0.0586/0.0440 rad`; `pressure == -tr(stress)/3`: `0.0000e+00`; `kappa*(f0)/kappa_U`: `amp=0.0006, phase=0.0005 rad` | PASS |
+| `cpml-nonuniform` | CPU MPI (2 ranks) | All 6 face widths exact; 6 stations `corr=0.99996–0.99998`, `scale=0.9967–1.0000`, `l2=0.0055–0.0084`, `late/peak=2.96e-5–1.49e-4`, `tail/mid=0.213–0.474`; `stress_err=2.48e-8`, `pressure_err=0.000e+00` | PASS |
+| `finite-q-s` | CPU MPI (2 ranks) | `0.750/0.875/1.000 Hz`: `amp_err=0.015766/0.001564/0.014022`, `phase_err=0.028491/0.024306/0.017811 rad` (matches CUDA to 6 digits) | PASS |
+| `finite-q-p` | CPU MPI (8 ranks) | `0.750/0.875/1.000 Hz`: `amp_err=0.075807/0.036281/0.009375`, `phase_err=0.039044/0.060648/0.088803 rad` (matches CUDA to 6 digits; run manually with `-n 8` — see Known Limitations) | PASS |
+
+### 9. FP32 vs FP64 Precision Comparison (CUDA Release)
+
+| Benchmark | Metric | FP32 (`bin/`) | FP64 (`bin/`, `--double`) | Observation |
+| --- | --- | --- | --- | --- |
+| `oblique-deformed` (P, `N=4`) | `disp / vel / acc / strain / stress / rot(inv) / div / p` | `7.58e-6 / 2.21e-5 / 9.54e-5 / 2.10e-4 / 1.75e-4 / 1.11e-4 / 1.53e-4 / 1.53e-4` | `7.55e-6 / 2.18e-5 / 9.04e-5 / 2.10e-4 / 1.75e-4 / 1.11e-4 / 1.53e-4 / 1.53e-4` | Spatial/temporal error dominates |
+| `oblique-deformed` (S, `N=4`) | `disp / vel / acc / strain / stress / rot / div(inv) / p(inv)` | `5.58e-6 / 2.03e-5 / 1.60e-4 / 2.53e-4 / 3.34e-4 / 1.95e-4 / 1.96e-4 / 1.42e-4` | `5.54e-6 / 1.98e-5 / 1.44e-4 / 2.53e-4 / 3.34e-4 / 1.95e-4 / 1.96e-4 / 1.41e-4` | Slight `acc` improvement |
+| `free-surface-rayleigh` | `rel_l2` range / `zero_traction (z=0)` / `phase_speed_err` / `retrograde` | `2.22e-5–1.41e-3` / `2.17e-4` / `3.47e-6` / `1.12e-2 rad` | `2.17e-5–9.02e-4` / `1.28e-4` / `3.35e-6` / `1.12e-2 rad` | `zero_traction` and `acc` (`9.02e-4`) tighten in FP64 |
+| `visco-interface` (P-SV) | `disp / vel / strain / stress / p / r_p err / r_s err / t_p err / t_s err` | `2.99e-3 / 3.05e-3 / 3.53e-3 / 3.17e-3 / 3.11e-3 / 2.80e-5 / 7.00e-5 / 5.03e-5 / 6.21e-5` | `2.98e-3 / 3.05e-3 / 3.52e-3 / 3.16e-3 / 3.10e-3 / 2.74e-5 / 6.93e-5 / 5.06e-5 / 6.15e-5` | Discretization error dominates |
+| `visco-interface` (SH) | `disp / vel / strain / stress / iface_traction / r_sh err / t_sh err` | `4.47e-3 / 4.54e-3 / 5.53e-3 / 5.46e-3 / 1.61e-2 / 5.12e-4 / 2.25e-5` | `4.46e-3 / 4.52e-3 / 5.52e-3 / 5.45e-3 / 1.61e-2 / 5.10e-4 / 2.33e-5` | Discretization error dominates |
+| `cpml-nonuniform` | 6 stations (`corr / scale / l2 / late/peak`) | `0.99996–0.99998 / 0.9967–1.0000 / 0.0055–0.0084 / 2.96e-5–1.49e-4` | `0.99996–0.99998 / 0.9967–1.0000 / 0.0055–0.0084 / 2.96e-5–1.49e-4` | Identical macro wavefield |
+| `cpml-nonuniform` | `stress_err / pressure_err` | `4.38e-8 / 3.51e-8` | `4.52e-16 / 0.000e+00` | Drops to FP64 machine epsilon |
+
+## Canonical, Study & Interface Verification Results
+
+### 1. Pure Elastic Planar Interfaces (`results/elastic/`)
+
+- **Normal-incidence density-jump interface** (`results/elastic/interface.py`, impedance jump `1.5×`, exact `R = -0.2` at `side=-1`, `T = +0.8` at `side=+1`):
+
+| Axis | Side | `8` cubes (`amp / err / rel_res`) | `12` cubes (`amp / err / rel_res`) | `16` cubes (`amp / err / rel_res`) |
+| --- | --- | --- | --- | --- |
+| `x` | `-1` (R) | `-0.200038 / 3.84e-5 / 4.63e-3` | `-0.200015 / 1.50e-5 / 1.84e-3` | `-0.200007 / 6.69e-6 / 1.13e-3` |
+| `x` | `+1` (T) | `+0.799970 / 3.01e-5 / 1.16e-3` | `+0.799993 / 7.20e-6 / 4.59e-4` | `+0.800001 / 6.06e-7 / 2.83e-4` |
+| `y` | `-1` (R) | `-0.200114 / 1.14e-4 / 1.05e-2` | `-0.199939 / 6.12e-5 / 3.95e-3` | `-0.199987 / 1.28e-5 / 2.18e-3` |
+| `y` | `+1` (T) | `+0.799871 / 1.29e-4 / 2.62e-3` | `+0.800051 / 5.12e-5 / 9.93e-4` | `+0.800003 / 2.91e-6 / 5.48e-4` |
+
+- **Oblique Zoeppritz & supercritical evanescent transmission** (`results/elastic/zoeppritz.py`, `bin-debug/sem_solver_elastic_cuda`):
+
+| Case | Mesh | `full_field l2` | Amplitude / Coefficient Errors | Verdict |
+| --- | --- | --- | --- | --- |
+| `uniform_p_30deg` | `160×8×2` | `0.1155%` | `t_p=1.50e-5` | PASS |
+| `oblique_p_30deg` | `240×10×2` | `0.1758% / 0.1720%` | `r_p=1.46e-7, r_s=7.04e-7, t_p=1.27e-5, t_s=9.32e-7` | PASS |
+| `oblique_sv_20deg` | `240×13×2` | `0.0891% / 0.0937%` | `r_p=9.50e-7, r_s=2.01e-7, t_p=1.93e-7, t_s=8.25e-6` | PASS |
+| `oblique_sh_30deg` | `192×9×2` | `0.0856% / 0.0804%` | `r_sh=8.03e-7, t_sh=8.69e-6` | PASS |
+| `postcritical_p_65deg` | `280×3×2` | `0.1632% / 0.1025%` | `r_p=3.73e-4, r_s=1.07e-3, t_p=3.07e-4, t_s=2.97e-4` | PASS |
+| `postcritical_p_65deg` | `400×5×2` | `0.1494% / 0.1514%` | `r_p=1.41e-3, r_s=5.00e-4, t_p=1.36e-3, t_s=4.00e-4` | PASS |
+
+### 2. Canonical Pipelines (`examples/canonical/`)
+
+| Case | Setup | Key Metrics | Verdict |
+| --- | --- | --- | --- |
+| `fullspace-cubic` | `5,832` elements (`18³`), 50 interior receivers vs Stokes | `mean_corr=1.0000`, `mean_l2=0.0083`, `scale=1.001`, `scale-fitted L2=0.0064` (`[0,2) lambda_s`: `1.0000`, `[2,4)`: `0.9999`) | PASS |
+| `fullspace-cubic` (GPU vs 16r CPU MPI) | `compare_solvers.py` strain (`n_common=35,937`) | Step `240`: `rel_l2=8.84e-6, corr=1.00000000`; Step `420`: `rel_l2=3.03e-3, corr=0.99999540` | CONSISTENT |
+| `halfspace` | 16-rank CPU MPI (`5,324` elements, `1,000` steps in `16.11 s`) vs Johnson (1974) Lamb | P01 (0–2 s): `corr=0.999772, fitted_rel_l2=0.021340, scale=1.004514`; 10 stations 0–2 s `corr=0.9997–1.0000, rel_l2=0.0072–0.0226, scale=0.9914–1.0032`; 0–5 s `corr=0.9973–1.0000, rel_l2=0.0091–0.0730` | PASS |
+
+### 3. Studies (`examples/studies/`)
+
+- **`layer-surface-source-cpp/run.sh`** (pure C++ preprocess + strict free-surface source): `5,324` elements (`22×22×11`), `484` free / `1,452` absorbing surfaces, `solver_dt=5.0e-3 s`, `1,000` steps in `7.59 s` CUDA; `500` wavefield records + `stations.h5` verified finite and nonzero -> **PASS**.
+- **`fullspace-expanded/compare.sh`**: `21,952` elements (`28³`), `17.69 s` CUDA, 50 interior receivers vs Stokes: `mean_corr=0.9998`, `mean_l2=0.0178`, `scale=1.001`, `scale-fitted L2=0.0143` (`[0,2): 1.0000`, `[2,4): 0.9998`, `[4,6): 0.9996`) -> **PASS**.
+- **`fullspace-40cube/check_reference_convergence.py`** (15 interior receivers, refinements `1..128`): final relative change `1.1356e-4` (`<= 2e-3`), final exact relative error `1.7382e-5` (`<= 5e-4`), `legacy_relative_error = 0.3080` -> **PASS**.
+- **`halfspace-50x50x25/run.sh`** (`62,500` elements / `4,080,501` nodes, `14.8 s` preprocess, `28.0 s` CUDA solve, Johnson Lamb `refinement=64..128`):
+  - `2 km`: `corr=0.999977, scale=1.000328, fitted_l2=0.006751`
+  - `5 km`: `corr=0.999920, scale=1.000669, fitted_l2=0.012647`
+  - `8 km`: `corr=0.999791, scale=1.000402, fitted_l2=0.020423`
+  - `11 km`: `corr=0.999612, scale=1.000236, fitted_l2=0.027870`
+  - `14 km`: `corr=0.999376, scale=0.999914, fitted_l2=0.035308`
+  - All 5 offsets with converged reference -> **PASS**.
+- **`meshsize/run_study.sh`** (five-grid convergence, 64 fixed receivers, `800` steps, `dt=0.01 s`, `f0=1.0 Hz`):
+
+| Grid | `n_nodes` | `mean_corr` | `mean_l2` | `scale` | `scale-fitted L2` | Solve time (s) | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `fullspace18` | `35,937` | `1.0000` | `0.0039` | `1.000` | `0.0041` | `8.6` | PASS |
+| `fullspace20` | `35,937` | `1.0000` | `0.0030` | `1.000` | `0.0028` | `10.9` | PASS |
+| `fullspace22` | `68,921` | `1.0000` | `0.0027` | `1.000` | `0.0024` | `14.3` | PASS |
+| `fullspace24` | `68,921` | `1.0000` | `0.0026` | `1.000` | `0.0024` | `23.1` | PASS |
+| `fullspace28` | `117,649` | `1.0000` | `0.0026` | `1.000` | `0.0023` | `82.4` | PASS |
+
+## FP64 Spatial & Temporal Convergence Studies (`results/`)
+
+### 1. Time-Extrapolated Spatial Refinement (`results/refinement/periodic.sh`, 24 FP64 CUDA runs)
+
+Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 s`) isolates spatial error from Newmark temporal dispersion. Compared against the exact 1D fourth-order SEM modal solution (`results/refinement/modal.py`):
+
+| Wave | Elements | `raw` (`dt=1.25 ms`) | `fine_extrapolated` | `order` | `space_only` | `space_order` | `discrete_difference` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P | `8` | `4.1171e-4` | `5.6319e-4` | — | `5.6313e-4` | — | `3.8632e-14` |
+| P | `12` | `2.2535e-4` | `1.7096e-5` | `8.6192` | `1.7089e-5` | `8.6200` | `7.2899e-13` |
+| P | `16` | `2.4058e-4` | `5.3130e-6` | `4.0625` | `5.2499e-6` | `4.1024` | `8.4459e-13` |
+| P | `24` | `2.4217e-4` | `5.0376e-7` | `5.8101` | `4.3098e-7` | `6.1655` | `3.6512e-12` |
+| S | `8` | `2.4126e-2` | `2.4367e-2` | — | `2.4367e-2` | — | `8.0808e-14` |
+| S | `12` | `7.5799e-4` | `9.9669e-4` | `7.8837` | `9.9668e-4` | `7.8837` | `2.1992e-13` |
+| S | `16` | `1.5641e-4` | `1.1866e-4` | `7.3975` | `1.1866e-4` | `7.3978` | `9.0285e-14` |
+| S | `24` | `2.3837e-4` | `7.0957e-6` | `6.9471` | `7.0726e-6` | `6.9550` | `1.0484e-12` |
+
+(Evaluated via inline read-only script prepending `x=0` to the wrapped deduplicated-node `.npz` coordinates — see Known Limitations.)
+
+### 2. Space-Time Convergence, Energy & Dispersion (`results/periodic/suite.sh`, 10 FP64 CUDA runs)
+
+- **Command**: `SEM_BIN_DIR="$PWD/bin" bash results/periodic/suite.sh` (31 frames per case, `0–15 s`, `output_dt = 0.5 s`; `3,720` error records, `310` dispersion records, `310` energy records, **0 non-finite**).
+
+| Case | Solve (s) | Max `\|energy drift\|` | Max `\|phase_rad\|` | Max `\|amp_change\|` | Max `leakage` | `disp L2` (`15 s`) | `vel L2` (`15 s`) | `acc L2` (`15 s`) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `P12_0.00125` | `6.9` | `2.370e-12` | `2.2534e-4` | `4.333e-10` | `2.375e-15` | `2.2535e-4` | `2.2931e-4` | `5.3201e-4` |
+| `P24_0.00125` | `60.8` | `8.216e-14` | `2.4217e-4` | `4.161e-13` | `2.483e-15` | `2.4217e-4` | `2.4217e-4` | `2.4476e-4` |
+| `P48_0.00125` | `496.3` | `5.265e-13` | `2.4224e-4` | `5.336e-13` | `2.600e-15` | `2.4224e-4` | `2.4224e-4` | `2.4224e-4` |
+| `P48_0.0025` | `250.6` | `4.579e-13` | `9.6900e-4` | `2.920e-11` | `2.072e-15` | `9.6900e-4` | `9.6894e-4` | `9.6900e-4` |
+| `P48_0.005` | `128.8` | `7.909e-13` | `3.8767e-3` | `1.854e-9` | `2.120e-15` | `3.8767e-3` | `3.8757e-3` | `3.8767e-3` |
+| `S12_0.00125` | `7.4` | `8.344e-11` | `7.4213e-4` | `5.954e-7` | `2.374e-15` | `7.5799e-4` | `1.1385e-3` | `3.0405e-3` |
+| `S24_0.00125` | `69.2` | `6.106e-13` | `2.3829e-4` | `7.768e-11` | `2.494e-15` | `2.3837e-4` | `2.4072e-4` | `2.4991e-4` |
+| `S48_0.00125` | `515.0` | `6.861e-13` | `2.4222e-4` | `5.730e-13` | `2.605e-15` | `2.4222e-4` | `2.4222e-4` | `2.4263e-4` |
+| `S48_0.0025` | `264.6` | `6.948e-13` | `9.6899e-4` | `2.888e-11` | `2.077e-15` | `9.6899e-4` | `9.6893e-4` | `9.6907e-4` |
+| `S48_0.005` | `132.2` | `9.324e-13` | `3.8767e-3` | `1.854e-9` | `2.123e-15` | `3.8767e-3` | `3.8757e-3` | `3.8767e-3` |
+
+- **Observed temporal orders at `48³` (`5.0 → 2.5 → 1.25 ms`, `t = 15 s`, `component = all`)**:
+  - **P wave**: `displacement` `2.0003 / 2.0001` (`L1/L2/Linf`), `velocity` `2.0000 / 2.0000–2.0011`, `acceleration` `2.0001–2.0003 / 1.9999–2.0012` (exact 2nd-order Newmark).
+  - **S wave**: `displacement` `2.0003 / 2.0001` (`L1/L2/Linf`), `velocity` `1.9973–2.0000 / 1.9906–2.0001`, `acceleration` `1.9980–2.0002 / 1.9806–1.9978` (exact 2nd-order Newmark).
+- **Fixed-`dt = 1.25 ms` spatial plateau**: `12³ → 24³ → 48³` displacement/velocity errors converge to the Newmark temporal phase floor `2.422e-4 rad`, consistent with the Richardson-extrapolated spatial error (`5.04e-7` P / `7.10e-6` S at `24³`).
+
 ## Automated Test Suite & Pipeline Checks
 
+- `source scripts/env.sh && ctest --test-dir build-debug --output-on-failure`: **49/49 passed, 0 failed** (1.40 s, 12 Catch2 targets including `test_element_cuda` and 2-rank MPI `test_exchange`)
 - `source scripts/env.sh && .venv/bin/pytest tests -q`: **260 passed, 2 skipped** (15.53 s)
 - `bash scripts/run_all_examples.sh --dry-run`: lists `examples/canonical/{halfspace,layer,fullspace-cubic}` (PASS)
 - `forward.sh --check` across all 19 verification/study/canonical entries (PASS)
@@ -135,15 +267,20 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 ## Validation Boundaries & Known Limitations
 
 1. **Full-space error decomposition**: Reference-time handling errors are isolated, but residual discrepancies are not yet decomposed into source representation, spatial discretization, and boundary effects.
-1. **Grid convergence studies**: Three-grid centered-vertical-force tests show monotonic error reduction with fixed 26 stations, timestep, and PML width; the five-grid eccentric-force slight uptick at the finest level is not yet separated.
+1. **Grid convergence studies**: Five-grid `meshsize` (`18³–28³`, 64 fixed receivers) shows monotonic decrease/plateau (`scale-fitted L2 = 0.0041 -> 0.0028 -> 0.0024 -> 0.0024 -> 0.0023`, `mean_l2 = 0.0039 -> 0.0030 -> 0.0027 -> 0.0026 -> 0.0026`); residual error at the finest grid is dominated by fixed timestep / PML width / source representation rather than mesh spacing.
 1. **Strict surface vs shallow source**: Surface vs 1 m continuity checks only establish proximity; spectral-order verification for strict surface sources and refined reference checks for the 1 km baseline remain pending.
 1. **Layered interface sources**: PyFK rejects exact free-surface sources and uses a 1 m depth approximation for 0 m SEM cases. Exact 500 m interface point source was checked on 22×22×11 (0.15% vs PyFK 499.9/500.1 m); exact 1 km interface source on 50×50×25 is untested.
 1. **Finite Q & LOH variants**: Current `loh1`/`loh3` benchmarks use point forces and cannot be compared directly against original moment-tensor reference waveforms. Higher-frequency broadband multi-layer SLS remains uncovered.
 1. **Multi-GPU halo exchange**: Single-GPU CUDA vs CPU-MPI consistency and single-GPU `*_mpi_cuda` rank reduction are verified; cross-GPU MPI halo exchange requires verification on hosts with `>= 2` GPUs.
 1. **Restart/resume scope**: C-PML, SLS, and station shard resume consistency (`tests/test_restart_trajectory.py`) are verified on small grids only (not large production runs).
-1. **Periodic plane-wave spatial convergence**: FP32 P-wave time-extrapolated error turns upward from 16³ to 24³ (observed order −0.28); use FP64 (`--double`) for fine-grid spatial convergence studies. Oblique 3D P/S waves on smoothly deformed meshes with full non-diagonal `dxi_dx` and monotonic `N=2,3,4` spectral order convergence are verified in `examples/verification/oblique-deformed` (CUDA + 2-rank CPU MPI).
+1. **Periodic plane-wave spatial convergence**: FP32 P-wave time-extrapolated error turns upward from 16³ to 24³ (observed order −0.28); FP64 (`--double`) eliminates this roundoff floor (`results/refinement/periodic.sh`: P `8³→24³` reaches `5.04e-7` with order `5.81`, S reaches `7.10e-6` with order `6.95`, exact modal agreement `<= 3.65e-12`; `results/periodic/suite.sh`: exact 2nd-order Newmark temporal convergence `1.98–2.00` at `48³`). Oblique 3D P/S waves on smoothly deformed meshes with full non-diagonal `dxi_dx` and monotonic `N=2,3,4` spectral order convergence are verified in `examples/verification/oblique-deformed` (CUDA + 2/4/8-rank CPU MPI).
 1. **Large layered horizontal refinement**: Archived refined records end at 7.3 s; 7.3–10 s remains uncompared.
 1. **Non-uniform grid PML width**: Structured rectangular grids compute one PML width per face from actual outer element spans; asymmetric stretched meshes and 20 s stability are verified in `examples/verification/cpml-nonuniform` (`late/peak <= 1.5e-4`), and grazing-incidence reflections vs `expanded` are verified in `examples/verification/grazing` (`global=0.17%`, `max_station=1.68%`). Spatially varying PML width along a face remains unverified.
 1. **Elastic & viscoelastic interface scope**: Planar elastic Zoeppritz mode conversion and supercritical evanescent transmission are verified (`0.080%–0.176%` fine-grid relative L2); planar viscoelastic P-SV and SH interfaces across contrasting moduli and `(Q_mu, Q_kappa)` are verified in `examples/verification/visco-interface` (Zoeppritz ratio errors `<= 5.1e-4`, interface normal traction `0.29%` P-SV / `1.61%` SH). Curved, non-planar, and anisotropic interfaces remain unverified.
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
+1. **Known test-script mismatches (unpatched during zero-edit verification)**:
+   - `examples/verification/finite-q-p/run.sh` invokes `mpirun -n 2` for CPU runs, whereas `benchmark.hpp` sets `config.n_ranks = 8`; running manually with `mpirun -n 8` matches CUDA to 6 significant digits.
+   - `results/refinement/space.py` assigns `node_x[cell2output_node] = coords[:, 0]` on deduplicated periodic nodes, collapsing `x = 0` into `x = 15000` (length `4*elements` instead of `4*elements + 1`), triggering the coordinate assertion in `results/refinement/modal.py`; the saved `.npz` data is exact (`discrete_difference <= 3.65e-12` when prepending `x = 0`).
+   - `reference_solvers/build.sh` references the pre-reorganization path `../examples/layer/.venv/bin/python` (and PyFK requires Python 3.8/3.9), so external PyFK/SeisCL cross-checks remain deferred.
+   - `.venv` does not include `matplotlib`; `results/periodic/report.py` plotting is skipped in favor of direct CSV/`numpy` verification.
