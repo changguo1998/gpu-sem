@@ -3,7 +3,7 @@ set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${CASE_DIR}/../../.." && pwd)"
-PYFK_PYTHON="${PROJECT_ROOT}/examples/canonical/layer/.venv/bin/python"
+PYFK_PYTHON="${PYFK_PYTHON:-${PROJECT_ROOT}/examples/canonical/layer/.venv/bin/python}"
 
 if [ ! -x "${PYFK_PYTHON}" ]; then
 	echo "ERROR: PyFK environment not found at ${PYFK_PYTHON}" >&2

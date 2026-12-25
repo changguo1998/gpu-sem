@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="${SCRIPT_DIR}"
 
 # PyFK Python from the local environment
-PYFK_PYTHON="${SCRIPT_DIR}/.venv/bin/python"
+PYFK_PYTHON="${PYFK_PYTHON:-${SCRIPT_DIR}/.venv/bin/python}"
 MEMLIMIT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/scripts/with_mem_limit.sh"
 if [ ! -x "${PYFK_PYTHON}" ]; then
 	echo "ERROR: pyfk environment not found at ${PYFK_PYTHON}"

@@ -264,6 +264,10 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 - `bash scripts/run_all_examples.sh --dry-run`: lists `examples/canonical/{halfspace,layer,fullspace-cubic}` (PASS)
 - `forward.sh --check` across all 19 verification/study/canonical entries (PASS)
 - `.venv/bin/ruff check examples tests preprocess tools`: All checks passed
+- `OPENBLAS_NUM_THREADS=1 reference_solvers/.venv/bin/python -B reference_solvers/tests/check.py`: **PASS**
+  - Complex SLS `moduli` (`Q_s/Q_k = 20/1e9, 1e9/10, 20/10, 1e9/1e9`): max rel err `4.49e-16` (`2.76e-17` elastic limit)
+  - SeisCL 3D `displacement` (`x/y/z`): `1.76e-15 / 1.73e-15 / 1.80e-15`; `Stokes` velocity: ratio `1.0000000000000000–1.0000000000000002`, rel L2 `2.31e-14–2.32e-14`
+  - Layered PyFK elastic limit (`Q = 1e9` vs exact `tau_epsilon == tau_sigma`): `layer = 2.01e-9`, `halfspace = 7.26e-10` (`rtol=1e-8, atol=1e-8 * peak`)
 
 ## Validation Boundaries & Known Limitations
 
@@ -280,6 +284,6 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 1. **Elastic & viscoelastic interface scope**: Planar elastic Zoeppritz mode conversion and supercritical evanescent transmission are verified (`0.080%–0.176%` fine-grid relative L2); planar viscoelastic P-SV and SH interfaces across contrasting moduli and `(Q_mu, Q_kappa)` are verified in `examples/verification/visco-interface` (Zoeppritz ratio errors `<= 5.1e-4`, interface normal traction `0.29%` P-SV / `1.61%` SH). Curved, non-planar, and anisotropic interfaces remain unverified.
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
-1. **External reference & optional plotting dependencies**:
-   - `reference_solvers/build.sh` defaults to `../.venv/bin/python` (override via `REFERENCE_SOLVER_PYTHON`); PyFK still requires Python 3.8/3.9, so external PyFK/SeisCL cross-checks remain deferred.
-   - `.venv` omits optional `matplotlib`; `results/periodic/report.py` skips PNG plotting while still verifying CSV coverage and writing `convergence.csv`.
+1. **External reference & plotting dependencies**:
+   - `reference_solvers/build.sh` defaults to `../examples/canonical/layer/.venv/bin/python` (override via `REFERENCE_SOLVER_PYTHON`). Python 3.9.25 PyFK/SeisCL environments (`examples/canonical/layer/.venv`, `examples/studies/layer-shallow-source/.venv`, `reference_solvers/.venv` with `pyfk==0.3.0`, `numpy==1.26.4`, `scipy==1.13.1`, `obspy==1.5.2`, `cython==0.29.37`, `setuptools==69.5.1`) are installed and pass `reference_solvers/tests/check.py`; end-to-end SEM-vs-PyFK/SeisCL case runs can now be executed directly.
+   - Plotting scripts (`examples/_shared/plot_compare.py`, `results/periodic/report.py`, `examples/studies/halfspace-50x50x25/summarize_reference_convergence.py`) prefer `gnuplot` (`pngcairo` / `svg`), falling back to optional `matplotlib` only if `gnuplot` is unavailable. `.venv` intentionally omits `matplotlib`.

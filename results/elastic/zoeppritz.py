@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -26,7 +27,23 @@ from preprocess.gll_geometry import gll_quadrature_points, gll_weights
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RESULTS_DIR = Path(__file__).resolve().parent
-DEFAULT_SOLVER = PROJECT_ROOT / "bin-debug" / "sem_solver_elastic_cuda"
+
+
+def resolve_solver(binary_name: str = "sem_solver_elastic_cuda") -> Path:
+    """Resolve the solver binary honoring SEM_BIN_DIR, then bin/, then bin-debug/."""
+    candidates: list[Path] = []
+    bin_dir_env = os.environ.get("SEM_BIN_DIR")
+    if bin_dir_env:
+        candidates.append(Path(bin_dir_env) / binary_name)
+    candidates.append(PROJECT_ROOT / "bin" / binary_name)
+    candidates.append(PROJECT_ROOT / "bin-debug" / binary_name)
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return PROJECT_ROOT / "bin" / binary_name
+
+
+DEFAULT_SOLVER = resolve_solver()
 
 
 @dataclass(frozen=True)
@@ -813,10 +830,11 @@ def run_case_mesh(
     case: ObliqueCaseConfig,
     nx_elements: int,
     ny_elements: int,
-    solver_path: Path = DEFAULT_SOLVER,
+    solver_path: Path | None = None,
     work_root: Path | None = None,
 ) -> list[dict[str, object]]:
     """Run one 3D SEM oblique interface test and return Zoeppritz metric rows."""
+    resolved_solver = resolve_solver() if solver_path is None else Path(solver_path)
     use_default_root = work_root is None
     tmp_root = PROJECT_ROOT / "tmp" / "zoeppritz" if use_default_root else Path(work_root)
     created_root = use_default_root and not tmp_root.exists()
@@ -828,7 +846,7 @@ def run_case_mesh(
                 _build_mesh_and_write_inputs(work_dir, case, nx_elements, ny_elements)
             )
             subprocess.run(
-                [str(solver_path), "--output-dir", "output", "--resume"],
+                [str(resolved_solver), "--output-dir", "output", "--resume"],
                 cwd=work_dir,
                 check=True,
                 capture_output=True,

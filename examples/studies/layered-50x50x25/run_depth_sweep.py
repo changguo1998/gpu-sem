@@ -15,6 +15,19 @@ PREPROCESS_BUILD = ROOT / "build/preprocess-layered-50x50x25"
 PREPROCESS_BIN = PREPROCESS_BUILD / "bin/sem_preprocess"
 
 
+def _resolve_solver(binary_name: str) -> Path:
+    candidates: list[Path] = []
+    bin_dir_env = os.environ.get("SEM_BIN_DIR")
+    if bin_dir_env:
+        candidates.append(Path(bin_dir_env) / binary_name)
+    candidates.append(ROOT / "bin" / binary_name)
+    candidates.append(ROOT / "bin-debug" / binary_name)
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return ROOT / "bin" / binary_name
+
+
 def run(command, log_path, environment, cwd=CASE):
     started = time.monotonic()
     with log_path.open("w") as log:
@@ -119,7 +132,7 @@ def main():
         # Run single 3D force vector forward solve with station output.
         (CASE / "output").mkdir(parents=True, exist_ok=True)
         run(
-            [str(ROOT / "bin-debug/sem_solver_elastic_cuda"), "--output-dir", "output"],
+            [str(_resolve_solver("sem_solver_elastic_cuda")), "--output-dir", "output"],
             destination / "forward.log",
             run_environment,
         )

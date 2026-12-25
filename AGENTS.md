@@ -39,6 +39,7 @@ Engineering conventions, module contracts, and documentation index for the repos
 - **Console scripts & pipeline config**: Entry points (`gmsh-to-hdf5`) live in root `pyproject.toml` `[project.scripts]` and install via `gpu-sem`, not `gpu-sem-preprocess`. Pipeline `compare.sh` scripts read `N_RANKS` and runtime parameters from `config.py`.
 - **Large-domain baseline**: New large-domain studies follow `examples/studies/halfspace-50x50x25`: 50×50×25 one-kilometre elements, free surface, 5-element side/bottom C-PML, and a 1 Hz source buried 1 km below the free surface offset to roughly one-third of the physical x extent. Material functions may vary. For cross-model comparisons with `examples/studies/layered-50x50x25`, set both `SEM_SOURCE_DEPTH_M` to `100` m to avoid placing the source on the 1 km interface.
 - **Formatting**: Run `bash format.sh` before staging or committing (requires `.venv` with ruff/mdformat and Spack `llvm` for clang-format). Do not format upstream source trees fetched under `reference_solvers/`. Keep `tmp/` clean before committing or running full-repo checks.
+- **Plotting**: Plotting scripts prefer `gnuplot` (`pngcairo` / `svg`), falling back to optional `matplotlib` only if `gnuplot` is unavailable. Do not add `matplotlib` as a required dependency in `.venv`.
 
 ## Module Contracts
 

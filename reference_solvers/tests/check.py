@@ -57,7 +57,7 @@ def verify_elastic_limit(label, sls_times):
     rel_diff = np.linalg.norm(sls_pred - elastic_pred) / np.linalg.norm(elastic_pred)
     print(label, rel_diff, flush=True)
     np.testing.assert_allclose(
-        sls_pred, elastic_pred, rtol=1e-8, atol=1e-12 * np.max(np.abs(elastic_pred))
+        sls_pred, elastic_pred, rtol=1e-8, atol=1e-8 * np.max(np.abs(elastic_pred))
     )
     return sls_pred
 

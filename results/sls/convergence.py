@@ -363,7 +363,7 @@ def _run_fullspace_case(spec: dict[str, object], cache_dir: Path) -> dict[str, n
             env["OMP_NUM_THREADS"] = "8"
             env["OPENBLAS_NUM_THREADS"] = "1"
             env["NUMPY_MADVISE_HUGEPAGE"] = "0"
-            env["SEM_BIN_DIR"] = str(PROJECT_ROOT / "bin")
+            env["SEM_BIN_DIR"] = env.get("SEM_BIN_DIR", str(PROJECT_ROOT / "bin"))
             subprocess.run(
                 [
                     sys.executable,
@@ -546,7 +546,7 @@ attenuation_reference_frequency_hz = 1.0
             env["OMP_NUM_THREADS"] = "8"
             env["OPENBLAS_NUM_THREADS"] = "1"
             env["NUMPY_MADVISE_HUGEPAGE"] = "0"
-            env["SEM_BIN_DIR"] = str(PROJECT_ROOT / "bin")
+            env["SEM_BIN_DIR"] = env.get("SEM_BIN_DIR", str(PROJECT_ROOT / "bin"))
             subprocess.run(
                 [
                     sys.executable,

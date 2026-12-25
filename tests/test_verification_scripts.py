@@ -98,6 +98,160 @@ def test_summarize_reference_convergence_2d_without_matplotlib(
     assert (output_dir / "halfspace-reference-components.csv").is_file()
     assert (output_dir / "halfspace-reference-windows.csv").is_file()
     assert not (PROJECT_ROOT / "docs/test-reports").exists()
+    svg_path = output_dir / "halfspace-reference-waveforms.svg"
+    png_path = cache_dir / "waveforms.png"
+    assert svg_path.is_file() and "<svg" in svg_path.read_text(encoding="utf-8")
+    assert png_path.is_file() and png_path.read_bytes().startswith(b"\x89PNG")
+
+    no_plot_output = tmp_path / "summary_no_plot"
+    monkeypatch.setattr(summarizer, "_find_gnuplot", lambda: None)
+    exit_code = summarizer.main(
+        ["--cache-dir", str(cache_dir), "--output-dir", str(no_plot_output)]
+    )
+    assert exit_code == 0
+    assert (no_plot_output / "halfspace-reference-convergence.csv").is_file()
+    assert (no_plot_output / "halfspace-reference-components.csv").is_file()
+    assert (no_plot_output / "halfspace-reference-windows.csv").is_file()
+
+
+def test_plot_compare_generates_png_with_gnuplot(tmp_path: Path) -> None:
+    wrapper_path = PROJECT_ROOT / "examples/canonical/halfspace/plot_compare.py"
+    plot_compare = _load_module("halfspace_plot_compare_test", wrapper_path)
+
+    time_s = np.linspace(0.0, 2.0, 21, dtype=np.float64)
+    reference_vector = np.column_stack([np.sin(time_s), np.zeros_like(time_s), np.cos(time_s)])
+    sem_vector = reference_vector * 1.02
+    vector_npz = tmp_path / "vector.npz"
+    np.savez(
+        vector_npz,
+        time=time_s,
+        reference_displacement=reference_vector,
+        sem_displacement=sem_vector,
+    )
+    vector_out = tmp_path / "out_vector"
+    assert plot_compare.main(["--input", str(vector_npz), "--output-dir", str(vector_out)]) == 0
+    for suffix in ("raw", "normalized"):
+        png_path = vector_out / f"compare_displacement_{suffix}.png"
+        assert png_path.is_file() and png_path.read_bytes().startswith(b"\x89PNG")
+
+    reference_tensor = np.zeros((time_s.size, 3, 3), dtype=np.float64)
+    for index in range(3):
+        reference_tensor[:, index, index] = np.sin(time_s + 0.2 * index)
+    tensor_npz = tmp_path / "tensor.npz"
+    np.savez(
+        tensor_npz,
+        time=time_s,
+        reference_displacement=reference_tensor,
+        sem_displacement=reference_tensor * 0.99,
+    )
+    tensor_out = tmp_path / "out_tensor"
+    assert plot_compare.main(["--input", str(tensor_npz), "--output-dir", str(tensor_out)]) == 0
+    for suffix in ("raw", "normalized"):
+        png_path = tensor_out / f"compare_displacement_{suffix}.png"
+        assert png_path.is_file() and png_path.read_bytes().startswith(b"\x89PNG")
+
+
+def test_periodic_report_generates_csv_and_png_with_gnuplot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report_path = PROJECT_ROOT / "results/periodic/report.py"
+    report = _load_module("periodic_report_test", report_path)
+    monkeypatch.setattr(report, "ROOT", tmp_path)
+
+    specs = [
+        (wave, elements, interval)
+        for wave in "PS"
+        for elements, interval in [
+            (12, 0.00125),
+            (24, 0.00125),
+            (48, 0.00125),
+            (48, 0.0025),
+            (48, 0.005),
+        ]
+    ]
+    cases = [
+        {
+            "case": f"{wave}{elements}_{interval}",
+            "wave": wave,
+            "elements": str(elements),
+            "dt_s": str(interval),
+        }
+        for wave, elements, interval in specs
+    ]
+    times = [index / 2 for index in range(31)]
+    errors = []
+    dispersion = []
+    energy = []
+    for row in cases:
+        elements = int(row["elements"])
+        interval = float(row["dt_s"])
+        base_error = 1.0e-3 * (12.0 / elements) ** 2 + 1.0e-4 * (interval / 0.00125) ** 2
+        for time_s in times:
+            dispersion.append(
+                {
+                    "case": row["case"],
+                    "time_s": str(time_s),
+                    "amplitude_change": str(1.0e-6 * time_s),
+                    "phase_rad": str(base_error * (time_s + 0.1)),
+                    "speed_change": str(1.0e-7 * time_s),
+                    "leakage": "0.0",
+                }
+            )
+            energy.append(
+                {
+                    "case": row["case"],
+                    "time_s": str(time_s),
+                    "kinetic_J": "1.0",
+                    "potential_J": "1.0",
+                    "relative_change": str(1.0e-12 * time_s),
+                }
+            )
+            for field in report.FIELDS:
+                for component in ("x", "y", "z", "all"):
+                    errors.append(
+                        {
+                            "case": row["case"],
+                            "time_s": str(time_s),
+                            "field": field,
+                            "component": component,
+                            "L1": str(base_error * 0.9),
+                            "L2": str(base_error),
+                            "Linf": str(base_error * 1.1),
+                        }
+                    )
+
+    report.verify(cases, errors, dispersion, energy)
+    report.orders(cases, errors)
+    report.histories(cases, dispersion, energy)
+
+    assert (tmp_path / "convergence.csv").is_file()
+    for name in ("space", "time", "phase_rad", "amplitude_change", "relative_change", "leakage"):
+        png_path = tmp_path / f"{name}.png"
+        assert png_path.is_file() and png_path.read_bytes().startswith(b"\x89PNG")
+
+
+def test_solver_path_resolution_honors_sem_bin_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    custom_bin = tmp_path / "custom_bin"
+    custom_bin.mkdir()
+    fake_solver = custom_bin / "sem_solver_elastic_cuda"
+    fake_solver.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_solver.chmod(0o755)
+    monkeypatch.setenv("SEM_BIN_DIR", str(custom_bin))
+
+    layered_sweep = _load_module(
+        "layered_sweep_resolve_test",
+        PROJECT_ROOT / "examples/studies/layered-50x50x25/run_depth_sweep.py",
+    )
+    elastic_interface = _load_module(
+        "elastic_interface_resolve_test", PROJECT_ROOT / "results/elastic/interface.py"
+    )
+    from results.elastic import zoeppritz
+
+    assert layered_sweep._resolve_solver("sem_solver_elastic_cuda") == fake_solver
+    assert elastic_interface._resolve_solver("sem_solver_elastic_cuda") == fake_solver
+    assert zoeppritz.resolve_solver("sem_solver_elastic_cuda") == fake_solver
 
 
 def test_run_depth_sweep_imports_cleanly_with_build_dir() -> None:

@@ -15,6 +15,19 @@ root = folder.parents[1]
 periodic = runpy.run_path(str(root / "examples/verification/periodic/run.py"))
 
 
+def _resolve_solver(binary_name: str) -> Path:
+    candidates: list[Path] = []
+    bin_dir_env = os.environ.get("SEM_BIN_DIR")
+    if bin_dir_env:
+        candidates.append(Path(bin_dir_env) / binary_name)
+    candidates.append(root / "bin" / binary_name)
+    candidates.append(root / "bin-debug" / binary_name)
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return root / "bin" / binary_name
+
+
 def run(axis, count):
     args = SimpleNamespace(
         elements=count,
@@ -44,7 +57,9 @@ def run(axis, count):
         x = field["coords"][..., 0].ravel()
     Path("output").mkdir(parents=True, exist_ok=True)
     Path("log").mkdir(exist_ok=True)
-    subprocess.run([root / "bin/sem_solver_elastic_cuda", "--output-dir", "output"], check=True)
+    subprocess.run(
+        [_resolve_solver("sem_solver_elastic_cuda"), "--output-dir", "output"], check=True
+    )
 
     # Subtract the initial interface displacement from each travelling wave.
     with h5py.File("output/wavefield_map_0.h5") as wavefield_map:
@@ -80,11 +95,12 @@ def run(axis, count):
     )
 
 
-for component in "xy":
-    for size in (8, 12, 16):
-        with tempfile.TemporaryDirectory(dir=root / "tmp") as work:
-            os.chdir(work)
-            try:
-                run(component, size)
-            finally:
-                os.chdir(root)
+if __name__ == "__main__":
+    for component in "xy":
+        for size in (8, 12, 16):
+            with tempfile.TemporaryDirectory(dir=root / "tmp") as work:
+                os.chdir(work)
+                try:
+                    run(component, size)
+                finally:
+                    os.chdir(root)
