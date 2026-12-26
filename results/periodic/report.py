@@ -1,9 +1,12 @@
 """Check record coverage, tabulate observed orders and plot periodic tests."""
 
+import argparse
 import csv
 import itertools
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -51,8 +54,18 @@ def _guard_range(values: list[float], *, log_scale: bool = False) -> tuple[float
     return low - margin, high + margin
 
 
-def read(name):
-    with (ROOT / (name + ".csv")).open() as stream:
+def _resolve_root_dir(out_dir: Path | None = None) -> Path:
+    if out_dir is not None:
+        return out_dir.resolve()
+    env_dir = os.environ.get("SEM_PERIODIC_OUT_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).resolve()
+    return ROOT
+
+
+def read(name, out_dir: Path | None = None):
+    target_dir = _resolve_root_dir(out_dir)
+    with (target_dir / (name + ".csv")).open() as stream:
         return list(csv.DictReader(stream))
 
 
@@ -229,7 +242,8 @@ def _plot_histories_gnuplot(
         subprocess.run([gnuplot_bin, str(script_path)], check=True, capture_output=True, text=True)
 
 
-def orders(cases, errors):
+def orders(cases, errors, out_dir: Path | None = None):
+    target_dir = _resolve_root_dir(out_dir)
     final = {
         (row["case"], row["field"]): row
         for row in errors
@@ -238,7 +252,7 @@ def orders(cases, errors):
     gnuplot_bin = _find_gnuplot()
     use_matplotlib = gnuplot_bin is None and plt is not None
 
-    with (ROOT / "convergence.csv").open("w", newline="") as stream:
+    with (target_dir / "convergence.csv").open("w", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(["study", "coarse", "fine", "field", "norm", "order"])
         for study, title in [("space", "空间"), ("time", "时间")]:
@@ -291,16 +305,17 @@ def orders(cases, errors):
             if gnuplot_bin is not None:
                 _plot_orders_gnuplot(
                     gnuplot_bin,
-                    ROOT / (study + ".png"),
+                    target_dir / (study + ".png"),
                     title + "细化与末帧位移相对误差",
                     xlabel,
                     panel_series,
                 )
             elif figure is not None:
-                figure.savefig(ROOT / (study + ".png"), dpi=150)
+                figure.savefig(target_dir / (study + ".png"), dpi=150)
 
 
-def histories(cases, dispersion, energy):
+def histories(cases, dispersion, energy, out_dir: Path | None = None):
+    target_dir = _resolve_root_dir(out_dir)
     gnuplot_bin = _find_gnuplot()
     if gnuplot_bin is None and plt is None:
         print("Skipping plots (neither gnuplot nor matplotlib available)")
@@ -327,7 +342,9 @@ def histories(cases, dispersion, energy):
                     label = "{}³ / {:g} ms".format(row["elements"], float(row["dt_s"]) * 1000)
                     curves.append((label, pairs))
                 panel_curves[wave] = curves
-            _plot_histories_gnuplot(gnuplot_bin, ROOT / (metric + ".png"), title, panel_curves)
+            _plot_histories_gnuplot(
+                gnuplot_bin, target_dir / (metric + ".png"), title, panel_curves
+            )
             continue
 
         figure, axes = panels(title)
@@ -346,11 +363,23 @@ def histories(cases, dispersion, energy):
                 )
             axis.set_xlabel("时间（s）")
             axis.legend(fontsize=8)
-        figure.savefig(ROOT / (metric + ".png"), dpi=150)
+        figure.savefig(target_dir / (metric + ".png"), dpi=150)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out_dir_pos", nargs="?", type=Path, default=None)
+    parser.add_argument("--dir", "--out-dir", dest="out_dir", type=Path, default=None)
+    parsed = parser.parse_args(argv)
+    target_dir = parsed.out_dir if parsed.out_dir is not None else parsed.out_dir_pos
+    cases, errors, dispersion, energy = (
+        read(name, out_dir=target_dir) for name in ("manifest", "errors", "dispersion", "energy")
+    )
+    verify(cases, errors, dispersion, energy)
+    orders(cases, errors, out_dir=target_dir)
+    histories(cases, dispersion, energy, out_dir=target_dir)
+    return 0
 
 
 if __name__ == "__main__":
-    cases, errors, dispersion, energy = map(read, ["manifest", "errors", "dispersion", "energy"])
-    verify(cases, errors, dispersion, energy)
-    orders(cases, errors)
-    histories(cases, dispersion, energy)
+    raise SystemExit(main(sys.argv[1:]))

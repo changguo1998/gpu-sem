@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import csv
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -317,13 +316,16 @@ def _extract_traces(
     }
 
 
-def _run_fullspace_case(spec: dict[str, object], cache_dir: Path) -> dict[str, np.ndarray]:
+def _run_fullspace_case(
+    spec: dict[str, object], cache_dir: Path, work_parent: Path | None = None
+) -> dict[str, np.ndarray]:
     name = str(spec["name"])
     cache_path = cache_dir / f"{name}.npz"
     if cache_path.is_file():
         return dict(np.load(cache_path))
 
-    tmp_root = PROJECT_ROOT / "tmp" / "sls-conv"
+    use_default_root = work_parent is None
+    tmp_root = PROJECT_ROOT / "tmp" / "sls-conv" if use_default_root else work_parent
     tmp_root.mkdir(parents=True, exist_ok=True)
     use_mpi = bool(spec.get("use_mpi", False))
     n_ranks = int(spec.get("n_ranks", 8))
@@ -393,10 +395,11 @@ def _run_fullspace_case(spec: dict[str, object], cache_dir: Path) -> dict[str, n
                 use_mpi=use_mpi,
             )
     finally:
-        try:
-            tmp_root.rmdir()
-        except OSError:
-            pass
+        if use_default_root:
+            try:
+                tmp_root.rmdir()
+            except OSError:
+                pass
     cache_dir.mkdir(parents=True, exist_ok=True)
     np.savez(cache_path, **data)
     return data
@@ -443,7 +446,7 @@ def _trace_metrics(
 
 
 def _run_surface_wide_case(
-    name: str, cache_dir: Path, archive_dir: Path = SLS_DIR
+    name: str, cache_dir: Path, archive_dir: Path = SLS_DIR, work_parent: Path | None = None
 ) -> dict[str, np.ndarray]:
     """Run expanded 34x34x15 viscoelastic half-space (5-layer C-PML, exact mesh spacing)."""
     cache_path = cache_dir / f"{name}.npz"
@@ -533,7 +536,8 @@ q_kappa = 20.0
 n_sls = 3
 attenuation_reference_frequency_hz = 1.0
 """
-    tmp_root = PROJECT_ROOT / "tmp" / "sls-conv"
+    use_default_root = work_parent is None
+    tmp_root = PROJECT_ROOT / "tmp" / "sls-conv" if use_default_root else work_parent
     tmp_root.mkdir(parents=True, exist_ok=True)
     solver_path = _resolve_solver("sem_solver_viscoelastic_cuda")
     try:
@@ -576,10 +580,11 @@ attenuation_reference_frequency_hz = 1.0
                 use_mpi=False,
             )
     finally:
-        try:
-            tmp_root.rmdir()
-        except OSError:
-            pass
+        if use_default_root:
+            try:
+                tmp_root.rmdir()
+            except OSError:
+                pass
     cache_dir.mkdir(parents=True, exist_ok=True)
     np.savez(cache_path, **data)
     return data
@@ -691,7 +696,8 @@ def main(argv: list[str] | None = None) -> int:
     if "surface_wide" in selected:
         _require_surface_archives(args.archive_dir)
 
-    cache_dir = PROJECT_ROOT / "tmp" / "sls-conv-cache"
+    tmp_base = PROJECT_ROOT / "tmp"
+    tmp_base.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, object]] = []
     specs = _build_fullspace_specs()
 
@@ -699,76 +705,44 @@ def main(argv: list[str] | None = None) -> int:
     ref_cache: dict[str, np.ndarray] = {}
     pml10_cache: dict[str, dict[str, np.ndarray]] = {}
 
-    if "pml_scan" in selected:
-        for spec in specs:
-            if spec["group"] != "pml_scan":
-                continue
-            name = str(spec["name"])
-            label = name.split("_")[0]
-            data = _run_fullspace_case(spec, cache_dir)
-            ref_key = (
-                f"{label}_{len(data['stf_values'])}_{round(float(data['solver_dt_s']) * 1.0e6)}"
-            )
-            if ref_key not in ref_cache:
-                ref_cache[ref_key] = _compute_reference_seiscl(
-                    data["tau_times"],
-                    data["stf_t"],
-                    data["stf_values"],
-                    data["offsets"],
-                    data["time_s"],
-                )
-            ref = ref_cache[ref_key]
-            if name.endswith("_pml10"):
-                pml10_cache[label] = data
-            for pt_idx in range(len(data["offsets"])):
-                metrics = _trace_metrics(
-                    data["displacement"][:, pt_idx],
-                    ref[:, pt_idx],
-                    data["time_s"],
-                    late_split_s=4.0,
-                )
-                rows.append(
-                    {
-                        "group": "pml_scan",
-                        "case": name,
-                        "reference": "SeisCL",
-                        "point": pt_idx,
-                        "solver_dt_ms": float(data["solver_dt_s"]) * 1000.0,
-                        "rel_l2_percent": 100.0 * metrics["rel_l2"],
-                        "fitted_rel_l2_percent": 100.0 * metrics["fitted_rel_l2"],
-                        "early_l2_percent": 100.0 * metrics["early_l2"],
-                        "late_l2_percent": 100.0 * metrics["late_l2"],
-                        "scale": metrics["scale"],
-                        "corr": metrics["corr"],
-                        "lag_ms": metrics["lag_ms"],
-                    }
-                )
-                print(
-                    f"[pml_scan] {name:20s} pt{pt_idx} vs SeisCL: "
-                    f"rel={100 * metrics['rel_l2']:.4f}% (early={100 * metrics['early_l2']:.4f}% "
-                    f"late={100 * metrics['late_l2']:.4f}%) lag={metrics['lag_ms']:+.2f}ms",
-                    flush=True,
-                )
-        # Also compute pml5 / pml7 relative to pml10 control.
-        for label in ("bulk", "joint"):
-            if label not in pml10_cache:
-                continue
-            ctrl = pml10_cache[label]
-            for pml in (5, 7):
-                name = f"{label}_pml{pml}"
-                data = dict(np.load(cache_dir / f"{name}.npz"))
+    with tempfile.TemporaryDirectory(dir=tmp_base, prefix="sls_conv_") as run_tmp_str:
+        run_tmp = Path(run_tmp_str)
+        work_parent = run_tmp / "work"
+        cache_dir = run_tmp / "cache"
+        work_parent.mkdir(parents=True, exist_ok=True)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        if "pml_scan" in selected:
+            for spec in specs:
+                if spec["group"] != "pml_scan":
+                    continue
+                name = str(spec["name"])
+                label = name.split("_")[0]
+                data = _run_fullspace_case(spec, cache_dir, work_parent=work_parent)
+                ref_key = f"{label}_{len(data['stf_values'])}_{round(float(data['solver_dt_s']) * 1.0e6)}"
+                if ref_key not in ref_cache:
+                    ref_cache[ref_key] = _compute_reference_seiscl(
+                        data["tau_times"],
+                        data["stf_t"],
+                        data["stf_values"],
+                        data["offsets"],
+                        data["time_s"],
+                    )
+                ref = ref_cache[ref_key]
+                if name.endswith("_pml10"):
+                    pml10_cache[label] = data
                 for pt_idx in range(len(data["offsets"])):
                     metrics = _trace_metrics(
                         data["displacement"][:, pt_idx],
-                        ctrl["displacement"][:, pt_idx],
+                        ref[:, pt_idx],
                         data["time_s"],
                         late_split_s=4.0,
                     )
                     rows.append(
                         {
-                            "group": "pml_scan_vs_pml10",
+                            "group": "pml_scan",
                             "case": name,
-                            "reference": f"{label}_pml10",
+                            "reference": "SeisCL",
                             "point": pt_idx,
                             "solver_dt_ms": float(data["solver_dt_s"]) * 1000.0,
                             "rel_l2_percent": 100.0 * metrics["rel_l2"],
@@ -781,106 +755,143 @@ def main(argv: list[str] | None = None) -> int:
                         }
                     )
                     print(
-                        f"[vs_pml10] {name:20s} pt{pt_idx} vs pml10: "
+                        f"[pml_scan] {name:20s} pt{pt_idx} vs SeisCL: "
                         f"rel={100 * metrics['rel_l2']:.4f}% (early={100 * metrics['early_l2']:.4f}% "
-                        f"late={100 * metrics['late_l2']:.4f}%)",
+                        f"late={100 * metrics['late_l2']:.4f}%) lag={metrics['lag_ms']:+.2f}ms",
+                        flush=True,
+                    )
+            # Also compute pml5 / pml7 relative to pml10 control.
+            for label in ("bulk", "joint"):
+                if label not in pml10_cache:
+                    continue
+                ctrl = pml10_cache[label]
+                for pml in (5, 7):
+                    name = f"{label}_pml{pml}"
+                    data = dict(np.load(cache_dir / f"{name}.npz"))
+                    for pt_idx in range(len(data["offsets"])):
+                        metrics = _trace_metrics(
+                            data["displacement"][:, pt_idx],
+                            ctrl["displacement"][:, pt_idx],
+                            data["time_s"],
+                            late_split_s=4.0,
+                        )
+                        rows.append(
+                            {
+                                "group": "pml_scan_vs_pml10",
+                                "case": name,
+                                "reference": f"{label}_pml10",
+                                "point": pt_idx,
+                                "solver_dt_ms": float(data["solver_dt_s"]) * 1000.0,
+                                "rel_l2_percent": 100.0 * metrics["rel_l2"],
+                                "fitted_rel_l2_percent": 100.0 * metrics["fitted_rel_l2"],
+                                "early_l2_percent": 100.0 * metrics["early_l2"],
+                                "late_l2_percent": 100.0 * metrics["late_l2"],
+                                "scale": metrics["scale"],
+                                "corr": metrics["corr"],
+                                "lag_ms": metrics["lag_ms"],
+                            }
+                        )
+                        print(
+                            f"[vs_pml10] {name:20s} pt{pt_idx} vs pml10: "
+                            f"rel={100 * metrics['rel_l2']:.4f}% (early={100 * metrics['early_l2']:.4f}% "
+                            f"late={100 * metrics['late_l2']:.4f}%)",
+                            flush=True,
+                        )
+
+        if "wide_decomp" in selected:
+            for spec in specs:
+                if spec["group"] != "wide_decomp":
+                    continue
+                name = str(spec["name"])
+                label = name.split("_")[0]
+                data = _run_fullspace_case(spec, cache_dir, work_parent=work_parent)
+                ref_key = f"{label}_{len(data['stf_values'])}_{round(float(data['solver_dt_s']) * 1.0e6)}"
+                if ref_key not in ref_cache:
+                    ref_cache[ref_key] = _compute_reference_seiscl(
+                        data["tau_times"],
+                        data["stf_t"],
+                        data["stf_values"],
+                        data["offsets"],
+                        data["time_s"],
+                    )
+                ref = ref_cache[ref_key]
+                for pt_idx in range(len(data["offsets"])):
+                    metrics = _trace_metrics(
+                        data["displacement"][:, pt_idx],
+                        ref[:, pt_idx],
+                        data["time_s"],
+                        late_split_s=4.0,
+                    )
+                    rows.append(
+                        {
+                            "group": "wide_decomp",
+                            "case": name,
+                            "reference": "SeisCL",
+                            "point": pt_idx,
+                            "solver_dt_ms": float(data["solver_dt_s"]) * 1000.0,
+                            "rel_l2_percent": 100.0 * metrics["rel_l2"],
+                            "fitted_rel_l2_percent": 100.0 * metrics["fitted_rel_l2"],
+                            "early_l2_percent": 100.0 * metrics["early_l2"],
+                            "late_l2_percent": 100.0 * metrics["late_l2"],
+                            "scale": metrics["scale"],
+                            "corr": metrics["corr"],
+                            "lag_ms": metrics["lag_ms"],
+                        }
+                    )
+                    print(
+                        f"[wide_dec] {name:20s} pt{pt_idx} dt={float(data['solver_dt_s']) * 1000:.2f}ms: "
+                        f"rel={100 * metrics['rel_l2']:.4f}% fit={100 * metrics['fitted_rel_l2']:.4f}% "
+                        f"scale={metrics['scale']:.5f} lag={metrics['lag_ms']:+.2f}ms",
                         flush=True,
                     )
 
-    if "wide_decomp" in selected:
-        for spec in specs:
-            if spec["group"] != "wide_decomp":
-                continue
-            name = str(spec["name"])
-            label = name.split("_")[0]
-            data = _run_fullspace_case(spec, cache_dir)
-            ref_key = (
-                f"{label}_{len(data['stf_values'])}_{round(float(data['solver_dt_s']) * 1.0e6)}"
-            )
-            if ref_key not in ref_cache:
-                ref_cache[ref_key] = _compute_reference_seiscl(
-                    data["tau_times"],
-                    data["stf_t"],
-                    data["stf_values"],
-                    data["offsets"],
-                    data["time_s"],
+        if "surface_wide" in selected:
+            for name, base_name in (("halfspace_wide", "halfspace"), ("layer_wide", "layer")):
+                data = _run_surface_wide_case(
+                    name, cache_dir, archive_dir=args.archive_dir, work_parent=work_parent
                 )
-            ref = ref_cache[ref_key]
-            for pt_idx in range(len(data["offsets"])):
-                metrics = _trace_metrics(
-                    data["displacement"][:, pt_idx],
-                    ref[:, pt_idx],
-                    data["time_s"],
-                    late_split_s=4.0,
+                ref_npz = np.load(args.archive_dir / f"{base_name}-reference.npz")
+                np.testing.assert_allclose(data["time_s"], ref_npz["time_s"], atol=1.0e-10)
+                np.testing.assert_allclose(
+                    data["xyz"] - data["source"],
+                    ref_npz["xyz"] - np.load(args.archive_dir / f"{base_name}.npz")["source"],
+                    atol=1.0e-4,
                 )
-                rows.append(
-                    {
-                        "group": "wide_decomp",
-                        "case": name,
-                        "reference": "SeisCL",
-                        "point": pt_idx,
-                        "solver_dt_ms": float(data["solver_dt_s"]) * 1000.0,
-                        "rel_l2_percent": 100.0 * metrics["rel_l2"],
-                        "fitted_rel_l2_percent": 100.0 * metrics["fitted_rel_l2"],
-                        "early_l2_percent": 100.0 * metrics["early_l2"],
-                        "late_l2_percent": 100.0 * metrics["late_l2"],
-                        "scale": metrics["scale"],
-                        "corr": metrics["corr"],
-                        "lag_ms": metrics["lag_ms"],
-                    }
+                expected_times = ref_npz["times"]
+                if expected_times.ndim == 3 and data["tau_times"].ndim == 2:
+                    expected_times = expected_times[0]
+                np.testing.assert_allclose(
+                    data["tau_times"], expected_times, rtol=1.0e-10, atol=1.0e-12
                 )
-                print(
-                    f"[wide_dec] {name:20s} pt{pt_idx} dt={float(data['solver_dt_s']) * 1000:.2f}ms: "
-                    f"rel={100 * metrics['rel_l2']:.4f}% fit={100 * metrics['fitted_rel_l2']:.4f}% "
-                    f"scale={metrics['scale']:.5f} lag={metrics['lag_ms']:+.2f}ms",
-                    flush=True,
-                )
-
-    if "surface_wide" in selected:
-        for name, base_name in (("halfspace_wide", "halfspace"), ("layer_wide", "layer")):
-            data = _run_surface_wide_case(name, cache_dir, archive_dir=args.archive_dir)
-            ref_npz = np.load(args.archive_dir / f"{base_name}-reference.npz")
-            np.testing.assert_allclose(data["time_s"], ref_npz["time_s"], atol=1.0e-10)
-            np.testing.assert_allclose(
-                data["xyz"] - data["source"],
-                ref_npz["xyz"] - np.load(args.archive_dir / f"{base_name}.npz")["source"],
-                atol=1.0e-4,
-            )
-            expected_times = ref_npz["times"]
-            if expected_times.ndim == 3 and data["tau_times"].ndim == 2:
-                expected_times = expected_times[0]
-            np.testing.assert_allclose(
-                data["tau_times"], expected_times, rtol=1.0e-10, atol=1.0e-12
-            )
-            for pt_idx in range(len(data["xyz"])):
-                metrics = _trace_metrics(
-                    data["displacement"][:, pt_idx],
-                    ref_npz["pred"][:, pt_idx],
-                    data["time_s"],
-                    late_split_s=None,
-                )
-                rows.append(
-                    {
-                        "group": "surface_wide",
-                        "case": name,
-                        "reference": "PyFK",
-                        "point": pt_idx,
-                        "solver_dt_ms": float(data["solver_dt_s"]) * 1000.0,
-                        "rel_l2_percent": 100.0 * metrics["rel_l2"],
-                        "fitted_rel_l2_percent": 100.0 * metrics["fitted_rel_l2"],
-                        "early_l2_percent": float("nan"),
-                        "late_l2_percent": float("nan"),
-                        "scale": metrics["scale"],
-                        "corr": metrics["corr"],
-                        "lag_ms": metrics["lag_ms"],
-                    }
-                )
-                print(
-                    f"[surf_wid] {name:20s} pt{pt_idx}: "
-                    f"rel={100 * metrics['rel_l2']:.4f}% fit={100 * metrics['fitted_rel_l2']:.4f}% "
-                    f"scale={metrics['scale']:.5f} corr={metrics['corr']:.7f} lag={metrics['lag_ms']:+.3f}ms",
-                    flush=True,
-                )
+                for pt_idx in range(len(data["xyz"])):
+                    metrics = _trace_metrics(
+                        data["displacement"][:, pt_idx],
+                        ref_npz["pred"][:, pt_idx],
+                        data["time_s"],
+                        late_split_s=None,
+                    )
+                    rows.append(
+                        {
+                            "group": "surface_wide",
+                            "case": name,
+                            "reference": "PyFK",
+                            "point": pt_idx,
+                            "solver_dt_ms": float(data["solver_dt_s"]) * 1000.0,
+                            "rel_l2_percent": 100.0 * metrics["rel_l2"],
+                            "fitted_rel_l2_percent": 100.0 * metrics["fitted_rel_l2"],
+                            "early_l2_percent": float("nan"),
+                            "late_l2_percent": float("nan"),
+                            "scale": metrics["scale"],
+                            "corr": metrics["corr"],
+                            "lag_ms": metrics["lag_ms"],
+                        }
+                    )
+                    print(
+                        f"[surf_wid] {name:20s} pt{pt_idx}: "
+                        f"rel={100 * metrics['rel_l2']:.4f}% fit={100 * metrics['fitted_rel_l2']:.4f}% "
+                        f"scale={metrics['scale']:.5f} corr={metrics['corr']:.7f} lag={metrics['lag_ms']:+.3f}ms",
+                        flush=True,
+                    )
 
     fieldnames = [
         "group",
@@ -902,7 +913,6 @@ def main(argv: list[str] | None = None) -> int:
         writer.writeheader()
         writer.writerows(rows)
 
-    shutil.rmtree(cache_dir, ignore_errors=True)
     return 0
 
 

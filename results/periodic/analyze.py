@@ -1,6 +1,8 @@
 """Reduce single-GPU periodic snapshots one frame at a time."""
 
+import argparse
 import csv
+import os
 import re
 import sys
 from pathlib import Path
@@ -9,6 +11,15 @@ import h5py
 import numpy as np
 
 OUT = Path(__file__).resolve().parent
+
+
+def _resolve_out_dir(out_dir: Path | None = None) -> Path:
+    if out_dir is not None:
+        return out_dir.resolve()
+    env_dir = os.environ.get("SEM_PERIODIC_OUT_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).resolve()
+    return OUT
 
 
 def norms(values, weights):
@@ -51,8 +62,10 @@ def frame(snapshot, weights, angle, component, amplitude, frequency, time):
     return metrics, coefficient, leakage, kinetic, potential
 
 
-def save(name, header, rows):
-    path = OUT / (name + ".csv")
+def save(name, header, rows, out_dir: Path | None = None):
+    target_dir = _resolve_out_dir(out_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    path = target_dir / (name + ".csv")
     with path.open("a", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         if stream.tell() == 0:
@@ -66,7 +79,7 @@ def save(name, header, rows):
         raise RuntimeError(f"Written rows mismatch in {path}")
 
 
-def analyze(root, log):
+def analyze(root, log, out_dir: Path | None = None):
     with h5py.File(root / "config.h5") as config:
         settings = dict(config["simulation"].attrs)
     with h5py.File(root / "output/wavefield_map_0.h5") as wavefield_map:
@@ -133,16 +146,37 @@ def analyze(root, log):
         raise RuntimeError(f"Unexpected frame count/time: len(modes)={len(modes)}, time={time}")
     seconds = re.search(r"steps in ([\d.]+)s", log.read_text())[1]
     size = sum(item.stat().st_size for item in root.rglob("*.h5"))
-    save("errors", "case time_s field component L1 L2 Linf", errors)
-    save("dispersion", "case time_s amplitude_change phase_rad speed_change leakage", modes)
-    save("energy", "case time_s kinetic_J potential_J relative_change", energies)
+    target_dir = _resolve_out_dir(out_dir)
+    save("errors", "case time_s field component L1 L2 Linf", errors, out_dir=target_dir)
+    save(
+        "dispersion",
+        "case time_s amplitude_change phase_rad speed_change leakage",
+        modes,
+        out_dir=target_dir,
+    )
+    save(
+        "energy", "case time_s kinetic_J potential_J relative_change", energies, out_dir=target_dir
+    )
     save(
         "manifest",
         "case wave elements dt_s steps frames solver_s bytes status",
         [[key, wave, count, interval, step, len(modes), seconds, size, "complete"]],
+        out_dir=target_dir,
     )
     print(key, seconds, errors[-9], modes[-1], energies[-1], flush=True)
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work_dir", type=Path)
+    parser.add_argument("log_file", type=Path)
+    parser.add_argument("out_dir_pos", nargs="?", type=Path, default=None)
+    parser.add_argument("--out-dir", type=Path, default=None)
+    parsed = parser.parse_args(argv)
+    out_dir = parsed.out_dir if parsed.out_dir is not None else parsed.out_dir_pos
+    analyze(parsed.work_dir, parsed.log_file, out_dir=out_dir)
+    return 0
+
+
 if __name__ == "__main__":
-    analyze(Path(sys.argv[1]), Path(sys.argv[2]))
+    raise SystemExit(main(sys.argv[1:]))

@@ -3,19 +3,93 @@
 # compare.sh (with SEM_SKIP_STAGE6=1 / SEM_MEM_LIMIT_GB), peak RSS sampler,
 # then the fixed-receiver analytical comparison. Logs go to results/.
 # Usage: bash run_one.sh 18 64
-set -u
+set -uo pipefail
+if [ "$#" -lt 1 ]; then
+	echo "ERROR: usage: bash run_one.sh <18|20|22|24|28> [cap_gb]" >&2
+	exit 1
+fi
 g="$1"
+case "$g" in
+18 | 20 | 22 | 24 | 28) ;;
+*)
+	echo "ERROR: invalid meshsize grid id: '$g'" >&2
+	exit 1
+	;;
+esac
 CAP_GB="${2:-64}"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$HERE/fullspace$g"
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || {
+	echo "ERROR: failed to resolve meshsize script directory" >&2
+	exit 1
+}
+PROJ="$(cd -- "$HERE/../../.." && pwd -P)" || {
+	echo "ERROR: failed to resolve project root from $HERE" >&2
+	exit 1
+}
+HISTORICAL_RES="$HERE/results"
+RES="${SEM_MESHSIZE_RESULTS_DIR:-$PROJ/log/meshsize}"
+if [ -L "$RES" ]; then
+	echo "ERROR: refusing symlink results directory: $RES" >&2
+	exit 1
+fi
+mkdir -p -- "$RES" || {
+	echo "ERROR: failed to create results directory: $RES" >&2
+	exit 1
+}
+RES="$(cd -- "$RES" && pwd -P)" || {
+	echo "ERROR: failed to resolve results directory: $RES" >&2
+	exit 1
+}
+
+CASE_CANDIDATE="$HERE/fullspace$g"
+if [ -L "$CASE_CANDIDATE" ] || [ ! -d "$CASE_CANDIDATE" ] || [ ! -O "$CASE_CANDIDATE" ]; then
+	echo "ERROR: missing, symlinked, or unowned case directory: $CASE_CANDIDATE" >&2
+	exit 1
+fi
+CASE_DIR="$(cd -- "$CASE_CANDIDATE" 2>/dev/null && pwd -P)" || {
+	echo "ERROR: failed to enter case directory: $CASE_CANDIDATE" >&2
+	exit 1
+}
+if [ "$(dirname -- "$CASE_DIR")" != "$HERE" ] ||
+	[ "$(basename -- "$CASE_DIR")" != "fullspace$g" ] ||
+	[ ! -f "$CASE_DIR/compare.sh" ]; then
+	echo "ERROR: validated case directory check failed: $CASE_DIR" >&2
+	exit 1
+fi
+
+OUT_PATH="$CASE_DIR/output"
+if [ -L "$OUT_PATH" ]; then
+	echo "ERROR: refusing to remove symlink output path: $OUT_PATH" >&2
+	exit 1
+fi
+if [ -e "$OUT_PATH" ]; then
+	if [ ! -d "$OUT_PATH" ] || [ ! -O "$OUT_PATH" ]; then
+		echo "ERROR: refusing to remove non-directory or unowned output path: $OUT_PATH" >&2
+		exit 1
+	fi
+	if ! rm -rf -- "$OUT_PATH" || [ -e "$OUT_PATH" ] || [ -L "$OUT_PATH" ]; then
+		echo "ERROR: failed to clean output directory: $OUT_PATH" >&2
+		exit 1
+	fi
+fi
+
+cd -- "$CASE_DIR" || {
+	echo "ERROR: failed to enter case directory: $CASE_DIR" >&2
+	exit 1
+}
 
 echo "======== fullspace$g pipeline (cap=${CAP_GB}G) ========"
-rm -rf output
-SEM_SKIP_STAGE6=1 SEM_MEM_LIMIT_GB=$CAP_GB bash compare.sh \
-	>../results/compare.$g.log 2>&1 &
+SEM_SKIP_STAGE6=1 SEM_MEM_LIMIT_GB=$CAP_GB bash "$CASE_DIR/compare.sh" \
+	>"$RES/compare.$g.log" 2>&1 &
 CPID=$!
 
-python3 - "$CPID" "../results/peak.$g.txt" <<'PYEOF' &
+PEAK_FILE="$RES/peak.$g.txt"
+if [ -e "$PEAK_FILE" ] && [ -d "$HISTORICAL_RES" ] &&
+	[ "$(cd "$RES" && pwd -P)" = "$(cd "$HISTORICAL_RES" && pwd -P)" ] &&
+	[ "${SEM_OVERWRITE_PEAK:-0}" != "1" ]; then
+	PEAK_FILE="$RES/peak.runtime.$g.txt"
+fi
+
+python3 - "$CPID" "$PEAK_FILE" <<'PYEOF' &
 import os, sys, subprocess, time
 
 def tree_sum(root_pid):
@@ -47,22 +121,24 @@ while os.path.exists(f"/proc/{pid}"):
 with open(sys.argv[2], "w") as f:
     f.write(f"PEAK_RSS_MB={peak/1024:.1f}")
 PYEOF
+MPID=$!
 
 wait "$CPID"
 RC=$?
+wait "$MPID" 2>/dev/null || true
 
-n_records=$(find "$HERE/fullspace$g/output" -maxdepth 1 -type f -name 'record_0_*.h5' 2>/dev/null | wc -l)
+n_records=$(find "$CASE_DIR/output" -maxdepth 1 -type f -name 'record_0_*.h5' 2>/dev/null | wc -l)
 if [ "$n_records" -lt 1 ]; then
 	echo "ABORT: no record_0_*.h5 written for grid $g — refusing analytical compare"
 	exit 1
 fi
 
-cd "$HERE"
-"$HERE/../../../.venv/bin/python" "$HERE/../../../examples/_shared/analytical_compare.py" \
-	"fullspace$g/output/" --fullspace --fixed-receivers "$HERE/receivers_fixed.npy" \
-	>"$HERE/results/stage6_fixed.$g.log" 2>&1
+cd -- "$HERE" || exit 1
+"$PROJ/.venv/bin/python" "$PROJ/examples/_shared/analytical_compare.py" \
+	"$CASE_DIR/output/" --fullspace --fixed-receivers "$HERE/receivers_fixed.npy" \
+	>"$RES/stage6_fixed.$g.log" 2>&1
 RC2=$?
 
 echo "grid $g: compare.sh rc=$RC, stage6 rc=$RC2"
-echo "peak: $(cat "$HERE/results/peak.$g.txt" 2>/dev/null)"
+echo "peak: $(cat "$PEAK_FILE" 2>/dev/null)"
 exit $((RC == 0 && RC2 == 0 ? 0 : 1))

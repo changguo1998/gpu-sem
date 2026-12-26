@@ -17,7 +17,7 @@ No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; e
 | --- | --- | --- | --- |
 | 1 | 3D elastodynamics & constitutive laws | `oblique-deformed`, `fullspace-cubic`, `fullspace-expanded`, `finite-q-coupled`, `cpml-nonuniform`, `test_global_stiffness`, `test_source_force_torque`, `reciprocity`, `test_mms_variable_elastic` | Mode-purity invariants `1.11e-4–1.96e-4`; Stokes `corr >= 0.9998`, `scale=1.001`; `pressure == -tr(stress)/3` error `3.55e-8–4.02e-8` (FP32 Debug) / `0–4.52e-16` (FP64); global `K` symmetry `<= 8.47e-17` with `6` eigenvalues within `zero_tol = 1e-10 * lambda_max` (rigid-body modes); source force/torque `<= 2.351e-16`; reciprocity tensor-max `<= 1.204e-15`, per-component `<= 2.940e-15`, 1-vs-2-rank `<= 2.976e-15`; variable-coeff MMS `<= 3.312e-7` |
 | 2 | High-order SEM spatial discretization & curvilinear geometry | `oblique-deformed`, `results/refinement/periodic.sh`, `meshsize`, `test_mms_variable_elastic` | Non-diagonal `dxi_dx` all 8 fields `5.57e-6–3.34e-4`, monotonic `N=2→3→4` `p`-convergence (`7.44e-3→7.58e-6`); FP64 `h`-convergence to `5.04e-7` (P) / `7.10e-6` (S), observed order `4.06–8.62`, 1D discrete modal difference `<= 3.653e-12`; `meshsize` `18³–28³` `fitted L2` `0.0041→0.0023`; order-5 variable-coefficient MMS `t=0` mass-weighted accel `1.307e-13`, `t=0.125/0.5 s` `2.788e-8–3.312e-7` |
-| 3 | Explicit Newmark time integration & conservation | `results/periodic/suite.sh`, `test_elastic_work` | `48³` observed temporal order `1.98–2.00` (theoretical 2nd-order Newmark), `~4.00×` phase-lag drop per `dt` halving; 15 s `\|energy drift\| <= 9.324e-13` (`24³–48³`), parasitic `leakage <= 2.605e-15`; `8³` forced elastic work-energy residual `<= 1.782e-14`, post-cutoff relative drift `<= 1.921e-14` |
+| 3 | Explicit Newmark time integration & conservation | `results/periodic/suite.sh`, `test_elastic_work` | `48³` observed temporal order `1.98–2.00` (theoretical 2nd-order Newmark), `~4.00×` phase-lag drop per `dt` halving; 15 s `\|energy drift\| <= 9.326e-13` (`24³–48³`), parasitic `leakage <= 2.604e-15`; `8³` forced elastic work-energy residual `<= 1.782e-14`, post-cutoff relative drift `<= 1.921e-14` |
 | 4 | Free-surface BC & surface waves | `free-surface-rayleigh`, `halfspace`, `halfspace-50x50x25`, `surface-lamb`, `layered-surface-waves` | Zero traction (`z=0`) `2.17e-4` (FP32) / `1.28e-4` (FP64), phase speed err `3.47e-6`, retrograde `1.12e-2 rad`, depth reversal `-0.2024`; 3D Lamb `500 m–14 km` `corr=0.99938–1.0000`; strict `z=0` surface-to-buried Lamb `corr=0.999997–1.000000`, unfitted `rel_l2 = 5.20e-4–2.61e-3 (0.052%–0.261%)`; two-layer Love/Rayleigh `speed_err = 6.651e-7–2.678e-6`, `mode_err = 2.123e-5–8.496e-5` |
 | 5 | Welded interfaces & layered propagation | `results/elastic/`, `visco-interface`, `layer`, `layer-shallow-source`, `layer-surface-source-cpp`, `layered-surface-waves` | 16-cube normal `R=-0.2 / T=+0.8` err `<= 1.28e-5` (`x`-axis `<= 6.69e-6`); oblique P/SV/SH & supercritical evanescent `L2=0.080%–0.176%`; viscoelastic complex Zoeppritz ratio err `<= 5.12e-4`, normal traction `2.90e-3–1.61e-2 (0.29%–1.61%)`, element-local strain jump preserved; layered vs PyFK 0–2 s `corr = 0.999887–0.999987`, fitted `rel_l2 = 5.16e-3–1.54e-2 (0.52%–1.54%)`; two-layer post-`5T` diagnostic interface traction jump `3.402e-7–2.864e-5` |
 | 6 | Three-mechanism SLS attenuation & causal dispersion | `finite-q-s`, `finite-q-p`, `finite-q-coupled`, `results/sls/convergence.py`, `test_visco_energy` | Independent/coupled `Q_mu`/`Q_kappa` spectral checks pass (`kappa*(f0)/kappa_U` `0.06% / 0.0005 rad`); vs patched SeisCL 3D `0.44%–0.85%` at `dt=8.33 ms`, `corr >= 0.99996`; material-point branch ODE peak err `<= 4.284e-14` (stress `<= 3.432e-15`); periodic P/S global energy balance `3.985e-5 / 1.305e-5` (`~4.00×` reduction under `dt/2`) and identical IEEE-754 FP64 state (`rel_l2 = 0`, tol `<= 1e-13`) vs production `--resume` |
@@ -183,20 +183,20 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 
 | Axis | Side | `8` cubes (`amp / err / rel_res`) | `12` cubes (`amp / err / rel_res`) | `16` cubes (`amp / err / rel_res`) |
 | --- | --- | --- | --- | --- |
-| `x` | `-1` (R) | `-0.200038 / 3.84e-5 / 4.63e-3` | `-0.200015 / 1.50e-5 / 1.84e-3` | `-0.200007 / 6.69e-6 / 1.13e-3` |
-| `x` | `+1` (T) | `+0.799970 / 3.01e-5 / 1.16e-3` | `+0.799993 / 7.20e-6 / 4.59e-4` | `+0.800001 / 6.06e-7 / 2.83e-4` |
-| `y` | `-1` (R) | `-0.200114 / 1.14e-4 / 1.05e-2` | `-0.199939 / 6.12e-5 / 3.95e-3` | `-0.199987 / 1.28e-5 / 2.18e-3` |
-| `y` | `+1` (T) | `+0.799871 / 1.29e-4 / 2.62e-3` | `+0.800051 / 5.12e-5 / 9.93e-4` | `+0.800003 / 2.91e-6 / 5.48e-4` |
+| `x` | `-1` (R) | `-0.200038 / 3.84e-5 / 4.62e-3` | `-0.200015 / 1.50e-5 / 1.84e-3` | `-0.200007 / 6.69e-6 / 1.13e-3` |
+| `x` | `+1` (T) | `+0.799970 / 3.01e-5 / 1.16e-3` | `+0.799993 / 7.20e-6 / 4.59e-4` | `+0.800001 / 6.03e-7 / 2.83e-4` |
+| `y` | `-1` (R) | `-0.200114 / 1.14e-4 / 1.05e-2` | `-0.199939 / 6.12e-5 / 3.94e-3` | `-0.199987 / 1.28e-5 / 2.18e-3` |
+| `y` | `+1` (T) | `+0.799871 / 1.29e-4 / 2.61e-3` | `+0.800051 / 5.12e-5 / 9.91e-4` | `+0.800003 / 2.91e-6 / 5.48e-4` |
 
-- **Oblique Zoeppritz & supercritical evanescent transmission** (`results/elastic/zoeppritz.py`, `bin-debug/sem_solver_elastic_cuda`):
+- **Oblique Zoeppritz & supercritical evanescent transmission** (`results/elastic/zoeppritz.py`, `bin/sem_solver_elastic_cuda`):
 
 | Case | Mesh | `full_field l2` | Amplitude / Coefficient Errors | Verdict |
 | --- | --- | --- | --- | --- |
 | `uniform_p_30deg` | `160×8×2` | `0.1155%` | `t_p=1.50e-5` | PASS |
-| `oblique_p_30deg` | `240×10×2` | `0.1758% / 0.1720%` | `r_p=1.46e-7, r_s=7.04e-7, t_p=1.27e-5, t_s=9.32e-7` | PASS |
-| `oblique_sv_20deg` | `240×13×2` | `0.0891% / 0.0937%` | `r_p=9.50e-7, r_s=2.01e-7, t_p=1.93e-7, t_s=8.25e-6` | PASS |
-| `oblique_sh_30deg` | `192×9×2` | `0.0856% / 0.0804%` | `r_sh=8.03e-7, t_sh=8.69e-6` | PASS |
-| `postcritical_p_65deg` | `280×3×2` | `0.1632% / 0.1025%` | `r_p=3.73e-4, r_s=1.07e-3, t_p=3.07e-4, t_s=2.97e-4` | PASS |
+| `oblique_p_30deg` | `240×10×2` | `0.1758% / 0.1720%` | `r_p=1.54e-7, r_s=6.95e-7, t_p=1.26e-5, t_s=9.44e-7` | PASS |
+| `oblique_sv_20deg` | `240×13×2` | `0.0891% / 0.0937%` | `r_p=9.44e-7, r_s=2.01e-7, t_p=1.96e-7, t_s=8.24e-6` | PASS |
+| `oblique_sh_30deg` | `192×9×2` | `0.0856% / 0.0804%` | `r_sh=8.13e-7, t_sh=8.72e-6` | PASS |
+| `postcritical_p_65deg` | `280×3×2` | `0.1632% / 0.1025%` | `r_p=3.73e-4, r_s=1.07e-3, t_p=3.07e-4, t_s=2.98e-4` | PASS |
 | `postcritical_p_65deg` | `400×5×2` | `0.1494% / 0.1514%` | `r_p=1.41e-3, r_s=5.00e-4, t_p=1.36e-3, t_s=4.00e-4` | PASS |
 
 ### 2. Canonical Pipelines (`examples/canonical/`, `bash scripts/run_all_examples.sh`)
@@ -233,15 +233,15 @@ Full suite result: **3/3 PASSED** (`halfspace`, `layer`, `fullspace-cubic`, `0 f
 
 | Grid | `n_nodes` | `mean_corr` | `mean_l2` | `scale` | `scale-fitted L2` | Solve time (s) | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `fullspace18` | `35,937` | `1.0000` | `0.0039` | `1.000` | `0.0041` | `8.6` | PASS |
-| `fullspace20` | `35,937` | `1.0000` | `0.0030` | `1.000` | `0.0028` | `10.9` | PASS |
-| `fullspace22` | `68,921` | `1.0000` | `0.0027` | `1.000` | `0.0024` | `14.3` | PASS |
-| `fullspace24` | `68,921` | `1.0000` | `0.0026` | `1.000` | `0.0024` | `23.1` | PASS |
-| `fullspace28` | `117,649` | `1.0000` | `0.0026` | `1.000` | `0.0023` | `82.4` | PASS |
+| `fullspace18` | `35,937` | `1.0000` | `0.0039` | `1.000` | `0.0041` | `7.7` | PASS |
+| `fullspace20` | `35,937` | `1.0000` | `0.0030` | `1.000` | `0.0028` | `10.4` | PASS |
+| `fullspace22` | `68,921` | `1.0000` | `0.0027` | `1.000` | `0.0024` | `14.0` | PASS |
+| `fullspace24` | `68,921` | `1.0000` | `0.0026` | `1.000` | `0.0024` | `20.5` | PASS |
+| `fullspace28` | `117,649` | `1.0000` | `0.0026` | `1.000` | `0.0023` | `101.3` | PASS |
 
 ### 4. SLS Viscoelastic Convergence & Error Decomposition (`results/sls/convergence.py`)
 
-- **Command**: `source scripts/env.sh && OPENBLAS_NUM_THREADS=1 .venv/bin/python -u results/sls/convergence.py pml_scan wide_decomp --output tmp/sls_convergence.csv` (13 CUDA runs via `bin/sem_solver_viscoelastic_cuda` vs patched SeisCL 3D in `reference_solvers/.venv`; total wall time `8m15s`).
+- **Command**: `bash scripts/run_tests.sh --suite results --strict` (invokes `OPENBLAS_NUM_THREADS=1 .venv/bin/python -u results/sls/convergence.py pml_scan wide_decomp`; 13 CUDA runs via `bin/sem_solver_viscoelastic_cuda` vs patched SeisCL 3D in `reference_solvers/.venv`; wall time `7m36s`).
 - `surface_wide` requires external archived PyFK `.npz` files via `--archive-dir` and is not run here.
 
 | Group | Case | `dt` (ms) | `rel_l2` vs SeisCL | `early / late L2` | `scale` | `corr` | `lag` (ms) |
@@ -271,33 +271,33 @@ Three-step Richardson extrapolation (`dt = 5.0 / 2.5 / 1.25 ms`, `duration = 15 
 
 | Wave | Elements | `raw` (`dt=1.25 ms`) | `fine_extrapolated` | `order` | `space_only` | `space_order` | `discrete_difference` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| P | `8` | `4.1171e-4` | `5.6319e-4` | — | `5.6313e-4` | — | `3.8632e-14` |
-| P | `12` | `2.2535e-4` | `1.7096e-5` | `8.6192` | `1.7089e-5` | `8.6200` | `7.2899e-13` |
-| P | `16` | `2.4058e-4` | `5.3130e-6` | `4.0625` | `5.2499e-6` | `4.1024` | `8.4459e-13` |
-| P | `24` | `2.4217e-4` | `5.0376e-7` | `5.8101` | `4.3098e-7` | `6.1655` | `3.6512e-12` |
-| S | `8` | `2.4126e-2` | `2.4367e-2` | — | `2.4367e-2` | — | `8.0808e-14` |
-| S | `12` | `7.5799e-4` | `9.9669e-4` | `7.8837` | `9.9668e-4` | `7.8837` | `2.1992e-13` |
-| S | `16` | `1.5641e-4` | `1.1866e-4` | `7.3975` | `1.1866e-4` | `7.3978` | `9.0285e-14` |
-| S | `24` | `2.3837e-4` | `7.0957e-6` | `6.9471` | `7.0726e-6` | `6.9550` | `1.0484e-12` |
+| P | `8` | `4.1171e-4` | `5.6319e-4` | — | `5.6313e-4` | — | `3.9811e-14` |
+| P | `12` | `2.2535e-4` | `1.7096e-5` | `8.6192` | `1.7089e-5` | `8.6200` | `7.3116e-13` |
+| P | `16` | `2.4058e-4` | `5.3130e-6` | `4.0625` | `5.2499e-6` | `4.1024` | `8.4363e-13` |
+| P | `24` | `2.4217e-4` | `5.0376e-7` | `5.8101` | `4.3098e-7` | `6.1655` | `3.6524e-12` |
+| S | `8` | `2.4126e-2` | `2.4367e-2` | — | `2.4367e-2` | — | `8.1366e-14` |
+| S | `12` | `7.5799e-4` | `9.9669e-4` | `7.8837` | `9.9668e-4` | `7.8837` | `2.1821e-13` |
+| S | `16` | `1.5641e-4` | `1.1866e-4` | `7.3975` | `1.1866e-4` | `7.3978` | `1.0522e-13` |
+| S | `24` | `2.3837e-4` | `7.0957e-6` | `6.9471` | `7.0726e-6` | `6.9550` | `1.0605e-12` |
 
-(Re-executed all 24 FP64 runs end-to-end via `bash results/refinement/periodic.sh` directly through the fixed `results/refinement/space.py`, which groups element-local GLL coordinates so `[0, L]` is preserved without collapsing `x = 0` into `x = 15000`, matching `modal.py` directly; `discrete_difference <= 3.6525e-12`.)
+(Re-executed all 24 FP64 runs end-to-end via `bash scripts/run_tests.sh --suite results --strict` -> `results/refinement/periodic.sh` with `EXIT` cleanup of temporary `tmp/refine.*` logs; `discrete_difference <= 3.6524e-12`, plane `spread <= 4.16e-13`.)
 
 ### 2. Space-Time Convergence, Energy & Dispersion (`results/periodic/suite.sh`, 10 FP64 CUDA runs)
 
-- **Command**: `SEM_BIN_DIR="$PWD/bin-fp64" bash results/periodic/suite.sh` (defaults to `bin-fp64/`; 31 frames per case, `0–15 s`, `output_dt = 0.5 s`; `3,720` error records, `310` dispersion records, `310` energy records, **0 non-finite**).
+- **Command**: `SEM_BIN_DIR="$PWD/bin-fp64" bash results/periodic/suite.sh` (invoked by `bash scripts/run_tests.sh --suite results --strict`, followed by `.venv/bin/python results/periodic/report.py`; 31 frames per case, `0–15 s`, `output_dt = 0.5 s`; `3,720` error records, `310` dispersion records, `310` energy records, **0 non-finite**).
 
 | Case | Solve (s) | Max `\|energy drift\|` | Max `\|phase_rad\|` | Max `\|amp_change\|` | Max `leakage` | `disp L2` (`15 s`) | `vel L2` (`15 s`) | `acc L2` (`15 s`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `P12_0.00125` | `6.9` | `2.370e-12` | `2.2534e-4` | `4.333e-10` | `2.375e-15` | `2.2535e-4` | `2.2931e-4` | `5.3201e-4` |
-| `P24_0.00125` | `60.8` | `8.216e-14` | `2.4217e-4` | `4.161e-13` | `2.483e-15` | `2.4217e-4` | `2.4217e-4` | `2.4476e-4` |
-| `P48_0.00125` | `496.3` | `5.265e-13` | `2.4224e-4` | `5.336e-13` | `2.600e-15` | `2.4224e-4` | `2.4224e-4` | `2.4224e-4` |
-| `P48_0.0025` | `250.6` | `4.579e-13` | `9.6900e-4` | `2.920e-11` | `2.072e-15` | `9.6900e-4` | `9.6894e-4` | `9.6900e-4` |
-| `P48_0.005` | `128.8` | `7.909e-13` | `3.8767e-3` | `1.854e-9` | `2.120e-15` | `3.8767e-3` | `3.8757e-3` | `3.8767e-3` |
-| `S12_0.00125` | `7.4` | `8.344e-11` | `7.4213e-4` | `5.954e-7` | `2.374e-15` | `7.5799e-4` | `1.1385e-3` | `3.0405e-3` |
-| `S24_0.00125` | `69.2` | `6.106e-13` | `2.3829e-4` | `7.768e-11` | `2.494e-15` | `2.3837e-4` | `2.4072e-4` | `2.4991e-4` |
-| `S48_0.00125` | `515.0` | `6.861e-13` | `2.4222e-4` | `5.730e-13` | `2.605e-15` | `2.4222e-4` | `2.4222e-4` | `2.4263e-4` |
-| `S48_0.0025` | `264.6` | `6.948e-13` | `9.6899e-4` | `2.888e-11` | `2.077e-15` | `9.6899e-4` | `9.6893e-4` | `9.6907e-4` |
-| `S48_0.005` | `132.2` | `9.324e-13` | `3.8767e-3` | `1.854e-9` | `2.123e-15` | `3.8767e-3` | `3.8757e-3` | `3.8767e-3` |
+| `P12_0.00125` | `6.8` | `2.370e-12` | `2.2534e-4` | `4.333e-10` | `2.378e-15` | `2.2535e-4` | `2.2931e-4` | `5.3201e-4` |
+| `P24_0.00125` | `60.0` | `8.149e-14` | `2.4217e-4` | `4.161e-13` | `2.488e-15` | `2.4217e-4` | `2.4217e-4` | `2.4476e-4` |
+| `P48_0.00125` | `488.0` | `5.265e-13` | `2.4224e-4` | `5.336e-13` | `2.599e-15` | `2.4224e-4` | `2.4224e-4` | `2.4224e-4` |
+| `P48_0.0025` | `246.2` | `4.581e-13` | `9.6900e-4` | `2.920e-11` | `2.072e-15` | `9.6900e-4` | `9.6894e-4` | `9.6900e-4` |
+| `P48_0.005` | `125.2` | `7.925e-13` | `3.8767e-3` | `1.854e-9` | `2.121e-15` | `3.8767e-3` | `3.8757e-3` | `3.8767e-3` |
+| `S12_0.00125` | `6.8` | `8.344e-11` | `7.4213e-4` | `5.954e-7` | `2.366e-15` | `7.5799e-4` | `1.1385e-3` | `3.0405e-3` |
+| `S24_0.00125` | `65.9` | `6.103e-13` | `2.3829e-4` | `7.768e-11` | `2.494e-15` | `2.3837e-4` | `2.4072e-4` | `2.4991e-4` |
+| `S48_0.00125` | `490.1` | `6.850e-13` | `2.4222e-4` | `5.730e-13` | `2.604e-15` | `2.4222e-4` | `2.4222e-4` | `2.4263e-4` |
+| `S48_0.0025` | `246.1` | `6.948e-13` | `9.6899e-4` | `2.888e-11` | `2.079e-15` | `9.6899e-4` | `9.6893e-4` | `9.6907e-4` |
+| `S48_0.005` | `125.2` | `9.326e-13` | `3.8767e-3` | `1.854e-9` | `2.124e-15` | `3.8767e-3` | `3.8757e-3` | `3.8767e-3` |
 
 - **Observed temporal orders at `48³` (`5.0 → 2.5 → 1.25 ms`, `t = 15 s`, `component = all`)**:
   - **P wave**: `displacement` `2.0003 / 2.0001` (`L1/L2/Linf`), `velocity` `2.0000 / 2.0000–2.0011`, `acceleration` `2.0001–2.0003 / 1.9999–2.0012` (consistent with theoretical 2nd-order Newmark).
@@ -478,7 +478,7 @@ All three previously documented automation gaps have been closed and verified en
 
 ## Automated Test Suite & Pipeline Checks
 
-Strict acceptance mode (`--strict`, default in `scripts/run_tests.sh`; pass `--allow-skip` to downgrade missing prerequisites/inner skips) fails with exit code `1` on missing dependencies, stale binaries older than their C++/CUDA sources (`check_binary_fresh`, covering all MPI/CUDA solvers, `sem_preprocess`, and all four `sem_*2vtk` tools across `bin/`, `bin-debug/`, `bin-fp64/`, and `bin-debug-fp64/`, plus all 17 Catch2/verification executables in `build-debug/tests/` and `build-debug-fp64/tests/`), build failures, inner pytest/CTest/log skips, zero passing targets, dirty `tmp/`, or any `tmp/` recursive traversal failure (`snapshot_tmp_tree`, without `|| true` error swallowing).
+Strict acceptance mode (`--strict`, default in `scripts/run_tests.sh`; pass `--allow-skip` to downgrade missing prerequisites/inner skips) fails with exit code `1` on missing dependencies, stale binaries older than their C++/CUDA sources (`check_binary_fresh`, covering all MPI/CUDA solvers, `sem_preprocess`, and all four `sem_*2vtk` tools across `bin/`, `bin-debug/`, `bin-fp64/`, and `bin-debug-fp64/`, plus all 17 Catch2/verification executables in `build-debug/tests/` and `build-debug-fp64/tests/`), build failures, inner pytest/CTest/log skips, zero passing targets, dirty `tmp/` or any `tmp/` recursive traversal failure (`snapshot_tmp_tree`, without `|| true` error swallowing), or any modification/deletion of git-tracked files during test execution (`snapshot_tracked_files`, read-only SHA-256 check).
 
 - `bash scripts/run_tests.sh --suite standard --strict` (`log/test_runs/summary_20261226_194207.txt`, wall time `20m19s`): **30/30 passed, 0 failed, 0 skipped, `tmp/` clean**
   - `unit:pytest` (`--ignore=tests/preprocess/test_cpp_preprocess_smoke.py`): **278 passed, 0 skipped** (`33.24 s`, including regression tests for guarded reciprocity, `-O` optimization survival, `--strict` vs `--allow-skip`, nested `tmp/` leak detection, `tmp/` traversal-error failure, and FP32/FP64 solver, preprocessor, VTK tool, and transitive test dependency staleness rejection)
@@ -495,10 +495,23 @@ Strict acceptance mode (`--strict`, default in `scripts/run_tests.sh`; pass `--a
   - `studies:layer-surface-source-cpp`: **PASS** (`0–2 s`: `corr=0.999887, fitted_rel_l2=0.015383, scale=0.999302`)
   - `studies:fullspace-expanded`: **PASS** (`mean_corr=0.9998, mean_l2=0.0178, scale=1.001, scale-fitted L2=0.0143`)
   - `studies:halfspace-50x50x25`: **PASS** (`2–14 km`: `corr=0.999376–0.999977, fitted_l2=0.006751–0.035308`)
+- `bash scripts/run_tests.sh --suite meshsize --strict` (`log/test_runs/summary_20261226_205753.txt`, wall time `3m12s`): **1/1 passed, 0 failed, 0 skipped, `tmp/` clean**
+  - `meshsize:meshsize-study` (`191 s`): all 5 grids (`18³–28³`) **PASS** (`mean_corr=1.0000`, `mean_l2=0.0039→0.0026`, `scale=1.000`, `scale-fitted L2=0.0041→0.0023`, matching historical values)
+- `bash scripts/run_tests.sh --suite results --strict` (`log/test_runs/summary_20261226_210250.txt`, wall time `49m48s`): **5/5 passed, 0 failed, 0 skipped, `tmp/` clean**
+  - `results:elastic-interface` (`3 s`): 6 normal-incidence runs (`x/y × 8/12/16` cubes) **PASS**
+  - `results:elastic-zoeppritz` (`112 s`): 13 meshes across 5 oblique/postcritical cases (`bin/sem_solver_elastic_cuda`, 68 rows, `0` non-finite) **PASS**
+  - `results:sls-convergence` (`456 s`): `pml_scan` + `wide_decomp` only (13 CUDA runs + 4 `vs_pml10` controls, 43 rows, `0` non-finite; `surface_wide` excluded) **PASS**
+  - `results:refinement-periodic` (`349 s`): 24 FP64 CUDA runs (`bin-fp64/`, `discrete_difference <= 3.6524e-12`) **PASS**
+  - `results:periodic-suite` (`2067 s`): 10 FP64 CUDA runs (`bin-fp64/`); verified via `.venv/bin/python results/periodic/report.py` (`3,720 / 310 / 310` records, `0` non-finite, `48³` temporal order `1.98–2.00`) **PASS**
+- Post-hardening strict regression verification:
+  - `bash scripts/run_tests.sh --suite quick --strict` (`log/test_runs/summary_20261226_220746.txt`, wall time `1m24s`): **9/9 passed, 0 failed, 0 skipped, `tmp/` clean, `tracked files` clean** (`unit:pytest`: **280 passed, 0 skipped**)
+  - `bash scripts/run_tests.sh --case meshsize-study,periodic-smoke,refinement-periodic --strict` (`log/test_runs/summary_20261226_220950.txt`, wall time `8m54s`): **3/3 passed, 0 failed, 0 skipped, `tmp/` clean, `tracked files` clean** (`meshsize:meshsize-study` `175 s` writing runtime logs/RSS to `log/test_runs/meshsize_20261226_220950/` without touching tracked `examples/studies/meshsize/results/peak.*.txt`; `verification:periodic-smoke` `9 s`; `results:refinement-periodic` `348 s`)
+- Final concurrency-isolation & runner-hardening strict regression verification (parent-owned `SEM_PERIODIC_WORK_PARENT` / `owned_run_dir` workspace isolation, `mktemp -d` per-run `log/test_runs/run_<timestamp>_<XXXXXX>/` isolation in `scripts/run_tests.sh`, per-run isolated result directories for `results/periodic/suite.sh` (`log/periodic/run_*` / `SEM_PERIODIC_OUT_DIR` with atomic `.periodic_active.lock`, automatic `report.py` verification, and preserved `SEM_PERIODIC_RESUME=1`) and `results/refinement/periodic.sh` / `space.py` (`$owned_run_dir/npz` / `SEM_REFINEMENT_OUT_DIR` with atomic `.refine_active.lock`, pre-run `*.npz` guard, and atomic `mkstemp` + `os.link` non-overwriting writes), validated physical-path/cleanup/directory-switch guards in `examples/studies/meshsize/run_study.sh` and `run_one.sh`, per-run `sls/convergence.py` temp/cache isolation, and `scripts/run_tests.sh` inner-skip / signal / tracked-file guards):
+  - `bash -n` on all 6 modified shell scripts (`examples/verification/periodic/forward.sh`, `results/periodic/suite.sh`, `results/refinement/periodic.sh`, `examples/studies/meshsize/run_study.sh`, `examples/studies/meshsize/run_one.sh`, `scripts/run_tests.sh`): **PASS**
+  - `bash scripts/run_tests.sh --suite quick --strict` (`log/test_runs/run_20261227_024855_4v5jPE/summary_20261227_024855_4v5jPE.txt`, wall time `1m32s`): **9/9 passed, 0 failed, 0 skipped, `tmp/` clean, `tracked files` clean** (`unit:pytest`: **287 passed, 0 skipped**, including same-second multi-runner `run_tests.sh` isolation, `space.py` / `periodic.sh` / `suite.sh` historical NPZ/CSV non-overwrite and atomic same-dir lock protection, concurrent two-task identical-suite isolation, explicit `SEM_PERIODIC_RESUME=1` resume, `meshsize` missing/symlink/unenterable/cleanup-failure guards, post-snapshot sibling protection, `INT`/`TERM`/`HUP` cleanup, `sls-conv-cache` non-reuse, and inner-skip detection)
+  - `bash scripts/run_tests.sh --case periodic-smoke,refinement-periodic,sls-convergence --strict` (`log/test_runs/summary_20261227_001633.txt`, wall time `13m33s`): **3/3 passed, 0 failed, 0 skipped, `tmp/` clean, `tracked files` clean** (`verification:periodic-smoke` `10 s`; `results:refinement-periodic` `348 s`, 24 FP64 CUDA runs; `results:sls-convergence` `455 s`, 13 CUDA runs + 4 `vs_pml10` controls)
 - **Not Executed / Deferred**:
   - `studies:fullspace-40cube-ref` (requires `examples/studies/fullspace-40cube/output/wavefield_map_0.h5` from unexecuted `forward.sh`; fails in `--strict` mode, reports `SKIP` in `--allow-skip` mode)
-  - `examples/studies/meshsize/run_study.sh` (re-verified previously; not re-run in this pass)
-  - `results/{elastic/interface.py,elastic/zoeppritz.py,sls/convergence.py,refinement/periodic.sh,periodic/suite.sh}` (re-verified previously; hardened against `-O` and silent failures, not re-run end-to-end in this pass)
 
 ## Deferred Long-Running Benchmarks (Not Executed)
 

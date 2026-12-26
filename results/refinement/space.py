@@ -1,6 +1,9 @@
 """Reduce periodic displacement to x planes and extrapolate in time."""
 
+import argparse
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import h5py
@@ -10,7 +13,24 @@ from modal import solve
 folder = Path(__file__).resolve().parent
 
 
-def extract(work, key):
+def _resolve_output_dir(explicit: Path | None = None) -> Path:
+    if explicit is not None:
+        raw_path = explicit
+    else:
+        env_dir = os.environ.get("SEM_REFINEMENT_OUT_DIR", "").strip()
+        raw_path = Path(env_dir) if env_dir else folder
+    if raw_path.is_symlink():
+        raise RuntimeError(f"Refusing symlink refinement output directory: {raw_path}")
+    if raw_path.exists() and not raw_path.is_dir():
+        raise RuntimeError(f"Refinement output path is not a directory: {raw_path}")
+    return raw_path.resolve()
+
+
+def extract(work, key, out_dir: Path | None = None):
+    target_dir = _resolve_output_dir(out_dir)
+    out_path = target_dir / f"{key}.npz"
+    if out_path.exists() or out_path.is_symlink():
+        raise FileExistsError(f"Refusing to overwrite existing refinement NPZ: {out_path}")
     with h5py.File(work / "config.h5") as config:
         settings = dict(config["simulation"].attrs)
     component = settings["periodic_component"]
@@ -40,18 +60,28 @@ def extract(work, key):
     expected[:, component] = np.cos(
         2 * np.pi * settings["periodic_mode"] * x / settings["periodic_length_m"]
     )
-    np.savez(
-        folder / f"{key}.npz",
-        x=x,
-        weights=weights / weights.sum(),
-        values=means,
-        expected=expected,
-        spread=spread,
-    )
+    target_dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target_dir, prefix=f".{key}.", suffix=".tmp.npz")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            np.savez(
+                stream,
+                x=x,
+                weights=weights / weights.sum(),
+                values=means,
+                expected=expected,
+                spread=spread,
+            )
+        os.link(tmp_path, out_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
     print(key, spread)
 
 
-def report():
+def report(out_dir: Path | None = None):
+    target_dir = _resolve_output_dir(out_dir)
     print(
         "wave,elements,raw,coarse_extrapolated,fine_extrapolated,change,order,space_only,extrapolation_error,space_order,discrete_difference"
     )
@@ -62,7 +92,7 @@ def report():
             fields = []
             x = weights = expected = None
             for interval in ["0.005", "0.0025", "0.00125"]:
-                with np.load(folder / f"{wave}{elements}_{interval}.npz") as data:
+                with np.load(target_dir / f"{wave}{elements}_{interval}.npz") as data:
                     if fields:
                         for name, array in [
                             ("x", x),
@@ -110,8 +140,19 @@ def report():
             previous, last = error, elements
 
 
-if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        extract(Path(sys.argv[1]), sys.argv[2])
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out-dir", type=Path, default=None)
+    parser.add_argument("args", nargs="*")
+    parsed = parser.parse_args(argv)
+    if len(parsed.args) == 2:
+        extract(Path(parsed.args[0]), parsed.args[1], out_dir=parsed.out_dir)
+    elif len(parsed.args) == 0:
+        report(out_dir=parsed.out_dir)
     else:
-        report()
+        parser.error("Expected either no positional args (report) or <work_dir> <key> (extract)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

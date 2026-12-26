@@ -40,7 +40,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="${SEM_TEST_PROJECT_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 LOG_DIR="${PROJECT_ROOT}/log/test_runs"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
-SUMMARY_FILE="${LOG_DIR}/summary_${TIMESTAMP}.txt"
+RUN_ID="${TIMESTAMP}_XXXXXX"
+RUN_LOG_DIR="${LOG_DIR}/run_${RUN_ID}"
+SUMMARY_FILE="${RUN_LOG_DIR}/summary_${RUN_ID}.txt"
 
 SUITE_ARG="quick"
 CASE_FILTER=""
@@ -257,7 +259,7 @@ register_entry "studies" "fullspace-expanded" "gpu-release" "Expanded full-space
 register_entry "studies" "fullspace-40cube-ref" "fullspace-40cube-output" "40^3 full-space reference quadrature convergence" \
 	"'${PYTHON_BIN}' examples/studies/fullspace-40cube/check_reference_convergence.py"
 register_entry "studies" "halfspace-50x50x25" "gpu-debug" "Large half-space (50x50x25) CUDA vs converged Lamb" \
-	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/studies/halfspace-50x50x25/run.sh"
+	"SEM_REUSE_OUTPUT=0 SEM_REUSE_PREPROCESSED=0 SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/studies/halfspace-50x50x25/run.sh"
 
 # Suite: results (opt-in heavy convergence & interface studies)
 register_entry "results" "elastic-interface" "gpu-release" "Normal-incidence density-jump interface (8/12/16 cubes)" \
@@ -269,11 +271,11 @@ register_entry "results" "sls-convergence" "gpu-ref-venv" "SLS C-PML scan & erro
 register_entry "results" "refinement-periodic" "gpu-fp64" "FP64 Richardson time-extrapolated spatial refinement (24 runs)" \
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-fp64' bash results/refinement/periodic.sh"
 register_entry "results" "periodic-suite" "gpu-fp64" "FP64 periodic space-time convergence & energy suite (10 runs)" \
-	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-fp64' bash results/periodic/suite.sh"
+	"SEM_PERIODIC_RESUME=0 SEM_PERIODIC_OUT_DIR=\"\${RUN_LOG_DIR}/periodic\" SEM_BIN_DIR='${PROJECT_ROOT}/bin-fp64' bash results/periodic/suite.sh"
 
 # Suite: meshsize (opt-in five-grid study)
 register_entry "meshsize" "meshsize-study" "gpu-release" "Five-grid convergence study (fullspace18..28)" \
-	"bash examples/studies/meshsize/run_study.sh"
+	"SEM_MESHSIZE_RESULTS_DIR=\"\${RUN_LOG_DIR}/meshsize\" bash examples/studies/meshsize/run_study.sh"
 
 # Internal check helper functions invoked from eval commands above.
 check_all_canonical_entries() {
@@ -923,13 +925,17 @@ detect_inner_skip() {
 		echo "missing or unreadable test log ${log_file}"
 		return 0
 	fi
-	if grep -Eq '(^SKIP:|[[:space:]]SKIP: )' "${log_file}"; then
+	if grep -Eq '(^SKIP:|[[:space:]]SKIP: |\[SKIP\]|Skipped:[[:space:]]*[1-9])' "${log_file}"; then
 		echo "SKIP marker reported in log"
 		return 0
 	fi
 	if [ "${suite}" = "unit" ] && { [ "${name}" = "pytest" ] || [ "${name}" = "cpp-preprocess-smoke" ]; }; then
 		if grep -Eq '[1-9][0-9]* skipped' "${log_file}"; then
 			echo "pytest reported skipped test(s)"
+			return 0
+		fi
+		if grep -Eq 'no tests ran' "${log_file}" || ! grep -Eq '[1-9][0-9]* passed' "${log_file}"; then
+			echo "pytest collected or passed zero tests"
 			return 0
 		fi
 	fi
@@ -971,8 +977,65 @@ snapshot_tmp_tree() {
 	} | LC_ALL=C sort
 }
 
+# Read-only sha256 snapshot of all git-tracked files so strict runs fail if any
+# test accidentally modifies or deletes tracked repository data.
+snapshot_tracked_files() {
+	"${PYTHON_BIN}" - "${PROJECT_ROOT}" <<'PYEOF'
+import hashlib
+import os
+import subprocess
+import sys
+
+root = sys.argv[1]
+proc = subprocess.run(
+    ["git", "-C", root, "--no-optional-locks", "ls-files", "-z"],
+    capture_output=True,
+    check=False,
+)
+if proc.returncode != 0:
+    sys.stderr.write(
+        proc.stderr.decode("utf-8", errors="replace").strip() or "git ls-files failed"
+    )
+    raise SystemExit(1)
+
+entries = [
+    item.decode("utf-8", errors="surrogateescape")
+    for item in proc.stdout.split(b"\0")
+    if item
+]
+entries.sort()
+for rel in entries:
+    full = os.path.join(root, rel)
+    if os.path.islink(full):
+        target = os.readlink(full)
+        digest = hashlib.sha256(os.fsencode(target)).hexdigest()
+        print(f"L\t{digest}\t{rel}")
+    elif os.path.isfile(full):
+        digest = hashlib.sha256()
+        with open(full, "rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                digest.update(chunk)
+        print(f"F\t{digest.hexdigest()}\t{rel}")
+    elif not os.path.exists(full):
+        print(f"M\tMISSING\t{rel}")
+    else:
+        print(f"O\tOTHER\t{rel}")
+PYEOF
+}
+
 # ── Execute selected entries ───────────────────────────────
-mkdir -p "${LOG_DIR}"
+if [ -L "${LOG_DIR}" ]; then
+	echo "ERROR: refusing symlink log directory: ${LOG_DIR}" >&2
+	exit 1
+fi
+mkdir -p -- "${LOG_DIR}"
+if [ -L "${LOG_DIR}" ] || [ ! -d "${LOG_DIR}" ] || [ ! -O "${LOG_DIR}" ]; then
+	echo "ERROR: invalid or unowned log directory: ${LOG_DIR}" >&2
+	exit 1
+fi
+RUN_LOG_DIR="$(mktemp -d "${LOG_DIR}/run_${TIMESTAMP}_XXXXXX")"
+RUN_ID="${RUN_LOG_DIR##*/run_}"
+SUMMARY_FILE="${RUN_LOG_DIR}/summary_${RUN_ID}.txt"
 mkdir -p "${PROJECT_ROOT}/tmp"
 
 GREEN='\033[0;32m'
@@ -984,7 +1047,25 @@ TMP_BEFORE=""
 TMP_AFTER=""
 TMP_SNAPSHOT_OK=true
 TMP_SNAPSHOT_ERR=""
-TMP_ERR_FILE="${LOG_DIR}/tmp_snapshot_${TIMESTAMP}.err"
+TMP_ERR_FILE="${RUN_LOG_DIR}/tmp_snapshot_${RUN_ID}.err"
+TRACKED_ERR_FILE="${RUN_LOG_DIR}/tracked_snapshot_${RUN_ID}.err"
+
+cleanup_runner_err_files() {
+	rm -f "${TMP_ERR_FILE}" "${TRACKED_ERR_FILE}"
+}
+
+on_runner_signal() {
+	local code="$1"
+	trap - INT TERM HUP EXIT
+	cleanup_runner_err_files
+	exit "${code}"
+}
+
+trap cleanup_runner_err_files EXIT
+trap 'on_runner_signal 130' INT
+trap 'on_runner_signal 143' TERM
+trap 'on_runner_signal 129' HUP
+
 if ! TMP_BEFORE="$(snapshot_tmp_tree 2>"${TMP_ERR_FILE}")"; then
 	TMP_SNAPSHOT_OK=false
 	TMP_SNAPSHOT_ERR="pre-run tmp/ inspection failed: $(tr '\n' ' ' <"${TMP_ERR_FILE}" | sed 's/[[:space:]]*$//')"
@@ -998,6 +1079,38 @@ if ! ${TMP_SNAPSHOT_OK} && ${STRICT}; then
 		echo "Mode: strict"
 		echo -e "${RED}ERROR${NC}: ${TMP_SNAPSHOT_ERR}"
 		echo "tmp/: ERROR (${TMP_SNAPSHOT_ERR})"
+		echo "Summary: ${SUMMARY_FILE}"
+	} | tee "${SUMMARY_FILE}"
+	exit 1
+fi
+
+TRACKED_CHECK_ENABLED=false
+TRACKED_BEFORE=""
+TRACKED_AFTER=""
+TRACKED_SNAPSHOT_OK=true
+TRACKED_SNAPSHOT_ERR=""
+if [ -e "${PROJECT_ROOT}/.git" ]; then
+	TRACKED_CHECK_ENABLED=true
+	if ! command -v git >/dev/null 2>&1; then
+		TRACKED_SNAPSHOT_OK=false
+		TRACKED_SNAPSHOT_ERR="git command not available for tracked-file inspection"
+	elif ! git -C "${PROJECT_ROOT}" --no-optional-locks rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		TRACKED_SNAPSHOT_OK=false
+		TRACKED_SNAPSHOT_ERR="git rev-parse failed for ${PROJECT_ROOT}"
+	elif ! TRACKED_BEFORE="$(snapshot_tracked_files 2>"${TRACKED_ERR_FILE}")"; then
+		TRACKED_SNAPSHOT_OK=false
+		TRACKED_SNAPSHOT_ERR="pre-run tracked-file inspection failed: $(tr '\n' ' ' <"${TRACKED_ERR_FILE}" | sed 's/[[:space:]]*$//')"
+	fi
+	rm -f "${TRACKED_ERR_FILE}"
+fi
+
+if ${TRACKED_CHECK_ENABLED} && ! ${TRACKED_SNAPSHOT_OK} && ${STRICT}; then
+	{
+		echo "Run started: $(date)"
+		echo "Project: ${PROJECT_ROOT}"
+		echo "Mode: strict"
+		echo -e "${RED}ERROR${NC}: ${TRACKED_SNAPSHOT_ERR}"
+		echo "tracked files: ERROR (${TRACKED_SNAPSHOT_ERR})"
 		echo "Summary: ${SUMMARY_FILE}"
 	} | tee "${SUMMARY_FILE}"
 	exit 1
@@ -1025,8 +1138,8 @@ for entry in "${SELECTED[@]}"; do
 	label="${suite}:${name}"
 	ORDERED_LABELS+=("${label}")
 	TOTAL=$((TOTAL + 1))
-	log_file="${LOG_DIR}/${suite}_${name}_${TIMESTAMP}.log"
-	build_log="${LOG_DIR}/build_${suite}_${name}_${TIMESTAMP}.log"
+	log_file="${RUN_LOG_DIR}/${suite}_${name}_${RUN_ID}.log"
+	build_log="${RUN_LOG_DIR}/build_${suite}_${name}_${RUN_ID}.log"
 
 	printf "[%d/%d] %-38s ... " "${TOTAL}" "${#SELECTED[@]}" "${label}" | tee -a "${SUMMARY_FILE}"
 
@@ -1102,6 +1215,23 @@ elif [ "${TMP_BEFORE}" != "${TMP_AFTER}" ]; then
 	TMP_STATUS="DIRTY (recursive diff detected in tmp/)"
 fi
 
+TRACKED_STATUS="clean"
+if ${TRACKED_CHECK_ENABLED}; then
+	if ${TRACKED_SNAPSHOT_OK}; then
+		TRACKED_ERR_FILE="${RUN_LOG_DIR}/tracked_snapshot_${RUN_ID}.err"
+		if ! TRACKED_AFTER="$(snapshot_tracked_files 2>"${TRACKED_ERR_FILE}")"; then
+			TRACKED_SNAPSHOT_OK=false
+			TRACKED_SNAPSHOT_ERR="post-run tracked-file inspection failed: $(tr '\n' ' ' <"${TRACKED_ERR_FILE}" | sed 's/[[:space:]]*$//')"
+		fi
+		rm -f "${TRACKED_ERR_FILE}"
+	fi
+	if ! ${TRACKED_SNAPSHOT_OK}; then
+		TRACKED_STATUS="ERROR (${TRACKED_SNAPSHOT_ERR})"
+	elif [ "${TRACKED_BEFORE}" != "${TRACKED_AFTER}" ]; then
+		TRACKED_STATUS="DIRTY (tracked files modified during test run)"
+	fi
+fi
+
 echo "" | tee -a "${SUMMARY_FILE}"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" | tee -a "${SUMMARY_FILE}"
 echo " SUMMARY" | tee -a "${SUMMARY_FILE}"
@@ -1127,7 +1257,17 @@ if ${TMP_SNAPSHOT_OK} && [ "${TMP_STATUS}" != "clean" ]; then
 	comm -13 <(printf '%s\n' "${TMP_BEFORE}") <(printf '%s\n' "${TMP_AFTER}") | sed 's/^/  + /' | tee -a "${SUMMARY_FILE}"
 	comm -23 <(printf '%s\n' "${TMP_BEFORE}") <(printf '%s\n' "${TMP_AFTER}") | sed 's/^/  - /' | tee -a "${SUMMARY_FILE}"
 fi
-echo "Logs: ${LOG_DIR}/" | tee -a "${SUMMARY_FILE}"
+if ${TRACKED_CHECK_ENABLED}; then
+	echo "tracked files: ${TRACKED_STATUS}" | tee -a "${SUMMARY_FILE}"
+	if ${TRACKED_SNAPSHOT_OK} && [ "${TRACKED_STATUS}" != "clean" ]; then
+		echo "tracked files modified:" | tee -a "${SUMMARY_FILE}"
+		{
+			comm -13 <(printf '%s\n' "${TRACKED_BEFORE}") <(printf '%s\n' "${TRACKED_AFTER}")
+			comm -23 <(printf '%s\n' "${TRACKED_BEFORE}") <(printf '%s\n' "${TRACKED_AFTER}")
+		} | cut -f3 | LC_ALL=C sort -u | sed 's/^/  M /' | tee -a "${SUMMARY_FILE}"
+	fi
+fi
+echo "Logs: ${RUN_LOG_DIR}/" | tee -a "${SUMMARY_FILE}"
 echo "Summary: ${SUMMARY_FILE}" | tee -a "${SUMMARY_FILE}"
 echo "Run finished: $(date)" | tee -a "${SUMMARY_FILE}"
 
@@ -1141,6 +1281,9 @@ if ${STRICT} && [ "${PASSED}" -eq 0 ]; then
 	exit 1
 fi
 if [ "${TMP_STATUS}" != "clean" ]; then
+	exit 1
+fi
+if ${TRACKED_CHECK_ENABLED} && [ "${TRACKED_STATUS}" != "clean" ]; then
 	exit 1
 fi
 exit 0
