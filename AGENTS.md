@@ -22,7 +22,7 @@ Engineering conventions, module contracts, and documentation index for the repos
 | `examples/` | Python + C++ + Bash | Canonical pipelines (`canonical/`), analytical verification benchmarks (`verification/`), and parameter studies (`studies/`) |
 | `reference_solvers/` | Bash + Python patches | SeisCL and PyFK 0.3.0 fetch/build/check scripts and three-mechanism SLS patches |
 | `results/` | Python + Bash | Retained verification scripts for elastic interfaces, periodic convergence, refinement, and SLS |
-| `scripts/` | Bash | Environment, build, install, solver launcher, example runner, memory limiter |
+| `scripts/` | Bash | Environment, build, install, solver launcher, unified test runner (`run_tests.sh`), example runner (`run_all_examples.sh`), memory limiter |
 
 `external_reference_codes/` (SPECFEM3D Cartesian/Globe) is read-only and untracked; study SEM patterns only.
 
@@ -73,6 +73,6 @@ Engineering conventions, module contracts, and documentation index for the repos
 ## Build & Testing Conventions
 
 - **Toolchain**: `source scripts/env.sh` loads pinned Spack packages (`openmpi@5.0.10`, `cuda@13.2.1` optional, `hdf5@1.14.6`, `eigen@3.4.0`, `metis@5.1.0`, `llvm@22.1.5`).
-- **Tiers**: L0 unit tests (`pytest`, Catch2); L1 small component integration (HDF5 round-trip, element kernels, MPI halo, CUDA residuals, station recorder, VTK tools); L2 canonical examples (`examples/canonical/{halfspace,layer,fullspace-cubic}`); L3 analytical verification (`examples/verification/`) and parameter studies (`examples/studies/`).
+- **Tiers & entry point**: L0 unit tests (`pytest`, Catch2); L1 small component integration (HDF5 round-trip, element kernels, MPI halo, CUDA residuals, station recorder, VTK tools); L2 canonical examples (`examples/canonical/{halfspace,layer,fullspace-cubic}`); L3 analytical verification (`examples/verification/`, including `seven_group_suite.py`) and parameter studies (`examples/studies/`). Use `scripts/run_tests.sh` (`--list`, `--suite quick|standard|all|seven-group|...`, `--case`) as the unified automated runner; `scripts/run_all_examples.sh` remains available for canonical pipelines.
 - **Precision comparisons**: Fix mesh, timestep, physics, and output schema when comparing FP32 vs FP64 (prefer FP64 snapshots to avoid write-time rounding).
 - **Verification records**: Record acceptance thresholds, benchmark test results, and validation boundaries in [docs/verification-report.md](docs/verification-report.md) — do not store raw simulation data or benchmark reports in `AGENTS.md`.

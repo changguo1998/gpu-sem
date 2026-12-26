@@ -152,7 +152,7 @@ scripts/solver.sh --physics viscoelastic --backend cpu --mpi --n-ranks 16 -- --r
 | `examples/` | Python + C++ + Bash | Canonical pipelines (`canonical/`), analytical verification benchmarks (`verification/`), and parameter studies (`studies/`) |
 | `reference_solvers/` | Bash + Python patches | Fetch/build/check scripts and SLS patches for SeisCL and PyFK 0.3.0 |
 | `results/` | Python + Bash | Retained verification scripts for elastic interfaces, periodic convergence, refinement, and SLS |
-| `scripts/` | Bash | `env.sh`, `build.sh`, `install.sh`, `solver.sh`, `run_all_examples.sh`, memory limiter |
+| `scripts/` | Bash | `env.sh`, `build.sh`, `install.sh`, `solver.sh`, `run_tests.sh`, `run_all_examples.sh`, memory limiter |
 
 ## Configuration
 
@@ -175,10 +175,11 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
   - `periodic`, `oblique-deformed` (3D oblique P/S on deformed mesh, all 8 fields, spectral order convergence), `free-surface-rayleigh` (zero-traction free surface & phase speed), `visco-interface` (complex-wavenumber Zoeppritz P-SV/SH & interface station jumps)
   - `finite-q-s`, `finite-q-p`, `finite-q-coupled` (coupled finite $Q\_\\mu + Q\_\\kappa$ dispersion/attenuation & anelastic pressure)
   - `cpml-nonuniform` (non-uniform stretched mesh, asymmetric C-PML widths, 20 s stability), `grazing` (with `run.sh` reflection comparison against `expanded`), `expanded`, `loh1`, `loh3`
+  - Seven-group FP64 suite (`seven_group_suite.py`): `reciprocity` (Group 3), `surface-lamb` (Group 5), `layered-surface-waves` (Group 7), plus C++ HDF5-backed drivers for Groups 1, 2, 4A, 4B, 4C, and 6
 
-  Each case provides `forward.sh` (`--check`, `cpu`, `cuda`, reading `SEM_BIN_DIR`, default `bin-debug/`).
+  Each case provides `forward.sh` (`--check`, `cpu`, `cuda`, reading `SEM_BIN_DIR`, default `bin-debug/`). Cases whose verification lives in `run.sh` (`cpml-nonuniform`, `finite-q-coupled`, `finite-q-p`, `finite-q-s`, `grazing`) also accept `--check` and run cleanly inside temporary directories under `tmp/`.
 
-- **Parameter & large-domain studies** (`examples/studies/`): `layer-shallow-source`, `layer-surface-source-cpp`, `halfspace-50x50x25`, `layered-50x50x25`, `fullspace-expanded`, `fullspace-40cube`, and `meshsize/` (`fullspace18` to `fullspace28`).
+- **Parameter & large-domain studies** (`examples/studies/`): `layer-shallow-source`, `layer-surface-source-cpp` (with `compare.sh` enforcing `[0, 2.0) s` waveform verification), `halfspace-50x50x25`, `layered-50x50x25`, `fullspace-expanded`, `fullspace-40cube`, and `meshsize/` (`fullspace18` to `fullspace28`).
 
 - **Reference solvers** (SeisCL and PyFK 0.3.0 with three-mechanism SLS patches):
 
@@ -190,18 +191,29 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
 
 ## Validation Entry Points
 
+Use `scripts/run_tests.sh` as the unified automated entry point for unit tests, syntax/config checks, canonical pipelines, verification benchmarks, the seven-group FP64 suite, studies, and opt-in heavy `results/` / `meshsize/` suites:
+
 ```bash
-# Python tests
-.venv/bin/python -m pytest tests -q
+# List all suites, cases, and build requirements
+bash scripts/run_tests.sh --list
 
-# Optional C++ preprocess smoke test
-SEM_RUN_CPP_PREPROCESS_SMOKE=1 .venv/bin/python -m pytest tests/preprocess/test_cpp_preprocess_smoke.py -q
+# Default quick suite (strict mode): pytest (0 skipped), C++ preprocess smoke, FP32/FP64 ctest, reference solvers, and --check across all cases
+bash scripts/run_tests.sh
 
-# C++/CUDA unit and integration tests (Debug build)
-ctest --test-dir build-debug --output-on-failure --no-tests=error
+# Full automated verification (unit + check + canonical + verification + seven-group)
+bash scripts/run_tests.sh --suite standard
 
-# Periodic plane-wave check (requires Debug + FP64 + MPI + CUDA)
-bash examples/verification/periodic/forward.sh --smoke
+# Allow missing prerequisites or inner skips to report SKIP without failing exit code
+bash scripts/run_tests.sh --suite studies --allow-skip
+
+# Run only the seven-group FP64 scientific suite (or selected cases)
+bash scripts/run_tests.sh --suite seven-group
+bash scripts/run_tests.sh --case seven-group-1,seven-group-2,reciprocity
+
+# Direct seven-group driver
+.venv/bin/python examples/verification/seven_group_suite.py --group all
 ```
+
+Individual commands remain available directly (`pytest`, `ctest`, `scripts/run_all_examples.sh`, and `examples/verification/*/forward.sh` / `run.sh`). Logs and summaries are written to `log/test_runs/`.
 
 See [AGENTS.md](AGENTS.md) for engineering conventions and module contracts, and [docs/verification-report.md](docs/verification-report.md) for acceptance thresholds, verification results, and known validation boundaries.

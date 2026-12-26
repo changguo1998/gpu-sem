@@ -8,6 +8,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="${SCRIPT_DIR}"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
+
+if [ "${1:-}" = "--check" ]; then
+	cd "${SCRIPT_DIR}"
+	PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" -c \
+		'from preprocess.config_loader import load_config; cfg = load_config("config.py"); print(f"halfspace elastic ranks={cfg.n_ranks}")'
+	exit 0
+fi
 
 # Prior stages first (chain sources mesh.sh → helpers + setenv)
 source "${SCRIPT_DIR}/preprocess.sh"

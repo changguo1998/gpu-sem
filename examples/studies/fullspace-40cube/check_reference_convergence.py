@@ -192,7 +192,8 @@ def main() -> int:
 
     print(f"Wrote {output_path}")
     print(f"Receivers: {len(receiver_indices)}, refinements: {len(REFINEMENTS)}")
-    assert final_change is not None and final_exact_error is not None
+    if final_change is None or final_exact_error is None:
+        raise RuntimeError("Reference convergence metrics were not computed")
     print(f"final relative change: {final_change:.6g}")
     print(f"final exact relative error: {final_exact_error:.6g}")
     if final_change > 0.002 or final_exact_error > 0.0005:

@@ -39,6 +39,174 @@ from tools.gmsh_to_hdf5 import extract_topology, write_topology  # noqa: E402
 POINT_A = np.array([137.0, 241.0, 363.0], dtype=np.float64)
 POINT_B = np.array([573.0, 458.0, 219.0], dtype=np.float64)
 RECIPROCITY_TOL = 1.0e-8
+RANK_CONSISTENCY_TOL = 1.0e-11
+NEAR_ZERO_REL_FLOOR = 1.0e-3
+
+
+def evaluate_reciprocity_tensor(
+    mat_ba: np.ndarray,
+    mat_ab: np.ndarray,
+    *,
+    tol: float = RECIPROCITY_TOL,
+    near_zero_rel_floor: float = NEAR_ZERO_REL_FLOOR,
+) -> dict[str, object]:
+    """Evaluate global and per-component reciprocity with near-zero guarding."""
+    if mat_ba.shape != mat_ab.shape or mat_ba.ndim != 3 or mat_ba.shape[1:] != (3, 3):
+        raise ValueError(f"Invalid reciprocity tensor shapes: {mat_ba.shape} vs {mat_ab.shape}")
+    if not np.all(np.isfinite(mat_ba)) or not np.all(np.isfinite(mat_ab)):
+        raise ValueError("Non-finite values in reciprocity tensors")
+
+    ba_norms = np.array(
+        [[float(np.linalg.norm(mat_ba[:, row, col])) for col in range(3)] for row in range(3)],
+        dtype=np.float64,
+    )
+    ab_norms = np.array(
+        [[float(np.linalg.norm(mat_ab[:, col, row])) for col in range(3)] for row in range(3)],
+        dtype=np.float64,
+    )
+    pair_ref_norms = 0.5 * (ba_norms + ab_norms)
+    ref_max = float(np.max(pair_ref_norms))
+    min_diag = float(np.min(np.diag(pair_ref_norms)))
+    if not np.isfinite(ref_max) or ref_max <= 0.0 or min_diag <= 0.0:
+        raise RuntimeError("Zero or non-finite post-arrival reciprocity reference signal")
+
+    near_zero_cutoff = near_zero_rel_floor * ref_max
+    all_passed = True
+    max_global_err = 0.0
+    max_comp_err = 0.0
+    max_pair = (0, 0)
+    max_step = 0
+    active_count = 0
+    near_zero_count = 0
+    entries: list[dict[str, object]] = []
+
+    for row in range(3):
+        for col in range(3):
+            diff = mat_ba[:, row, col] - mat_ab[:, col, row]
+            diff_norm = float(np.linalg.norm(diff))
+            global_rel_l2 = diff_norm / ref_max
+            pair_norm = float(pair_ref_norms[row, col])
+            is_near_zero = pair_norm < near_zero_cutoff
+            if is_near_zero:
+                near_zero_count += 1
+                denom = near_zero_cutoff
+            else:
+                active_count += 1
+                denom = pair_norm
+            comp_rel_l2 = diff_norm / denom
+            step_idx = int(np.argmax(np.abs(diff)))
+            entry_ok = (
+                np.isfinite(global_rel_l2)
+                and np.isfinite(comp_rel_l2)
+                and global_rel_l2 <= tol
+                and comp_rel_l2 <= tol
+            )
+            all_passed = all_passed and entry_ok
+            if global_rel_l2 > max_global_err:
+                max_global_err = global_rel_l2
+                max_pair = (row, col)
+                max_step = step_idx
+            if comp_rel_l2 > max_comp_err:
+                max_comp_err = comp_rel_l2
+            entries.append(
+                {
+                    "row": row,
+                    "col": col,
+                    "global_rel_l2": global_rel_l2,
+                    "comp_rel_l2": comp_rel_l2,
+                    "pair_ref_norm": pair_norm,
+                    "pair_rel_strength": pair_norm / ref_max,
+                    "is_near_zero": is_near_zero,
+                    "max_diff_step": step_idx,
+                    "passed": entry_ok,
+                }
+            )
+
+    if min_diag < near_zero_cutoff:
+        all_passed = False
+
+    return {
+        "passed": all_passed,
+        "ref_max": ref_max,
+        "min_diag_norm": min_diag,
+        "near_zero_cutoff": near_zero_cutoff,
+        "active_count": active_count,
+        "near_zero_count": near_zero_count,
+        "max_global_err": max_global_err,
+        "max_comp_err": max_comp_err,
+        "max_pair": max_pair,
+        "max_step": max_step,
+        "entries": entries,
+    }
+
+
+def evaluate_rank_consistency(
+    tensor_1rank_ba: np.ndarray,
+    tensor_1rank_ab: np.ndarray,
+    tensor_2rank_ba: np.ndarray,
+    tensor_2rank_ab: np.ndarray,
+    *,
+    tol: float = RANK_CONSISTENCY_TOL,
+    near_zero_rel_floor: float = NEAR_ZERO_REL_FLOOR,
+) -> dict[str, object]:
+    """Check 1-rank vs 2-rank consistency globally and per component."""
+    for arr in (tensor_1rank_ba, tensor_1rank_ab, tensor_2rank_ba, tensor_2rank_ab):
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("Non-finite values in rank-consistency comparison")
+    norm_ba = float(np.linalg.norm(tensor_1rank_ba))
+    norm_ab = float(np.linalg.norm(tensor_1rank_ab))
+    if norm_ba <= 0.0 or norm_ab <= 0.0:
+        raise RuntimeError("Zero reference tensor norm in rank-consistency check")
+
+    ba_rel_l2 = float(np.linalg.norm(tensor_1rank_ba - tensor_2rank_ba) / norm_ba)
+    ab_rel_l2 = float(np.linalg.norm(tensor_1rank_ab - tensor_2rank_ab) / norm_ab)
+    max_abs_diff = float(
+        max(
+            np.max(np.abs(tensor_1rank_ba - tensor_2rank_ba)),
+            np.max(np.abs(tensor_1rank_ab - tensor_2rank_ab)),
+        )
+    )
+    max_comp_rel_l2 = 0.0
+    max_comp_detail = ""
+    for label, ref_tensor, cand_tensor in (
+        ("BA", tensor_1rank_ba, tensor_2rank_ba),
+        ("AB", tensor_1rank_ab, tensor_2rank_ab),
+    ):
+        comp_norms = np.array(
+            [
+                [float(np.linalg.norm(ref_tensor[:, row, col])) for col in range(3)]
+                for row in range(3)
+            ],
+            dtype=np.float64,
+        )
+        cutoff = near_zero_rel_floor * float(np.max(comp_norms))
+        for row in range(3):
+            for col in range(3):
+                diff_norm = float(
+                    np.linalg.norm(ref_tensor[:, row, col] - cand_tensor[:, row, col])
+                )
+                denom = max(float(comp_norms[row, col]), cutoff)
+                comp_err = diff_norm / denom
+                if comp_err >= max_comp_rel_l2:
+                    max_comp_rel_l2 = comp_err
+                    max_comp_detail = f"{label}_{row}{col}"
+
+    passed = (
+        np.isfinite(ba_rel_l2)
+        and np.isfinite(ab_rel_l2)
+        and np.isfinite(max_comp_rel_l2)
+        and ba_rel_l2 <= tol
+        and ab_rel_l2 <= tol
+        and max_comp_rel_l2 <= tol
+    )
+    return {
+        "passed": passed,
+        "ba_rel_l2": ba_rel_l2,
+        "ab_rel_l2": ab_rel_l2,
+        "max_comp_rel_l2": max_comp_rel_l2,
+        "max_comp_detail": max_comp_detail,
+        "max_abs_diff": max_abs_diff,
+    }
 
 
 def ricker_wavelet(
@@ -122,7 +290,8 @@ def write_partitions(
     element_to_rank: np.ndarray,
 ) -> None:
     part_dir.mkdir(parents=True, exist_ok=True)
-    assert np.all(fields["damping"] == 0.0), "Non-zero legacy damping detected!"
+    if not np.all(fields["damping"] == 0.0):
+        raise RuntimeError("Non-zero legacy damping detected!")
     global_c2g, _ = compute_global_cell2global_node(topology, ngll)
     per_rank = compute_per_rank(topology, ngll, element_to_rank, global_c2g)
     n_ranks = int(element_to_rank.max()) + 1
@@ -348,53 +517,62 @@ def run_case(ranks_list: list[int], work_root: Path | None = None) -> int:
                     subprocess.run(cmd, check=True, capture_output=True, text=True)
                     sta_data = load_station_output(out_dir)
                     disp = np.asarray(sta_data["displacement"], dtype=np.float64)[:, 0, :]
-                    assert disp.shape == (nsteps, 3), f"Unexpected shape {disp.shape}"
-                    assert np.all(np.isfinite(disp)), "Non-finite station displacement"
+                    if disp.shape != (nsteps, 3):
+                        raise RuntimeError(f"Unexpected station displacement shape {disp.shape}")
+                    if not np.all(np.isfinite(disp)):
+                        raise RuntimeError("Non-finite station displacement")
                     target[:, :, force_dir] = disp
 
             saved_tensors[n_ranks] = (mat_ba, mat_ab)
-            ref_norms = np.array(
-                [[np.linalg.norm(mat_ba[:, row, col]) for col in range(3)] for row in range(3)]
+            eval_res = evaluate_reciprocity_tensor(
+                mat_ba, mat_ab, tol=RECIPROCITY_TOL, near_zero_rel_floor=NEAR_ZERO_REL_FLOOR
             )
-            ref_max = float(np.max(ref_norms))
-            min_diag = float(np.min(np.diag(ref_norms)))
-            assert ref_max > 0.0 and min_diag > 0.0, "Zero post-arrival signal"
-
-            max_err = 0.0
-            max_pair = (0, 0)
-            max_step = 0
+            all_passed = all_passed and bool(eval_res["passed"])
             print(
-                f"  -- n_ranks={n_ranks} ref_max_norm={ref_max:.6e} min_diag_norm={min_diag:.6e} --"
+                f"  -- n_ranks={n_ranks} ref_max_norm={eval_res['ref_max']:.6e} "
+                f"min_diag_norm={eval_res['min_diag_norm']:.6e} "
+                f"near_zero_cutoff={eval_res['near_zero_cutoff']:.6e} "
+                f"(active={eval_res['active_count']}, near_zero={eval_res['near_zero_count']}) --"
             )
-            for row in range(3):
-                for col in range(3):
-                    diff = mat_ba[:, row, col] - mat_ab[:, col, row]
-                    err = float(np.linalg.norm(diff) / ref_max)
-                    step_idx = int(np.argmax(np.abs(diff)))
-                    ok = err <= RECIPROCITY_TOL
-                    all_passed = all_passed and ok
-                    if err > max_err:
-                        max_err = err
-                        max_pair = (row, col)
-                        max_step = step_idx
-                    print(
-                        f"    {'PASS' if ok else 'FAIL'} G_{row}{col}(B,A) vs G_{col}{row}(A,B): "
-                        f"rel_l2={err:.4e} (limit {RECIPROCITY_TOL:.1e}) "
-                        f"ref_norm={ref_norms[row, col]:.4e} max_diff_step={step_idx}"
-                    )
+            for item in eval_res["entries"]:
+                row = int(item["row"])
+                col = int(item["col"])
+                kind = "near-zero" if item["is_near_zero"] else "active"
+                print(
+                    f"    {'PASS' if item['passed'] else 'FAIL'} G_{row}{col}(B,A) vs G_{col}{row}(A,B) "
+                    f"[{kind:>9}]: global_rel_l2={item['global_rel_l2']:.4e} "
+                    f"comp_rel_l2={item['comp_rel_l2']:.4e} (limit {RECIPROCITY_TOL:.1e}) "
+                    f"ref_norm={item['pair_ref_norm']:.4e} ({item['pair_rel_strength']:.3f}*max) "
+                    f"max_diff_step={item['max_diff_step']}"
+                )
+            max_step = int(eval_res["max_step"])
             print(
-                f"  n_ranks={n_ranks} max_pair={max_pair} max_err={max_err:.4e} "
+                f"  n_ranks={n_ranks} max_pair={eval_res['max_pair']} "
+                f"max_global_err={eval_res['max_global_err']:.4e} "
+                f"max_comp_err={eval_res['max_comp_err']:.4e} "
                 f"at step={max_step} (t={max_step * solver_dt:.4f} s)"
             )
 
         if 1 in saved_tensors and 2 in saved_tensors:
-            diff_ba = np.linalg.norm(saved_tensors[1][0] - saved_tensors[2][0]) / np.linalg.norm(
-                saved_tensors[1][0]
+            rank_res = evaluate_rank_consistency(
+                saved_tensors[1][0],
+                saved_tensors[1][1],
+                saved_tensors[2][0],
+                saved_tensors[2][1],
+                tol=RANK_CONSISTENCY_TOL,
+                near_zero_rel_floor=NEAR_ZERO_REL_FLOOR,
             )
-            diff_ab = np.linalg.norm(saved_tensors[1][1] - saved_tensors[2][1]) / np.linalg.norm(
-                saved_tensors[1][1]
+            all_passed = all_passed and bool(rank_res["passed"])
+            print(
+                f"  {'PASS' if rank_res['passed'] else 'FAIL'} 1-rank vs 2-rank consistency: "
+                f"BA={rank_res['ba_rel_l2']:.4e} AB={rank_res['ab_rel_l2']:.4e} "
+                f"max_comp={rank_res['max_comp_rel_l2']:.4e} ({rank_res['max_comp_detail']}) "
+                f"max_abs={rank_res['max_abs_diff']:.4e} (limit {RANK_CONSISTENCY_TOL:.1e})"
             )
-            print(f"  1-rank vs 2-rank consistency: BA={diff_ba:.4e} AB={diff_ab:.4e}")
+        elif 1 in ranks_list or 2 in ranks_list:
+            raise RuntimeError(
+                "Formal Group 3 reciprocity verification requires both 1 and 2 MPI ranks"
+            )
 
         print(f"  verdict={'PASS' if all_passed else 'FAIL'}")
         return 0 if all_passed else 1

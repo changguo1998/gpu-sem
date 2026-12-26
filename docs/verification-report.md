@@ -15,14 +15,14 @@ No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; e
 
 | # | Scientific / Numerical Criterion | Verified Benchmarks | Key Quantitative Evidence |
 | --- | --- | --- | --- |
-| 1 | 3D elastodynamics & constitutive laws | `oblique-deformed`, `fullspace-cubic`, `fullspace-expanded`, `finite-q-coupled`, `cpml-nonuniform`, `test_global_stiffness`, `test_source_force_torque`, `reciprocity`, `test_mms_variable_elastic` | Mode-purity invariants `1.11e-4–1.96e-4`; Stokes `corr >= 0.9998`, `scale=1.001`; `pressure == -tr(stress)/3` error `3.43e-8–3.51e-8` (FP32) / `0–4.52e-16` (FP64); global `K` symmetry `<= 8.47e-17` with `6` eigenvalues within `zero_tol = 1e-10 * lambda_max` (rigid-body modes); source force/torque `<= 2.351e-16`; reciprocity `<= 1.204e-15`; variable-coeff MMS `<= 3.312e-7` |
+| 1 | 3D elastodynamics & constitutive laws | `oblique-deformed`, `fullspace-cubic`, `fullspace-expanded`, `finite-q-coupled`, `cpml-nonuniform`, `test_global_stiffness`, `test_source_force_torque`, `reciprocity`, `test_mms_variable_elastic` | Mode-purity invariants `1.11e-4–1.96e-4`; Stokes `corr >= 0.9998`, `scale=1.001`; `pressure == -tr(stress)/3` error `3.55e-8–4.02e-8` (FP32 Debug) / `0–4.52e-16` (FP64); global `K` symmetry `<= 8.47e-17` with `6` eigenvalues within `zero_tol = 1e-10 * lambda_max` (rigid-body modes); source force/torque `<= 2.351e-16`; reciprocity tensor-max `<= 1.204e-15`, per-component `<= 2.940e-15`, 1-vs-2-rank `<= 2.976e-15`; variable-coeff MMS `<= 3.312e-7` |
 | 2 | High-order SEM spatial discretization & curvilinear geometry | `oblique-deformed`, `results/refinement/periodic.sh`, `meshsize`, `test_mms_variable_elastic` | Non-diagonal `dxi_dx` all 8 fields `5.57e-6–3.34e-4`, monotonic `N=2→3→4` `p`-convergence (`7.44e-3→7.58e-6`); FP64 `h`-convergence to `5.04e-7` (P) / `7.10e-6` (S), observed order `4.06–8.62`, 1D discrete modal difference `<= 3.653e-12`; `meshsize` `18³–28³` `fitted L2` `0.0041→0.0023`; order-5 variable-coefficient MMS `t=0` mass-weighted accel `1.307e-13`, `t=0.125/0.5 s` `2.788e-8–3.312e-7` |
 | 3 | Explicit Newmark time integration & conservation | `results/periodic/suite.sh`, `test_elastic_work` | `48³` observed temporal order `1.98–2.00` (theoretical 2nd-order Newmark), `~4.00×` phase-lag drop per `dt` halving; 15 s `\|energy drift\| <= 9.324e-13` (`24³–48³`), parasitic `leakage <= 2.605e-15`; `8³` forced elastic work-energy residual `<= 1.782e-14`, post-cutoff relative drift `<= 1.921e-14` |
 | 4 | Free-surface BC & surface waves | `free-surface-rayleigh`, `halfspace`, `halfspace-50x50x25`, `surface-lamb`, `layered-surface-waves` | Zero traction (`z=0`) `2.17e-4` (FP32) / `1.28e-4` (FP64), phase speed err `3.47e-6`, retrograde `1.12e-2 rad`, depth reversal `-0.2024`; 3D Lamb `500 m–14 km` `corr=0.99938–1.0000`; strict `z=0` surface-to-buried Lamb `corr=0.999997–1.000000`, unfitted `rel_l2 = 5.20e-4–2.61e-3 (0.052%–0.261%)`; two-layer Love/Rayleigh `speed_err = 6.651e-7–2.678e-6`, `mode_err = 2.123e-5–8.496e-5` |
 | 5 | Welded interfaces & layered propagation | `results/elastic/`, `visco-interface`, `layer`, `layer-shallow-source`, `layer-surface-source-cpp`, `layered-surface-waves` | 16-cube normal `R=-0.2 / T=+0.8` err `<= 1.28e-5` (`x`-axis `<= 6.69e-6`); oblique P/SV/SH & supercritical evanescent `L2=0.080%–0.176%`; viscoelastic complex Zoeppritz ratio err `<= 5.12e-4`, normal traction `2.90e-3–1.61e-2 (0.29%–1.61%)`, element-local strain jump preserved; layered vs PyFK 0–2 s `corr = 0.999887–0.999987`, fitted `rel_l2 = 5.16e-3–1.54e-2 (0.52%–1.54%)`; two-layer post-`5T` diagnostic interface traction jump `3.402e-7–2.864e-5` |
 | 6 | Three-mechanism SLS attenuation & causal dispersion | `finite-q-s`, `finite-q-p`, `finite-q-coupled`, `results/sls/convergence.py`, `test_visco_energy` | Independent/coupled `Q_mu`/`Q_kappa` spectral checks pass (`kappa*(f0)/kappa_U` `0.06% / 0.0005 rad`); vs patched SeisCL 3D `0.44%–0.85%` at `dt=8.33 ms`, `corr >= 0.99996`; material-point branch ODE peak err `<= 4.284e-14` (stress `<= 3.432e-15`); periodic P/S global energy balance `3.985e-5 / 1.305e-5` (`~4.00×` reduction under `dt/2`) and identical IEEE-754 FP64 state (`rel_l2 = 0`, tol `<= 1e-13`) vs production `--resume` |
 | 7 | C-PML absorbing boundaries & long-time stability | `cpml-nonuniform`, `grazing` vs `expanded`, `results/sls/convergence.py` (`pml_scan`) | Asymmetric stretched 6-face widths, 20 s `late/peak <= 1.49e-4`, decaying tail RMS; grazing `refl_ratio = 1.00e-3–1.683e-2 (0.100%–1.683%, GLOBAL = 0.172%)`; monotonic `pml5/7` vs `pml10` reflection drop `0.015%–0.238%` |
-| 8 | Backend, parallel, precision & restart invariance | `periodic --smoke`, CPU-MPI cross-checks, FP32 vs FP64, `tests/test_restart_trajectory.py` | CUDA vs 1/2/3/4/8/16-rank CPU MPI: FP64 max abs diff `<= 2.51e-18`, FP32 4–6 digits; FP32 vs FP64 roundoff floor quantified; small-grid `--resume` trajectory invariance with C-PML, SLS, and stations |
+| 8 | Backend, parallel, precision & restart invariance | `periodic --smoke`, CPU-MPI cross-checks, FP32 vs FP64, `tests/test_restart_trajectory.py` | CUDA vs 1/2/3/4/8/16-rank CPU MPI: FP64 max abs diff `<= 2.50e-18`, FP32 4–6 digits; FP32 vs FP64 roundoff floor quantified; small-grid `--resume` trajectory invariance with C-PML, SLS, and stations |
 
 ## Acceptance Thresholds
 
@@ -40,7 +40,7 @@ No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; e
 | `examples/verification/finite-q-coupled` | Coupled S `<= 12% / 0.11 rad`, coupled P `<= 10% / 0.10 rad`, `pressure == -tr(stress)/3 <= 1e-6`, `kappa*(f0)/kappa_U <= 5% / 0.05 rad` |
 | `examples/verification/cpml-nonuniform` | Exact physical PML face widths, 0–8 s Stokes `corr >= 0.98`, `scale in [0.90, 1.10]`, `L2 <= 0.10`, 12–20 s `late/peak < 2%`, non-growing tail RMS |
 | `examples/verification/grazing` vs `expanded` | Pure C-PML grazing reflection ratio `max_station <= 5%` |
-| Seven-group suite (`test_global_stiffness`, `test_source_force_torque`, `reciprocity`, `test_elastic_work`, `test_visco_energy`, `surface-lamb`, `test_mms_variable_elastic`, `layered-surface-waves`) | Group 1: sym/1-vs-2-rank `<= 1e-11`, linear energy `<= 1e-10`, `6` eigenvalues within `zero_tol = 1e-10 * lambda_max` (`0` below `-zero_tol`, `eig[6] > zero_tol`); Group 2: force/torque `<= 1e-10`; Group 3: reciprocity `<= 1e-8`; Group 4A: work-energy `<= 1e-8`; Group 4B: branch/stress peak `<= 1e-8`; Group 4C: fine balance `<= 1e-3` & reduction under `dt/2`, cross-check `<= 1e-13`; Group 5: ref change `<= 2e-3 (0.2%)`, `corr >= 0.99`, unfitted `rel_l2 <= 5e-2 (5%)`, transverse leakage `<= 1e-3 (0.1%)`; Group 6: `t=0` accel `<= 1e-8`, dynamic `<= 1e-4`, cross-check `<= 1e-13`; Group 7: reference prerequisite `bc_res < 1e-8` and `bottom_decay <= 1e-8`; SEM acceptance `speed_err <= 5e-3 (0.5%)`, `mode_err <= 2e-2 (2%)`, `leak <= 1e-3 (0.1%)` |
+| Seven-group suite (`test_global_stiffness`, `test_source_force_torque`, `reciprocity`, `test_elastic_work`, `test_visco_energy`, `surface-lamb`, `test_mms_variable_elastic`, `layered-surface-waves`) | Group 1: sym/1-vs-2-rank/rigid-subspace `<= 1e-11`, linear energy `<= 1e-10`, `6` eigenvalues within `zero_tol = 1e-10 * lambda_max` (`0` below `-zero_tol`, `eig[6] > zero_tol`); Group 2: force/torque `<= 1e-10`; Group 3: reciprocity tensor-max & guarded per-component `<= 1e-8` (`near_zero_cutoff = 1e-3 * ref_max`), 1-vs-2-rank `<= 1e-11`; Group 4A: work-energy & post-cutoff drift `<= 1e-8`; Group 4B: branch/stress peak `<= 1e-8`, finite `min_dD >= -1e-18`, balance `<= 1e-11`; Group 4C: fine balance `<= 1e-3` & reduction under `dt/2`, finite `min_step_D >= -1e-18`, cross-check `<= 1e-13`; Group 5: ref change `<= 2e-3 (0.2%)`, `corr >= 0.99`, unfitted `rel_l2 <= 5e-2 (5%)`, transverse leakage `<= 1e-3 (0.1%)`; Group 6: `t=0` accel `<= 1e-8`, dynamic `<= 1e-4`, cross-check `<= 1e-13`; Group 7: reference prerequisite `bc_res < 1e-8` & `bottom_decay <= 1e-8`, SEM acceptance `speed_err <= 5e-3 (0.5%)`, `mode_err <= 2e-2 (2%)`, `leak <= 1e-3 (0.1%)`, weak-form sanity `init_a0_err <= 5e-3`, `surf_trac <= 1e-3`, `iface_trac_jump <= 1e-3` |
 
 ## Analytical Verification Suite Results (`examples/verification/`)
 
@@ -150,8 +150,8 @@ Constitutive checks: `stress_err = 4.38e-8`, `pressure_err = 3.51e-8` (PASS).
 
 | Wave | Step `0` rel L2 `[disp, vel, acc]` | Step `20` rel L2 `[disp, vel, acc]` | Max abs diff vs 1-rank CPU (`2r / 3r / CUDA`) | Verdict |
 | --- | --- | --- | --- | --- |
-| P | `[1.23e-15, 6.90e-16, 6.54e-4]` | `[9.96e-5, 8.87e-5, 5.77e-4]` | `8.06e-19 / 8.06e-19 / 1.43e-18` (`< 1e-16`) | PASS |
-| S | `[2.32e-15, 2.17e-15, 4.09e-3]` | `[4.61e-4, 8.87e-4, 3.88e-3]` | `2.51e-19 / 5.49e-19 / 2.51e-18` (`< 1e-16`) | PASS |
+| P | `[1.23e-15, 6.90e-16, 6.54e-4]` | `[9.96e-5, 8.87e-5, 5.77e-4]` | `8.06e-19 / 8.06e-19 / 1.69e-18` (`< 1e-16`) | PASS |
+| S | `[2.32e-15, 2.17e-15, 4.09e-3]` | `[4.61e-4, 8.87e-4, 3.88e-3]` | `2.51e-19 / 5.49e-19 / 2.50e-18` (`< 1e-16`) | PASS |
 
 ### 8. CPU / CPU-MPI Cross-Validation (FP32)
 
@@ -317,8 +317,13 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
   bash scripts/build.sh --debug --fp64
   ```
   Produces `bin-fp64/sem_solver_elastic_mpi`, `bin-fp64/sem_solver_viscoelastic_mpi`, and the C++ test/verifier binaries under `build-debug-fp64/tests/`.
-- **Automated `ctest` / `pytest` vs standalone verification**: Committed `ctest` targets automatically run in-memory/self-contained checks for Groups 1 (`[stiffness]`), 2 (`[source_locator]`), 4B (`[4b]`), and 6 (`[mms]`, FP64 builds only); Groups 3, 5, and 7 have committed standalone `forward.sh` scripts (`run.py` drivers); and the full external-HDF5 runs for Groups 1 (`--verify-dir`), 2 (20 solver runs), 4A (`test_elastic_work`), 4C (`test_visco_energy --verify-4c`), and 6 auxiliary checks (`load_and_interpolate` and `--cross-check-dir`) execute as standalone CLI steps.
-- **Temporary orchestration scripts deleted**: The one-off scripts used during batch execution (`tmp/run_batch1.py`, `tmp/run_batch2_4ac.py`, `tmp/run_batch3_g6.py`) were removed to satisfy the repository's clean-`tmp/` rule. Each affected group below lists the committed APIs and CLI flags required to regenerate its temporary HDF5 inputs, and the consolidated impact appears under **Identified Reproducibility & Test-Automation Gaps** below.
+- **Automated `ctest` / `pytest` vs standalone verification**: Committed `ctest` targets automatically run in-memory/self-contained checks for Groups 1 (`[stiffness]`), 2 (`[source_locator]`), 4B (`[4b]`), and 6 (`[mms]`, FP64 builds only). The committed unified driver `examples/verification/seven_group_suite.py` (integrated into `scripts/run_tests.sh --suite seven-group`) automates end-to-end execution of **all** seven groups — including the full external-HDF5 runs for Groups 1 (`--verify-dir`), 2 (20 solver runs), 4A (`test_elastic_work`), 4C (`test_visco_energy --verify-4c`), and 6 auxiliary checks (`load_and_interpolate` and `--cross-check-dir`), as well as Groups 3 (`reciprocity`), 5 (`surface-lamb`), and 7 (`layered-surface-waves`).
+- **One-command execution**:
+  ```bash
+  bash scripts/run_tests.sh --suite seven-group
+  # or directly:
+  .venv/bin/python examples/verification/seven_group_suite.py --group all
+  ```
 
 ### 1. Global Elastic Stiffness Operator (`tests/test_global_stiffness.cpp`)
 
@@ -329,14 +334,11 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
     ctest --test-dir build-debug-fp64 -R "Global elastic stiffness operator" --output-on-failure
     ```
     Runs the `[stiffness]` Catch2 case on 1 rank and `mpirun -np 2` using an in-memory `2×2×2` order-4 partition (`build_inmemory_2x2x2_partition`), checking bilinear symmetry (`<= 1e-11`), PSD, shared-node consistency, and linear strain-energy quadrature (`<= 1e-10`). For fast CI turnaround, `ctest` does **not** assemble the full `2187×2187` matrix or compute its eigenspectrum.
-  - **Standalone full verification** (invokes production `gather_from_rank`, `sem_elastic::compute_element_residual`, `scatter_to_rank`, and `exchange_halo` with `Kx = -residual` on HDF5 partitions):
-    1. Generate 1-rank and 2-rank `[0, 200]^3 m` `2×2×2` order-4 free-boundary `partition_{r}.h5` directories using the committed Python helpers `examples.verification.reciprocity.run.build_free_cube(..., nx_elements=2, cell_size_m=100.0, polynomial_order=4)` and `write_partitions(...)` (with `element_to_rank = [0]*8` and `[0, 1, 0, 1, 0, 1, 0, 1]`).
-    1. Run full matrix assembly, eigendecomposition, and 1-vs-2-rank binary matrix comparison:
-       ```bash
-       build-debug-fp64/tests/test_global_stiffness --verify-dir <part_1rank_dir> --save-matrix <K_1rank.bin>
-       mpirun -np 2 build-debug-fp64/tests/test_global_stiffness --verify-dir <part_2rank_dir> --compare-matrix <K_1rank.bin>
-       ```
-  - **Missing artifact & impact**: `tmp/run_batch1.py`, which generated both `partition_{r}.h5` directories and invoked the two `--verify-dir` commands, was deleted during `tmp/` cleanup. `ctest` still covers symmetry, PSD, and linear energy automatically, while reproducing the full `2187×2187` spectrum and 1-vs-2-rank matrix comparison requires generating those two partition directories first.
+  - **Automated full verification**: `.venv/bin/python examples/verification/seven_group_suite.py --group 1` (or `bash scripts/run_tests.sh --case seven-group-1`) builds both 1-rank and 2-rank `partition_{r}.h5` directories in a self-cleaning `tmp/` workspace and runs both `--verify-dir` commands below:
+    ```bash
+    build-debug-fp64/tests/test_global_stiffness --verify-dir <part_1rank_dir> --save-matrix <K_1rank.bin>
+    mpirun -np 2 build-debug-fp64/tests/test_global_stiffness --verify-dir <part_2rank_dir> --compare-matrix <K_1rank.bin>
+    ```
 
 | Check | 1 rank | 2 ranks | Threshold | Verdict |
 | --- | --- | --- | --- | --- |
@@ -347,9 +349,10 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
 | Full `2187×2187` symmetry `\|\|K - K^T\|\|_F / \|\|K\|\|_F` | `8.4644e-17` | `8.4643e-17` | `<= 1e-11` | PASS |
 | Max entry asymmetry (`node=(256,11)`) | `9.7656e-4` | `9.7656e-4` | — | PASS |
 | Eigenvalues (`lambda_max = 1.8074e13`, `zero_tol = 1807.43`) | `6` modes within `[-1.2450e-2, +5.6224e-3]`, `0` below `-zero_tol`, `eig[6] = 1.6700e10` | `6` modes within `[-4.3806e-4, +6.7017e-3]`, `0` below `-zero_tol`, `eig[6] = 1.6700e10` | `6` eigenvalues with `\|lambda\| <= zero_tol`, `0` below `-zero_tol`, `eig[6] > zero_tol` | PASS |
+| Rigid-body eigenvector subspace projection (`err / angle defect`) | `7.9670e-14 / 4.4409e-16` (`min_cos = 1`) | `9.3797e-14 / 9.4369e-15` (`min_cos = 1`) | `<= 1e-11` | PASS |
 | 1-rank vs 2-rank matrix relative diff | — | `4.0801e-18` (max `4.883e-4` at `(129,129)`) | `<= 1e-11` | PASS |
 
-*(Spectral note: In continuum elasticity, an unconstrained free-boundary connected 3D body theoretically has 6 zero-energy rigid-body modes — 3 translations and 3 infinitesimal rotations. In FP64 symmetric eigensolver arithmetic, `6` eigenvalues are detected within the specified numerical tolerance `|lambda| <= zero_tol = 1e-10 * lambda_max = 1807.43`, with `0` eigenvalues below `-zero_tol` and a spectral gap exceeding 12 orders of magnitude to `eig[6] = 1.6700e10`. The test does not compute an explicit eigenvector projection onto the analytical rigid-body basis.)*
+*(Spectral note: In continuum elasticity, an unconstrained free-boundary connected 3D body theoretically has 6 zero-energy rigid-body modes — 3 translations and 3 infinitesimal rotations. In FP64 symmetric eigensolver arithmetic, `6` eigenvalues are detected within the specified numerical tolerance `|lambda| <= zero_tol = 1e-10 * lambda_max = 1807.43`, with `0` eigenvalues below `-zero_tol` and a spectral gap exceeding 12 orders of magnitude to `eig[6] = 1.6700e10`. Explicit Householder QR / SVD projection of those `6` numerical eigenvectors onto the analytical 6D translation+rotation basis yields normalized residual `<= 9.380e-14` and principal angle defect `<= 9.437e-15`.)*
 
 ### 2. Actual Source Loading Total Force & Torque (`tests/test_source_force_torque.cpp` + `preprocess/source_locator.py`)
 
@@ -360,18 +363,7 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
     ctest --test-dir build-debug-fp64 -R "locate_source" --output-on-failure
     ```
     Runs `test_source_force_torque "[source_locator]"` in-memory across all 6 source configurations (the 5 positions below plus `source_z_m = -1.0` strict surface), checking C++ `sem::locate_source` cell-hit counts `(1, 2, 4, 8, 4, 4)` and unit weight sums (`|sum - 1| <= 1e-13`), without running `sem_solver_elastic_mpi`.
-  - **Standalone full 20-run solver verification**:
-    1. Generate `model.h5` (with `/field/surface/boundary_tag` marking `z = 0` as `1`) and 1-rank / 2-rank `2×2×2` `[0, 200]^3 m` partitions (`damping == 0`).
-    1. Write zero-STF control configs and source `config.h5` files (`wavefield_output.fields = ["acceleration"]`, `float64`, `solver_dt = 0.001 s`, `nsteps = 2`, `stf_values = [1.0, 0.0]`) via Python (`preprocess.source_locator.locate_source` + `preprocess.config_writer.write_config`) and via the committed C++ CLI (adding `--strict-surface` for `source_z_m = -1.0`):
-       ```bash
-       build-debug-fp64/tests/test_source_force_torque \
-         --model <dir>/model.h5 --config-out <cfg.h5> \
-         --src-x <X> --src-y <Y> --src-z <Z> \
-         --force 2 -3 5 --dt 0.001 --nsteps 2 [--strict-surface]
-       ```
-    1. Run `bin-fp64/sem_solver_elastic_mpi` (1 rank and `mpirun -np 2`) for the controls and all 20 `(locator_path, position, ranks)` combinations.
-    1. Deduplicate global nodal acceleration at `step = 0` via `output/wavefield_map_{r}.h5` (`output_node_global_ids`) and `output/record_{r}_0.h5`, compute `f_a = M_a * (a_with_source(0) - a_control(0))`, and verify `force_err <= 1e-10` and `torque_err <= 1e-10`.
-  - **Missing artifact & impact**: The orchestration and force/torque recovery script `tmp/run_batch1.py` was deleted during `tmp/` cleanup. No committed script currently automates the 20 solver invocations and torque summation, although both locator entry points and the solver binary remain intact.
+  - **Automated full 20-run solver verification**: `.venv/bin/python examples/verification/seven_group_suite.py --group 2` (or `bash scripts/run_tests.sh --case seven-group-2`) generates `model.h5` and 1/2-rank partitions in a self-cleaning `tmp/` workspace, writes all Python and C++ locator configs (`--strict-surface` for `source_z_m = -1.0`), parses and checks both `n_src_cell` and `weight_sum` (`|sum - 1| <= 1e-13`), confirms C++ `source_z_m = 0.0` matches `--strict-surface` cell IDs `[0, 1, 2, 3]`, executes all 20 solver runs plus controls, and verifies deduplicated force/torque recovery (`<= 1e-10`).
 - **Result**: All 20 runs **PASS** with expected topological cell-hit counts `(1, 2, 4, 8, 4)`, weight sum `1.000000000000000` (within `|sum - 1| <= 1e-13`), `shared_accel_diff = 0.000e+00`, and C++ `source_z_m = -1.0` strict surface hitting the same 4 cells `[0, 1, 2, 3]`:
 
 | Position (m) | Expected Cells | Python 1 rank (`force_err / torque_err`) | Python 2 ranks (`force_err / torque_err`) | C++ 1 rank (`force_err / torque_err`) | C++ 2 ranks (`force_err / torque_err`) | Verdict |
@@ -385,44 +377,38 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
 ### 3. Full Forward Source–Receiver Reciprocity (`examples/verification/reciprocity/`)
 
 - **Setup**: `[0, 800]^3 m`, `8×8×8` regular cells (`h = 100 m`), order 4, all 6 faces free (`damping_max = 0`), `A = (137, 241, 363) m`, `B = (573, 458, 219) m`, 5 Hz Ricker (`t0 = 0.3 s`, `1.0 N`), `solver_dt = 0.0005 s`, `2001` steps (`0–1.0 s`), reusing `model.h5` and `partitions/` across all 6 runs per rank count (`bin-fp64/sem_solver_elastic_mpi`).
-- **Command**: `bash examples/verification/reciprocity/forward.sh`
-- **Results** (reference norm `ref_max = 1.6689e-13`, `min_diag = 6.1279e-14`, threshold `<= 1e-8`):
-  - **1 rank**: all 9 pairs `8.2318e-16 – 1.0816e-15` (max pair `(0, 2)` at step `1981`, `t = 0.9905 s`) — **PASS**
-  - **2 ranks**: all 9 pairs `9.3842e-16 – 1.2037e-15` (max pair `(1, 1)` at step `1887`, `t = 0.9435 s`) — **PASS**
-  - **1-rank vs 2-rank consistency**: `BA = 1.4417e-15`, `AB = 1.2863e-15`.
+- **Component & rank-consistency error definitions**:
+  - `global_rel_l2 = ||G_ij(B,A) - G_ji(A,B)||_2 / ref_max` (`<= 1e-8`), where `ref_max = max_{i,j} pair_ref_norm_ij` and `pair_ref_norm_ij = 0.5 * (||G_ij(B,A)||_2 + ||G_ji(A,B)||_2)`.
+  - Near-zero guard: `near_zero_cutoff = 1e-3 * ref_max`. Active pairs (`pair_ref_norm >= near_zero_cutoff`) enforce true per-component `comp_rel_l2 = diff_norm / pair_ref_norm <= 1e-8`; near-zero pairs use `diff_norm / near_zero_cutoff <= 1e-8` to avoid noise amplification.
+  - Formal 1-rank vs 2-rank consistency gate (`<= 1e-11`): enforces full-tensor `BA`, `AB`, and guarded per-component relative L2 differences across all 9 entries.
+- **Command**: `bash examples/verification/reciprocity/forward.sh` (or `bash scripts/run_tests.sh --case reciprocity`)
+- **Results** (`ref_max = 1.6689e-13`, `min_diag = 6.1279e-14`, `near_zero_cutoff = 1.6689e-16`, `active = 9`, `near_zero = 0`):
+  - **1 rank**: tensor-max `8.2318e-16 – 1.0816e-15` (max pair `(0, 2)` at step `1981`, `t = 0.9905 s`); per-component `1.0763e-15 – 2.8966e-15` (max pair `(0, 0)`) — **PASS**
+  - **2 ranks**: tensor-max `9.3842e-16 – 1.2037e-15` (max pair `(1, 1)` at step `1887`, `t = 0.9435 s`); per-component `1.0104e-15 – 2.9397e-15` (max pair `(0, 0)`) — **PASS**
+  - **1-rank vs 2-rank consistency** (formal gate `<= 1e-11`): `BA = 1.4417e-15`, `AB = 1.2863e-15`, `max_comp = 2.9757e-15` (`AB_00`), `max_abs = 2.4652e-29` — **PASS**
 
 ### 4. Elastic External Work & Viscoelastic Energy Balance (`tests/test_elastic_work.cpp`, `tests/test_visco_energy.cpp`)
 
 - **4A Elastic external work** (`8³` mesh from Group 3, smooth `sin⁴(pi t / 0.4)` pulse strictly zero at `step = 0` and for `t >= 0.4 s` \[`step >= 800`\], `solver_dt = 0.0005 s`, `2001` steps from `bin-fp64/sem_solver_elastic_mpi`, production `sem_elastic` stiffness action + independent Lagrange source interpolation):
   - **CTest coverage**: Built by CMake, **not** registered in `ctest` because it reads `2001` full-domain FP64 displacement snapshots produced by `sem_solver_elastic_mpi`.
-  - **Standalone workflow**: Generate the `8×8×8` `[0, 800]^3 m` order-4 free-boundary partition (`build_free_cube` + `write_partitions` from `examples/verification/reciprocity/run.py`), write `config.h5` (`source = (137, 241, 363) m`, `F = (2, -3, 5) N`, `solver_dt = 0.0005 s`, `nsteps = 2001`, `wavefield_output` saving FP64 `displacement` with `stride = 1`), then run:
-    ```bash
-    bin-fp64/sem_solver_elastic_mpi --config <dir>/config.h5 --partitions-dir <dir>/partitions --output-dir <dir>/output
-    build-debug-fp64/tests/test_elastic_work --run-dir <dir> --cutoff-step 800
-    ```
-  - **Results**: `E_max = 6.2868e-12`, `E_cutoff = E_final = 1.8718e-12`, `cumulative_abs_work = 1.0702e-11`. Max balance residual: **`1.7814e-14`** at step `330` (threshold `<= 1e-8`); final residual `1.0567e-15`; post-cutoff relative drift **`1.9204e-14`** at step `1928` — **PASS**.
-- **4B Viscoelastic 3-mechanism SLS material point** (`Q_mu = 25, Q_kappa = 35, f0 = 2 Hz`, `dt = 1e-4 s`, `0–1 s` ramp-hold-unload-hold; orthonormal Maxwell branch ODE analytical integral):
+  - **Automated execution**: `.venv/bin/python examples/verification/seven_group_suite.py --group 4a` (or `bash scripts/run_tests.sh --case seven-group-4a`) builds the `8×8×8` free-boundary partition and `config.h5`, runs `bin-fp64/sem_solver_elastic_mpi`, and runs `test_elastic_work --cutoff-step 800`.
+  - **Results**: `E_min = 0`, `E_max = 6.2868e-12`, `E_cutoff = E_final = 1.8718e-12`, `post_cutoff_E_min = post_cutoff_E_max = 1.8718e-12`, `cumulative_abs_work = 1.0702e-11`. Max balance residual: **`1.7814e-14`** at step `330` (threshold `<= 1e-8`); final residual `1.0567e-15`; post-cutoff relative drift **`1.9204e-14`** at step `1928` (formally enforced `<= 1e-8`, after fixing `std::isfinite(energy_at_cutoff || max_total_energy)` boolean bug) — **PASS**.
+- **4B Viscoelastic 3-mechanism SLS material point** (`Q_mu = 25, Q_kappa = 35, f0 = 2 Hz`, `dt = 1e-4 s`, `0–1 s` ramp-hold-unload-hold; orthonormal Maxwell branch ODE analytical integral; `min_step_dissipation` initialized to `+infinity` instead of `0.0` so strictly positive dissipation is reported accurately):
   - **CTest automated coverage** (self-contained, no external files; FP64 threshold `1e-8`, FP32 `build-debug` threshold `1e-4`):
     ```bash
     ctest --test-dir build-debug-fp64 -R "SLS material-point" --output-on-failure
     ```
   - **Standalone CLI**: `build-debug-fp64/tests/test_visco_energy --verify-4b`
   - **Results**:
-    - `pure_shear`: `stress_peak_err = 1.8607e-15` (step `837`), `branch_peak_err = 2.6989e-14`, `min_dD = 0`, `bal_err = 5.2310e-12` — **PASS**.
-    - `pure_bulk`: `stress_peak_err = 1.9015e-15` (step `3737`), `branch_peak_err = 2.8607e-14`, `min_dD = 0`, `bal_err = 5.3135e-12` — **PASS**.
-    - `mixed`: `stress_peak_err = 3.4313e-15` (step `3002`), `branch_peak_err = 4.2837e-14`, `min_dD = 0`, `bal_err = 5.2116e-12` — **PASS**.
-- **4C Viscoelastic periodic standing waves** (`4×2×2`, `L_x = 1000 m`, `h = 250 m`, `Q_mu = 25, Q_kappa = 35, f0 = 2 Hz`, pure initial velocity, `T = 0.5 s`, `dt = 1.0 / 0.5 ms`, `min_step_D = 0`). Because built-in `periodic_mode` rejects attenuation (`solver.cpp:810–817`), the driver re-implements unexported `newmark_predict`/`newmark_correct` over periodic topology calling `SLS::precompute_sls_coefficients`, `gather_from_rank`, `sem_visco::compute_element_residual`, and `scatter_to_rank`, and cross-checks all 5 final state arrays against `bin-fp64/sem_solver_viscoelastic_mpi --resume` (`step = 1001`, pre-declared tolerance `<= 1e-13`, identical `init_state/restart_0.h5` and matching `solver.cpp` IEEE-754 parenthesization):
+    - `pure_shear`: `stress_peak_err = 1.8607e-15` (step `837`), `branch_peak_err = 2.6989e-14`, `min_dD = 4.9249e-10`, `max_dD = 1.8541e-4`, `bal_err = 5.2310e-12` — **PASS**.
+    - `pure_bulk`: `stress_peak_err = 1.9015e-15` (step `3737`), `branch_peak_err = 2.8607e-14`, `min_dD = 1.3268e-9`, `max_dD = 5.0419e-4`, `bal_err = 5.3135e-12` — **PASS**.
+    - `mixed`: `stress_peak_err = 3.4313e-15` (step `3002`), `branch_peak_err = 4.2837e-14`, `min_dD = 4.9250e-10`, `max_dD = 1.8567e-4`, `bal_err = 5.2116e-12` — **PASS**.
+- **4C Viscoelastic periodic standing waves** (`4×2×2`, `L_x = 1000 m`, `h = 250 m`, `Q_mu = 25, Q_kappa = 35, f0 = 2 Hz`, pure initial velocity, `T = 0.5 s`, `dt = 1.0 / 0.5 ms`, `min_step_D` initialized to `+infinity`). Because built-in `periodic_mode` rejects attenuation (`solver.cpp:810–817`), the driver re-implements unexported `newmark_predict`/`newmark_correct` over periodic topology calling `SLS::precompute_sls_coefficients`, `gather_from_rank`, `sem_visco::compute_element_residual`, and `scatter_to_rank`, and cross-checks all 5 final state arrays against `bin-fp64/sem_solver_viscoelastic_mpi --resume` (`step = 1001`, pre-declared tolerance `<= 1e-13`, identical `init_state/restart_0.h5` and matching `solver.cpp` IEEE-754 parenthesization):
   - **CTest coverage**: **Not** registered in `ctest`.
-  - **Standalone workflow**: Write 1-rank `4×2×2` (`L_x = 1000 m, h = 250 m`, order 4) periodic-topology `partitions/partition_0.h5` with 3-mechanism SLS datasets (`compute_tau_from_q` and `compute_unrelaxed_modulus_scale` for `Q_mu = 25, Q_kappa = 35, f0 = 2 Hz`), `config.h5` (`solver_dt = 0.0005 s`, `nsteps = 1002`, `snapshot_stride = 1001`, `restart_dt_s = 0.5005 s`, `wavefield_output.fields = "displacement,velocity,acceleration"`, omitting `periodic_mode` on `/simulation`), and `init_state/restart_0.h5` (`step = 1, time_s = 0.0`, `v_c(x) = 1e-3 sin(2*pi*x / 1000)` for `comp = 0` [P] or `1` [S]), copy `init_state/restart_0.h5` to `output/restart_0.h5`, then run:
-    ```bash
-    (cd <dir> && /path/to/bin-fp64/sem_solver_viscoelastic_mpi --output-dir output --resume)
-    build-debug-fp64/tests/test_visco_energy --verify-4c <dir> --component <0|1> \
-      --length 1000.0 --dt-coarse 0.001 --dt-fine 0.0005 --duration 0.5 --compare-step 1001
-    ```
+  - **Automated execution**: `.venv/bin/python examples/verification/seven_group_suite.py --group 4c` (or `bash scripts/run_tests.sh --case seven-group-4c`) builds the 3D periodic SLS partition and initial restart states for both P (`component = 0`) and S (`component = 1`), runs `bin-fp64/sem_solver_viscoelastic_mpi --resume`, and runs `test_visco_energy --verify-4c`.
   - **Results**:
-    - **P mode**: `D/E0 = 0.3291`, coarse `dt = 1 ms` bal err `1.5940e-4` → fine `dt = 0.5 ms` **`3.9846e-5`** (`4.00×` reduction, consistent with `O(dt²)`, threshold `<= 1e-3`); cross-check `disp_rel_l2 = 0, vel_rel_l2 = 0, acc_rel_l2 = 0, rmemory_sls_rel_l2 = 0, sls_strain_old_rel_l2 = 0` (identical IEEE-754 FP64 state, tol `<= 1e-13`) — **PASS**.
-    - **S mode**: `D/E0 = 0.2368`, coarse `dt = 1 ms` bal err `5.2174e-5` → fine `dt = 0.5 ms` **`1.3043e-5`** (`4.00×` reduction, consistent with `O(dt²)`, threshold `<= 1e-3`); cross-check `disp_rel_l2 = 0, vel_rel_l2 = 0, acc_rel_l2 = 0, rmemory_sls_rel_l2 = 0, sls_strain_old_rel_l2 = 0` (identical IEEE-754 FP64 state, tol `<= 1e-13`) — **PASS**.
-  - **Missing artifact & impact**: `tmp/run_batch2_4ac.py`, which generated the temporary HDF5 directories for 4A and 4C and invoked the solvers and verifiers, was deleted during `tmp/` cleanup. 4B remains 100% self-contained in C++/`ctest`; reproducing 4A and 4C requires recreating those HDF5 directories as outlined above.
+    - **P mode**: `D/E0 = 0.3291`, coarse `dt = 1 ms` bal err `1.5940e-4` (`min_step_D = 0.1502`, `max_step_D = 228.06`) → fine `dt = 0.5 ms` **`3.9846e-5`** (`min_step_D = 0.01902`, `max_step_D = 114.02`, `4.00×` reduction, consistent with `O(dt²)`, threshold `<= 1e-3`); cross-check `disp_rel_l2 = 0, vel_rel_l2 = 0, acc_rel_l2 = 0, rmemory_sls_rel_l2 = 0, sls_strain_old_rel_l2 = 0` (identical IEEE-754 FP64 state, tol `<= 1e-13`) — **PASS**.
+    - **S mode**: `D/E0 = 0.2368`, coarse `dt = 1 ms` bal err `5.2174e-5` (`min_step_D = 0.05937`, `max_step_D = 137.24`) → fine `dt = 0.5 ms` **`1.3043e-5`** (`min_step_D = 0.007517`, `max_step_D = 68.62`, `4.00×` reduction, consistent with `O(dt²)`, threshold `<= 1e-3`); cross-check `disp_rel_l2 = 0, vel_rel_l2 = 0, acc_rel_l2 = 0, rmemory_sls_rel_l2 = 0, sls_strain_old_rel_l2 = 0` (identical IEEE-754 FP64 state, tol `<= 1e-13`) — **PASS**.
 
 ### 5. Strict Free-Surface Point Force & Buried Receiver Lamb (`examples/verification/surface-lamb/`)
 
@@ -450,24 +436,12 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
     ```bash
     build-debug-fp64/tests/test_mms_variable_elastic --verify-mms
     ```
-  - **Standalone auxiliary checks (not in `ctest`)**:
-    1. *Python material-sampling check*: evaluate `preprocess.model_loader.load_and_interpolate(None, coords, vp_func=..., vs_func=..., density_func=...)` on the `4^3` order-5 GLL coordinates.
-    1. *Zero-body-force production `--resume` cross-check*: generate matching `partitions/partition_0.h5` and `config_{0125,0500}.h5` (`solver_dt = 0.00025 s`, `target_step = 501` and `2001`, `wavefield_output.fields = "displacement,velocity,acceleration,stress"`, zero point-source weights), then run:
-       ```bash
-       build-debug-fp64/tests/test_mms_variable_elastic --write-init-dir <dir>
-       cp <dir>/output/restart_0.h5 <dir>/init_restart_0.h5
-       # restore init_restart_0.h5 -> output/restart_0.h5 before each run
-       (cd <dir> && /path/to/bin-fp64/sem_solver_elastic_mpi --config config_0125.h5 --output-dir output --resume)
-       cp <dir>/init_restart_0.h5 <dir>/output/restart_0.h5
-       (cd <dir> && /path/to/bin-fp64/sem_solver_elastic_mpi --config config_0500.h5 --output-dir output --resume)
-       build-debug-fp64/tests/test_mms_variable_elastic --verify-mms --cross-check-dir <dir>
-       ```
-  - **Missing artifact & impact**: `tmp/run_batch3_g6.py`, which executed the Python `load_and_interpolate` check and prepared `partition_0.h5` + `config_{0125,0500}.h5` for `--cross-check-dir`, was deleted during `tmp/` cleanup. Core MMS operator and forced time-stepping accuracy remains 100% reproducible via `ctest` or `--verify-mms` alone.
+  - **Automated auxiliary checks**: `.venv/bin/python examples/verification/seven_group_suite.py --group 6` (or `bash scripts/run_tests.sh --case seven-group-6`) runs both the Python `load_and_interpolate` check and the zero-body-force production `--resume` cross-check (`config_{0125,0500}.h5`, `step = 501` and `2001`).
 - **Preprocess check**: `preprocess.model_loader.load_and_interpolate` altered `0` nodal values (`max_rel_diff = 0.000e+00`) for `vp`, `vs`, and `rho`.
 - **Results**:
   - `t = 0` mass-weighted acceleration error: **`1.3068e-13`** (max abs `1.8442e-17` at node `6856`, `(500, 529.37, 750) m`; threshold `<= 1e-8`) — **PASS**.
-  - `t = 0.125 s`: `disp = 6.5678e-8` (node `4630`), `vel = 3.3118e-7` (node `4630`), `stress = 2.7880e-8` (cell `38`, comp `2`; threshold `<= 1e-4`) — **PASS**.
-  - `t = 0.5 s`: `disp = 2.8396e-7` (node `9240`), `vel = 9.9730e-8` (peak-normalized, node `20`), `stress = 4.2682e-8` (cell `59`, comp `1`; threshold `<= 1e-4`) — **PASS**.
+  - `t = 0.125 s` (instantaneous analytical L2 norm): `disp = 6.5678e-8` (node `4630`), `vel = 3.3118e-7` (node `4630`), `stress = 2.7880e-8` (cell `38`, comp `2`; threshold `<= 1e-4`) — **PASS**.
+  - `t = 0.5 s` (`disp`/`stress` use instantaneous analytical L2 norm; zero-crossing `vel` uses full-period peak analytical L2 norm): `disp = 2.8396e-7` (node `9240`), `vel = 9.9730e-8` (peak-normalized, node `20`), `stress = 4.2682e-8` (cell `59`, comp `1`; threshold `<= 1e-4`) — **PASS**.
   - Zero-body-force free-evolution cross-check vs `bin-fp64/sem_solver_elastic_mpi --resume` (`step = 501` and `2001`, identical C++-written `restart_0.h5`, tolerance `<= 1e-13`): `disp = 0, vel = 0, acc = 0, stress = 0` at both `t = 0.125 s` and `t = 0.5 s` (identical IEEE-754 FP64 arithmetic) — **PASS**. *(Distributed body-force loop is not a production solver path; production point-source injection is covered by Groups 2, 3, 4A, and 5.)*
 
 ### 7. Two-Layer Love & Rayleigh Fundamental Modes (`examples/verification/layered-surface-waves/`)
@@ -482,10 +456,10 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
     - `speed_err` (dimensionless, `<= 5e-3` / `0.5%`): `|c_meas - c_ref| / c_ref`, where `c_meas = slope / k` is extracted from the linear time slope of the unwrapped spatial Fourier fundamental-mode phase across 16 surface stations over 5 periods (`101` samples).
     - `mode_err` (dimensionless, `<= 2e-2` / `2%`): full-domain relative L2 displacement error at `t = 5T` on deduplicated global GLL nodes (`u_y` for Love; `u_{x,z}` for Rayleigh).
     - `leak` (dimensionless, `<= 1e-3` / `0.1%`): full-domain orthogonal polarization leakage ratio at `t = 5T` (`||u_{x,z}||_2 / ||u_y,ref||_2` for Love; `||u_y||_2 / ||u_{x,z,ref}||_2` for Rayleigh).
-  - **Diagnostic SEM weak-form indicators (printed only, no pass/fail threshold)**:
-    - `init_a0_err`: `t = 0` mass-weighted relative L2 discrepancy `||a_disc(0) - (-omega² u(0))||_M / ||-omega² u(0)||_M` from a 1-step probe (`record_0_2.h5`), reflecting projection mismatch between the continuous eigenmode and the discrete `N = 4` weak operator (maxima occur at `z = 0.0 m`).
-    - `surf_trac` (SEM numerical free-surface traction residual at `t = 5T`): evaluated from element-local `stress` in `record_0_{final_step}.h5` on top-layer surface GLL nodes (`cell_iz == 0`, local `k = 0`, `z = 0`) as `max_{cells, i, j, c in {xz, yz, zz}} |sigma_c(z=0)| / max_{all cells, nodes, 6 comps} |sigma|`. Because CG-SEM enforces `sigma · n = 0` only weakly, this measures the resulting numerical natural-BC residual (`~1e-8` for Love, `~6–8e-5` for Rayleigh).
-    - `iface_trac_jump` (SEM numerical welded-interface traction jump at `t = 5T`): evaluated across the element-aligned `z = 1000 m` interface between `cell_iz == nz_upper - 1` (`k = ngll - 1`, `z = 1000^- m`) and `cell_iz == nz_upper` (`k = 0`, `z = 1000^+ m`) as `max_{x, y, c in {xz, yz, zz}} |sigma_c(1000^-) - sigma_c(1000^+)| / max_{all cells, nodes, 6 comps} |sigma|`. Because CG-SEM enforces displacement continuity strongly and traction continuity weakly across discontinuous `(lambda, mu)`, this quantifies weak-form traction equilibrium across the interface (`3.402e-7–2.864e-5`).
+  - **Weak-form sanity bounds (`[Weak-Form Sanity]`, enforced in `run.py`, distinct from strong-form error convergence)**:
+    - `init_a0_err` (`<= 5e-3`): `t = 0` mass-weighted relative L2 discrepancy `||a_disc(0) - (-omega² u(0))||_M / ||-omega² u(0)||_M` from a 1-step probe (`record_0_2.h5`), reflecting projection mismatch between the continuous eigenmode and the discrete `N = 4` weak operator (maxima occur at `z = 0.0 m`).
+    - `surf_trac` (`<= 1e-3`, SEM numerical free-surface traction residual at `t = 5T`): evaluated from element-local `stress` in `record_0_{final_step}.h5` on top-layer surface GLL nodes (`cell_iz == 0`, local `k = 0`, `z = 0`) as `max_{cells, i, j, c in {xz, yz, zz}} |sigma_c(z=0)| / max_{all cells, nodes, 6 comps} |sigma|`. Because CG-SEM enforces `sigma · n = 0` only weakly, this measures the resulting numerical natural-BC residual (`~1e-8` for Love, `~6–8e-5` for Rayleigh).
+    - `iface_trac_jump` (`<= 1e-3`, SEM numerical welded-interface traction jump at `t = 5T`): evaluated across the element-aligned `z = 1000 m` interface between `cell_iz == nz_upper - 1` (`k = ngll - 1`, `z = 1000^- m`) and `cell_iz == nz_upper` (`k = 0`, `z = 1000^+ m`) as `max_{x, y, c in {xz, yz, zz}} |sigma_c(1000^-) - sigma_c(1000^+)| / max_{all cells, nodes, 6 comps} |sigma|`. Because CG-SEM enforces displacement continuity strongly and traction continuity weakly across discontinuous `(lambda, mu)`, this quantifies weak-form traction equilibrium across the interface (`3.402e-7–2.864e-5`).
 
 | Mode | `f` (Hz) | `c_ref` / `c_meas` (m/s) | [SEM Acc.] `speed_err` (`<= 5e-3`) | [SEM Acc.] `mode_err` (`<= 2e-2`) | [SEM Acc.] `leak` (`<= 1e-3`) | [Ref. Prereq.] `bc_res` (`< 1e-8`) | [Ref. Prereq.] `lz` (`nz`, `bottom_decay <= 1e-8`) | [Diag.] `init_a0_err` (`z`) | [Diag.] `surf_trac` / `iface_trac_jump` | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -494,26 +468,37 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
 | Rayleigh | `0.5` | `2341.4831` / `2341.4847` | `6.6513e-7` | `2.1246e-5` | `1.9106e-15` | `1.629e-17` | `27823 m` (`37`, `1.69e-10`) | `3.533e-4` (`0.0 m`) | `6.282e-5` / `2.864e-5` | PASS |
 | Rayleigh | `1.0` | `1473.6540` / `1473.6579` | `2.6762e-6` | `8.4958e-5` | `1.3506e-15` | `3.068e-17` | `7110 m` (`25`, `1.39e-10`) | `2.816e-4` (`0.0 m`) | `8.117e-5` / `1.714e-5` | PASS |
 
-### Identified Reproducibility & Test-Automation Gaps (Seven-Group Suite)
+### Reproducibility & Test-Automation Status (Seven-Group Suite)
 
-- **Deleted temporary orchestration scripts (`tmp/run_batch1.py`, `tmp/run_batch2_4ac.py`, `tmp/run_batch3_g6.py`)**: Removed to satisfy the clean-`tmp/` repository rule. *Impact*: One-command re-execution is unavailable for Group 1 full-matrix mode (`--verify-dir`), Group 2 20-run solver force/torque recovery, Group 4A (`test_elastic_work`), Group 4C (`test_visco_energy --verify-4c`), and Group 6 auxiliary checks (`load_and_interpolate` and `--cross-check-dir`); users must recreate the temporary HDF5 inputs via the documented APIs. Committed scripts and `ctest` targets for Groups 3, 4B, 5, 6 core MMS, and 7 remain directly runnable.
-- **No explicit rigid-body eigenvector projection in Group 1**: `tests/test_global_stiffness.cpp` checks that `6` eigenvalues satisfy `|lambda| <= 1e-10 * lambda_max`, `0` lie below `-zero_tol`, and `eig[6] = 1.6700e10 >> zero_tol`, which matches the dimension of the 3D rigid-body nullspace for a connected free body, but it does not project those `6` numerical eigenvectors onto the analytical translation/rotation subspace. *Impact*: Low for homogeneous free cubes, though explicit subspace projection would strengthen mode identification.
-- **Group 7 assertion placement & diagnostic-only traction metrics**: In `examples/verification/layered-surface-waves/run.py`, `bc_res` is enforced inside `solve_love_mode` (`< 1e-12`, line 108) and `solve_rayleigh_mode` (`< 1e-10`, line 249) rather than inside `ok = (...)` (line 724); both bounds are stricter than `< 1e-8`. Meanwhile, `init_a0_err`, `surf_trac`, and `iface_trac_jump` are printed as diagnostics without pass/fail assertions. *Impact*: Does not affect formal acceptance under `speed_err`/`mode_err`/`leak`/`bottom_decay`, but threshold checks on weak-form traction residuals are not automated.
+All three previously documented automation gaps have been closed and verified end-to-end:
+
+- **Committed unified driver (`examples/verification/seven_group_suite.py`)**: Replaces the deleted `tmp/run_batch*.py` scripts and is wired into `scripts/run_tests.sh --suite seven-group`. All 9 targets (`1, 2, 3, 4a, 4b, 4c, 5, 6, 7`) run in self-cleaning `tmp/` workspaces with explicit `compression=None` HDF5 writes.
+- **Explicit rigid-body eigenvector projection in Group 1**: `tests/test_global_stiffness.cpp` now orthonormalizes the analytical 6D translation+rotation basis via Householder QR and verifies subspace residual `<= 1e-11` and principal angle defect `<= 1e-11` (measured `7.9670e-14 / 4.4409e-16` on 1 rank, `9.3797e-14 / 9.4369e-15` on 2 ranks).
+- **Group 7 weak-form sanity assertions**: `examples/verification/layered-surface-waves/run.py` now checks `bc_res < 1e-8`, `bottom_decay <= 1e-8`, `init_a0_err <= 5e-3`, `surf_trac <= 1e-3`, and `iface_trac_jump <= 1e-3` in its pass/fail verdict while keeping `[Ref. Prereq.]`, `[SEM Acc.]`, and `[Diag. Weak-Form]` clearly separated in output.
 
 ## Automated Test Suite & Pipeline Checks
 
-- `source scripts/env.sh && ctest --test-dir build-debug --output-on-failure`: **53/53 passed, 0 failed** (FP32 Debug including `test_element_cuda`, 2-rank MPI `test_exchange`, 1/2-rank `test_global_stiffness`, `test_source_force_torque`, and `test_visco_energy`)
-- `source scripts/env.sh && ctest --test-dir build-debug-fp64 --output-on-failure`: **54/54 passed, 0 failed** (7.84 s, FP64 Debug including `test_mms_variable_elastic`)
-- `source scripts/env.sh && .venv/bin/pytest tests -q`: **271 passed, 2 skipped** (default, 21.25 s; includes `tests/test_verification_cases_unit.py`; the 2 skipped tests are `test_cpp_preprocess_smoke.py`, verified separately below)
-- `source scripts/env.sh && SEM_RUN_CPP_PREPROCESS_SMOKE=1 .venv/bin/pytest tests/preprocess/test_cpp_preprocess_smoke.py -v`: **2/2 passed** (7.65 s, `bottom_width = 1000.0 / 1250.0`)
-- `bash scripts/run_all_examples.sh`: **3/3 PASSED** (`halfspace`, `layer`, `fullspace-cubic`, `0 failed, 0 skipped`, `2m04s`)
-- `.venv/bin/python examples/canonical/layer/plot_compare.py --input examples/canonical/layer/layer_comparison.npz --backend gnuplot --no-show`: generated all 6 `pngcairo` comparison PNGs (`96–111 KiB` each) on real PyFK output (PASS)
-- `forward.sh --check` across all verification/study/canonical entries including `reciprocity`, `surface-lamb`, and `layered-surface-waves` (PASS)
-- `.venv/bin/ruff check examples tests preprocess tools`: All checks passed
-- `OPENBLAS_NUM_THREADS=1 reference_solvers/.venv/bin/python -B reference_solvers/tests/check.py`: **PASS**
-  - Complex SLS `moduli` (`Q_s/Q_k = 20/1e9, 1e9/10, 20/10, 1e9/1e9`): max rel err `4.49e-16` (`2.76e-17` elastic limit)
-  - SeisCL 3D `displacement` (`x/y/z`): `1.76e-15 / 1.73e-15 / 1.80e-15`; `Stokes` velocity: ratio `1.0000000000000000–1.0000000000000002`, rel L2 `2.31e-14–2.32e-14`
-  - Layered PyFK elastic limit (`Q = 1e9` vs exact `tau_epsilon == tau_sigma`): `layer = 2.01e-9`, `halfspace = 7.26e-10` (`rtol=1e-8, atol=1e-8 * peak`)
+Strict acceptance mode (`--strict`, default in `scripts/run_tests.sh`; pass `--allow-skip` to downgrade missing prerequisites/inner skips) fails with exit code `1` on missing dependencies, stale binaries older than their C++/CUDA sources (`check_binary_fresh`, covering all MPI/CUDA solvers, `sem_preprocess`, and all four `sem_*2vtk` tools across `bin/`, `bin-debug/`, `bin-fp64/`, and `bin-debug-fp64/`, plus all 17 Catch2/verification executables in `build-debug/tests/` and `build-debug-fp64/tests/`), build failures, inner pytest/CTest/log skips, zero passing targets, dirty `tmp/`, or any `tmp/` recursive traversal failure (`snapshot_tmp_tree`, without `|| true` error swallowing).
+
+- `bash scripts/run_tests.sh --suite standard --strict` (`log/test_runs/summary_20261226_194207.txt`, wall time `20m19s`): **30/30 passed, 0 failed, 0 skipped, `tmp/` clean**
+  - `unit:pytest` (`--ignore=tests/preprocess/test_cpp_preprocess_smoke.py`): **278 passed, 0 skipped** (`33.24 s`, including regression tests for guarded reciprocity, `-O` optimization survival, `--strict` vs `--allow-skip`, nested `tmp/` leak detection, `tmp/` traversal-error failure, and FP32/FP64 solver, preprocessor, VTK tool, and transitive test dependency staleness rejection)
+  - `unit:cpp-preprocess-smoke`: **2/2 passed** (`SEM_RUN_CPP_PREPROCESS_SMOKE=1`, `6 s`)
+  - `unit:ctest-fp32`: **53/53 passed, 0 failed, 0 skipped** (`2 s`, `build-debug`)
+  - `unit:ctest-fp64`: **54/54 passed, 0 failed, 0 skipped** (`8 s`, `build-debug-fp64`)
+  - `unit:reference-solvers`: **PASS** (`28 s`, explicit `<= 1e-12` Stokes displacement/velocity assertions)
+  - `check:check-seven-group`, `check:check-canonical`, `check:check-verification`, `check:check-studies`: **all 4 PASS**
+  - `canonical`: `halfspace` (`76 s`), `layer` (`25 s`), `fullspace-cubic` (`13 s`) — **all 3 PASS**
+  - `verification`: `periodic-smoke` (`9 s`, `tmp/` cleaned via trap), `oblique-deformed` (`4 s`), `free-surface-rayleigh` (`3 s`, FP32 Debug `zero_traction = 2.6327e-4`), `visco-interface` (`20 s`), `finite-q-s` (`20 s`), `finite-q-p` (`28 s`), `finite-q-coupled` (`31 s`, FP32 Debug `pressure_err = 4.0242e-8`), `cpml-nonuniform` (`23 s`, `stress_err = 4.303e-8`, `pressure_err = 3.546e-8`), `grazing` (`107 s`) — **all 9 PASS**
+  - `seven-group`: `seven-group-1` (`191 s`), `seven-group-2` (`5 s`), `reciprocity` (`41 s`), `seven-group-4a` (`28 s`), `seven-group-4b` (`0 s`), `seven-group-4c` (`7 s`), `surface-lamb` (`420 s`), `seven-group-6` (`19 s`), `layered-surface-waves` (`67 s`) — **all 9 PASS**
+- Executable `studies` (`bash scripts/run_tests.sh --case pytest,layer-shallow-source,layer-surface-source-cpp,fullspace-expanded,halfspace-50x50x25 --strict`, `log/test_runs/summary_20261226_151942.txt`):
+  - `studies:layer-shallow-source`: **PASS** (`0–2 s`: `corr=0.999987, fitted_rel_l2=0.005158, scale=0.998705`)
+  - `studies:layer-surface-source-cpp`: **PASS** (`0–2 s`: `corr=0.999887, fitted_rel_l2=0.015383, scale=0.999302`)
+  - `studies:fullspace-expanded`: **PASS** (`mean_corr=0.9998, mean_l2=0.0178, scale=1.001, scale-fitted L2=0.0143`)
+  - `studies:halfspace-50x50x25`: **PASS** (`2–14 km`: `corr=0.999376–0.999977, fitted_l2=0.006751–0.035308`)
+- **Not Executed / Deferred**:
+  - `studies:fullspace-40cube-ref` (requires `examples/studies/fullspace-40cube/output/wavefield_map_0.h5` from unexecuted `forward.sh`; fails in `--strict` mode, reports `SKIP` in `--allow-skip` mode)
+  - `examples/studies/meshsize/run_study.sh` (re-verified previously; not re-run in this pass)
+  - `results/{elastic/interface.py,elastic/zoeppritz.py,sls/convergence.py,refinement/periodic.sh,periodic/suite.sh}` (re-verified previously; hardened against `-O` and silent failures, not re-run end-to-end in this pass)
 
 ## Deferred Long-Running Benchmarks (Not Executed)
 

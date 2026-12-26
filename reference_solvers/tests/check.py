@@ -16,7 +16,8 @@ from examples._shared.fk_model import predict
 from examples.canonical.layer import reference
 from preprocess.attenuation import compute_tau_from_q, compute_unrelaxed_modulus_scale
 
-assert base / "PyFK" in Path(pyfk.__file__).parents
+if base / "PyFK" not in Path(pyfk.__file__).parents:
+    raise RuntimeError(f"Expected patched PyFK under {base / 'PyFK'}, got {pyfk.__file__}")
 
 
 def verify_elastic_limit(label, sls_times):
@@ -52,8 +53,10 @@ def verify_elastic_limit(label, sls_times):
             [source_xyz_m[2]],
         )
 
-    assert np.isfinite(elastic_pred).all() and np.linalg.norm(elastic_pred) > 0.0
-    assert np.isfinite(sls_pred).all() and np.linalg.norm(sls_pred) > 0.0
+    if not (np.isfinite(elastic_pred).all() and np.linalg.norm(elastic_pred) > 0.0):
+        raise RuntimeError(f"{label}: invalid elastic reference prediction")
+    if not (np.isfinite(sls_pred).all() and np.linalg.norm(sls_pred) > 0.0):
+        raise RuntimeError(f"{label}: invalid SLS reference prediction")
     rel_diff = np.linalg.norm(sls_pred - elastic_pred) / np.linalg.norm(elastic_pred)
     print(label, rel_diff, flush=True)
     np.testing.assert_allclose(
@@ -105,15 +108,18 @@ def stokes():
             )
             / r**2
         ) / (4 * np.pi * 2700 * r)
-        print("displacement", axis, np.linalg.norm(displacement - exact) / np.linalg.norm(exact))
-        assert np.isfinite(v).all() and np.isfinite(displacement).all()
-        print(
-            "Stokes",
-            axis,
-            np.linalg.norm(v) / np.linalg.norm(ref),
-            np.linalg.norm(v - ref) / np.linalg.norm(ref),
-            flush=True,
-        )
+        disp_rel_err = float(np.linalg.norm(displacement - exact) / np.linalg.norm(exact))
+        print("displacement", axis, disp_rel_err)
+        if not (np.isfinite(v).all() and np.isfinite(displacement).all()):
+            raise RuntimeError(f"Stokes axis {axis}: non-finite reference values")
+        vel_ratio = float(np.linalg.norm(v) / np.linalg.norm(ref))
+        vel_rel_err = float(np.linalg.norm(v - ref) / np.linalg.norm(ref))
+        print("Stokes", axis, vel_ratio, vel_rel_err, flush=True)
+        if disp_rel_err > 1.0e-12 or abs(vel_ratio - 1.0) > 1.0e-12 or vel_rel_err > 1.0e-12:
+            raise RuntimeError(
+                f"Stokes axis {axis} mismatch: disp_err={disp_rel_err:.3e}, "
+                f"vel_ratio={vel_ratio:.16f}, vel_err={vel_rel_err:.3e}"
+            )
 
 
 def times(qs, qk):
@@ -166,7 +172,8 @@ def layered():
     )
     np.testing.assert_array_equal(config.sls_times, values[[0, 0, 1]])
     data = np.array([trace.data for trace in pyfk.calculate_gf(config)[0]])
-    assert np.isfinite(data).all() and np.linalg.norm(data) > 0
+    if not (np.isfinite(data).all() and np.linalg.norm(data) > 0.0):
+        raise RuntimeError("Layered PyFK SLS Green function is non-finite or zero")
     verify_elastic_limit("layer", np.stack([elastic, elastic]))
     try:
         reference.LAYER_MODEL = original[1:].copy()

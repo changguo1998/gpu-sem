@@ -656,6 +656,61 @@ int run_group1_verification(const sem::RankData& input_part, int rank, int nproc
             if (zero_mode_count != 6 || neg_mode_count != 0 || eigenvalues(6) <= zero_tol) {
                 failures += 1;
             }
+
+            // Explicit projection of the 6 near-zero numerical eigenvectors onto the
+            // analytical 6D rigid-body subspace (3 translations + 3 infinitesimal rotations).
+            Eigen::MatrixXd rigid_basis(ctx.n_global_dof, 6);
+            rigid_basis.setZero();
+            double center_x = 0.0;
+            double center_y = 0.0;
+            double center_z = 0.0;
+            for (int node_id = 0; node_id < ctx.n_global_node; ++node_id) {
+                center_x += static_cast<double>(ctx.global_coords[node_id * 3 + 0]);
+                center_y += static_cast<double>(ctx.global_coords[node_id * 3 + 1]);
+                center_z += static_cast<double>(ctx.global_coords[node_id * 3 + 2]);
+            }
+            const double inv_node_count = 1.0 / static_cast<double>(ctx.n_global_node);
+            center_x *= inv_node_count;
+            center_y *= inv_node_count;
+            center_z *= inv_node_count;
+            for (int node_id = 0; node_id < ctx.n_global_node; ++node_id) {
+                const double rel_x =
+                    static_cast<double>(ctx.global_coords[node_id * 3 + 0]) - center_x;
+                const double rel_y =
+                    static_cast<double>(ctx.global_coords[node_id * 3 + 1]) - center_y;
+                const double rel_z =
+                    static_cast<double>(ctx.global_coords[node_id * 3 + 2]) - center_z;
+                const int row = node_id * 3;
+                // Translations
+                rigid_basis(row + 0, 0) = 1.0;
+                rigid_basis(row + 1, 1) = 1.0;
+                rigid_basis(row + 2, 2) = 1.0;
+                // Infinitesimal rotations: e_axis x (x - center)
+                rigid_basis(row + 1, 3) = -rel_z;
+                rigid_basis(row + 2, 3) = rel_y;
+                rigid_basis(row + 0, 4) = rel_z;
+                rigid_basis(row + 2, 4) = -rel_x;
+                rigid_basis(row + 0, 5) = -rel_y;
+                rigid_basis(row + 1, 5) = rel_x;
+            }
+            Eigen::HouseholderQR<Eigen::MatrixXd> rigid_qr(rigid_basis);
+            const Eigen::MatrixXd rigid_ortho =
+                rigid_qr.householderQ() * Eigen::MatrixXd::Identity(ctx.n_global_dof, 6);
+            const Eigen::MatrixXd zero_eigenvectors = solver.eigenvectors().leftCols(6);
+            const Eigen::MatrixXd overlap = rigid_ortho.transpose() * zero_eigenvectors;
+            const Eigen::MatrixXd projection_residual = zero_eigenvectors - rigid_ortho * overlap;
+            const double subspace_err = projection_residual.norm() / std::sqrt(6.0);
+            const Eigen::JacobiSVD<Eigen::MatrixXd> overlap_svd(overlap);
+            const double min_cos_angle = overlap_svd.singularValues().minCoeff();
+            const double principal_angle_defect = 1.0 - min_cos_angle;
+            std::cout << "  rigid_subspace_err=" << subspace_err
+                      << " min_cos_angle=" << min_cos_angle
+                      << " principal_angle_defect=" << principal_angle_defect << " (limit "
+                      << kMatrixTol << ")\n";
+            if (!std::isfinite(subspace_err) || subspace_err > kMatrixTol ||
+                !std::isfinite(principal_angle_defect) || principal_angle_defect > kMatrixTol) {
+                failures += 1;
+            }
         }
 
         if (!save_matrix_path.empty()) {

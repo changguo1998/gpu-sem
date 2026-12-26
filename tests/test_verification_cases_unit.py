@@ -58,3 +58,66 @@ def test_reciprocity_ricker_peak_and_symmetry():
     wavelet = reciprocity.ricker_wavelet(time_s, f0_hz=5.0, t0_s=0.3, amplitude_n=1.0)
     assert np.isclose(wavelet[600], 1.0, rtol=1.0e-15)
     assert abs(wavelet[0]) < 1.0e-8
+
+
+def test_reciprocity_component_and_rank_consistency_gates():
+    reciprocity = _load_module(
+        "reciprocity_gates_unit", "examples/verification/reciprocity/run.py"
+    )
+    base_tensor = np.zeros((20, 3, 3), dtype=np.float64)
+    signal = np.sin(np.linspace(0.0, 2.0 * np.pi, 20))
+    # Diagonal and one active off-diagonal pair; (0,2)/(2,0) near-zero.
+    base_tensor[:, 0, 0] = 1.0 * signal
+    base_tensor[:, 1, 1] = 0.8 * signal
+    base_tensor[:, 2, 2] = 0.5 * signal
+    base_tensor[:, 0, 1] = 0.2 * signal
+    base_tensor[:, 1, 0] = 0.2 * signal
+    base_tensor[:, 0, 2] = 1.0e-5 * signal
+    base_tensor[:, 2, 0] = 1.0e-5 * signal
+    mat_ba = base_tensor.copy()
+    mat_ab = np.swapaxes(base_tensor, 1, 2).copy()
+
+    ok_res = reciprocity.evaluate_reciprocity_tensor(mat_ba, mat_ab)
+    assert ok_res["passed"] is True
+    # (0,2), (2,0) are 1e-5 (< 1e-3) and (1,2), (2,1) are 0 (< 1e-3) => 4 near-zero, 5 active.
+    assert ok_res["near_zero_count"] == 4
+    assert ok_res["active_count"] == 5
+
+    # An error on an active component exceeding tol must fail.
+    bad_ab = mat_ab.copy()
+    bad_ab[:, 1, 0] += 2.0e-8 * signal * 0.2
+    bad_res = reciprocity.evaluate_reciprocity_tensor(mat_ba, bad_ab)
+    assert bad_res["passed"] is False
+
+    # A tiny noise error on a near-zero component stays guarded by near_zero_cutoff.
+    noisy_ab = mat_ab.copy()
+    noisy_ab[:, 2, 0] += 1.0e-13 * signal
+    noisy_res = reciprocity.evaluate_reciprocity_tensor(mat_ba, noisy_ab)
+    assert noisy_res["passed"] is True
+
+    # Rank-consistency gate catches differences above 1e-11.
+    rank_ok = reciprocity.evaluate_rank_consistency(mat_ba, mat_ab, mat_ba, mat_ab)
+    assert rank_ok["passed"] is True
+    drifted_ba = mat_ba.copy()
+    drifted_ba[:, 0, 1] += 5.0e-11 * signal
+    rank_bad = reciprocity.evaluate_rank_consistency(mat_ba, mat_ab, drifted_ba, mat_ab)
+    assert rank_bad["passed"] is False
+
+
+def test_python_optimize_mode_enforces_verification_checks():
+    import subprocess
+
+    script = (
+        "import importlib.util, sys, numpy as np\n"
+        f"sys.path.insert(0, {str(PROJECT_ROOT)!r})\n"
+        "spec = importlib.util.spec_from_file_location('recip_opt', "
+        f"{str(PROJECT_ROOT / 'examples/verification/reciprocity/run.py')!r})\n"
+        "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
+        "bad = np.zeros((5, 3, 3))\n"
+        "try:\n"
+        "    mod.evaluate_reciprocity_tensor(bad, bad)\n"
+        "except RuntimeError:\n"
+        "    sys.exit(0)\n"
+        "sys.exit(1)\n"
+    )
+    subprocess.run([sys.executable, "-O", "-c", script], check=True)

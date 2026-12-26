@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -245,7 +246,8 @@ struct MaterialPointResult {
     std::string name;
     double stress_rel_peak_err = 0.0;
     double branch_rel_peak_err = 0.0;
-    double min_step_dissipation = 0.0;
+    double min_step_dissipation = std::numeric_limits<double>::infinity();
+    double max_step_dissipation = -std::numeric_limits<double>::infinity();
     double total_work = 0.0;
     double final_stored = 0.0;
     double total_dissipation = 0.0;
@@ -290,8 +292,13 @@ MaterialPointResult run_material_point_path(const std::string& name,
     double max_branch_diff = 0.0;
     double max_branch_norm = 0.0;
     double max_balance_abs_err = 0.0;
-    double min_step_diss = 0.0;
+    double min_step_diss = std::numeric_limits<double>::infinity();
+    double max_step_diss = -std::numeric_limits<double>::infinity();
     int max_stress_step = -1;
+
+    if (nsteps <= 0) {
+        throw std::runtime_error("run_material_point_path requires nsteps > 0");
+    }
 
     for (int step = 1; step <= nsteps; ++step) {
         const double time_s = step * solver_dt;
@@ -349,6 +356,7 @@ MaterialPointResult run_material_point_path(const std::string& name,
         cum_work += step_work;
         cum_dissipation += step_diss;
         min_step_diss = std::min(min_step_diss, step_diss);
+        max_step_diss = std::max(max_step_diss, step_diss);
 
         double stress_analytic[3][3];
         ortho_to_tensor(analytic_stress_ortho, stress_analytic);
@@ -404,6 +412,7 @@ MaterialPointResult run_material_point_path(const std::string& name,
     res.stress_rel_peak_err = max_stress_diff / max_stress_norm;
     res.branch_rel_peak_err = max_branch_diff / max_branch_norm;
     res.min_step_dissipation = min_step_diss;
+    res.max_step_dissipation = max_step_diss;
     res.total_work = cum_work;
     res.final_stored = stored_energy_density(params, zero_strain, final_q);
     res.total_dissipation = cum_dissipation;
@@ -482,7 +491,8 @@ struct StandingWaveResult {
     double final_stored = 0.0;
     double final_dissipation = 0.0;
     double max_balance_rel_err = 0.0;
-    double min_step_dissipation = 0.0;
+    double min_step_dissipation = std::numeric_limits<double>::infinity();
+    double max_step_dissipation = -std::numeric_limits<double>::infinity();
     std::vector<sem::Real> displacement;
     std::vector<sem::Real> velocity;
     std::vector<sem::Real> acceleration;
@@ -589,8 +599,12 @@ StandingWaveResult run_periodic_sls_wave(
     double cum_dissipation = 0.0;
     double prev_diss_rate = 0.0;
     double max_balance_rel_err = 0.0;
-    double min_step_diss = 0.0;
+    double min_step_diss = std::numeric_limits<double>::infinity();
+    double max_step_diss = -std::numeric_limits<double>::infinity();
     double final_stored = 0.0;
+    if (n_intervals <= 0) {
+        throw std::runtime_error("run_periodic_sls_wave requires n_intervals > 0");
+    }
     std::vector<std::array<double, 6>> strain_ortho_all;
     std::vector<std::array<std::array<double, 6>, SLS::N_SLS>> prev_branch_q(total_local_nodes);
     std::vector<std::array<double, 6>> prev_strain_ortho(total_local_nodes);
@@ -659,6 +673,7 @@ StandingWaveResult run_periodic_sls_wave(
         }
         cum_dissipation += step_diss;
         min_step_diss = std::min(min_step_diss, step_diss);
+        max_step_diss = std::max(max_step_diss, step_diss);
         prev_diss_rate = curr_diss_rate;
         (void)prev_diss_rate;
 
@@ -677,6 +692,7 @@ StandingWaveResult run_periodic_sls_wave(
     out.final_dissipation = cum_dissipation;
     out.max_balance_rel_err = max_balance_rel_err;
     out.min_step_dissipation = min_step_diss;
+    out.max_step_dissipation = max_step_diss;
     out.displacement = std::move(displacement);
     out.velocity = std::move(velocity);
     out.acceleration = std::move(acceleration);
@@ -720,7 +736,11 @@ int run_cli_4c(const std::string& work_dir, int wave_component, double domain_le
         (res_fine.max_balance_rel_err < res_coarse.max_balance_rel_err) ||
         (res_coarse.max_balance_rel_err < 1.0e-8 && res_fine.max_balance_rel_err < 1.0e-8);
     const bool ok_energy = res_fine.max_balance_rel_err <= kEnergyTol4C && improved &&
+                           std::isfinite(res_fine.min_step_dissipation) &&
+                           std::isfinite(res_fine.max_step_dissipation) &&
+                           std::isfinite(res_coarse.min_step_dissipation) &&
                            res_fine.min_step_dissipation >= -1.0e-18 &&
+                           res_coarse.min_step_dissipation >= -1.0e-18 &&
                            res_fine.final_dissipation > 0.0;
 
     std::cout << std::setprecision(12) << "=== Group 4C Periodic SLS Standing Wave (" << mode_name
@@ -729,10 +749,12 @@ int run_cli_4c(const std::string& work_dir, int wave_component, double domain_le
               << " final_U=" << res_fine.final_stored << " final_D=" << res_fine.final_dissipation
               << " D/E0=" << (res_fine.final_dissipation / res_fine.initial_energy) << "\n"
               << "  coarse dt=" << dt_coarse
-              << " max_bal_rel_err=" << res_coarse.max_balance_rel_err << "\n"
+              << " max_bal_rel_err=" << res_coarse.max_balance_rel_err
+              << " min_step_D=" << res_coarse.min_step_dissipation
+              << " max_step_D=" << res_coarse.max_step_dissipation << "\n"
               << "  fine   dt=" << dt_fine << " max_bal_rel_err=" << res_fine.max_balance_rel_err
               << " (limit " << kEnergyTol4C << ") min_step_D=" << res_fine.min_step_dissipation
-              << "\n";
+              << " max_step_D=" << res_fine.max_step_dissipation << "\n";
 
     bool ok_cross = true;
     if (compare_step > 0) {
@@ -815,16 +837,18 @@ int main(int argc, char* argv[]) {
                  {"pure_shear", pure_shear}, {"pure_bulk", pure_bulk}, {"mixed", mixed}}) {
             const auto res = run_material_point_path(spec.first, spec.second, params, kTauSigma,
                                                      kTauEpsMu, kTauEpsKappa);
-            const bool ok = res.stress_rel_peak_err <= kPeakTol4B &&
-                            res.branch_rel_peak_err <= kPeakTol4B &&
-                            res.min_step_dissipation >= -1.0e-18 &&
-                            res.energy_balance_rel_err <= 1.0e-11 && res.total_dissipation > 0.0;
+            const bool ok =
+                res.stress_rel_peak_err <= kPeakTol4B && res.branch_rel_peak_err <= kPeakTol4B &&
+                std::isfinite(res.min_step_dissipation) &&
+                std::isfinite(res.max_step_dissipation) && res.min_step_dissipation >= -1.0e-18 &&
+                res.energy_balance_rel_err <= 1.0e-11 && res.total_dissipation > 0.0;
             all_ok = all_ok && ok;
             std::cout << "  " << (ok ? "PASS" : "FAIL") << " path=" << res.name
                       << " stress_peak_err=" << res.stress_rel_peak_err
                       << " (step=" << res.max_stress_step << ")"
                       << " branch_peak_err=" << res.branch_rel_peak_err
-                      << " min_dD=" << res.min_step_dissipation << " W=" << res.total_work
+                      << " min_dD=" << res.min_step_dissipation
+                      << " max_dD=" << res.max_step_dissipation << " W=" << res.total_work
                       << " U_end=" << res.final_stored << " D=" << res.total_dissipation
                       << " bal_err=" << res.energy_balance_rel_err << "\n";
         }
@@ -868,7 +892,10 @@ TEST_CASE("SLS material-point branch energy and dissipation match analytical ODE
                                                  kTauEpsMu, kTauEpsKappa);
         REQUIRE(res.stress_rel_peak_err <= peak_tol);
         REQUIRE(res.branch_rel_peak_err <= peak_tol);
+        REQUIRE(std::isfinite(res.min_step_dissipation));
+        REQUIRE(std::isfinite(res.max_step_dissipation));
         REQUIRE(res.min_step_dissipation >= -1.0e-16);
+        REQUIRE(res.max_step_dissipation > 0.0);
         REQUIRE(res.total_dissipation > 0.0);
         REQUIRE(res.energy_balance_rel_err <= bal_tol);
     }

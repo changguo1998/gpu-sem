@@ -43,7 +43,13 @@ else
 fi
 
 export PYTHONPATH="${PROJECT_ROOT}"
-"${PROJECT_ROOT}/.venv/bin/python" -m preprocess 2>&1 | grep -E 'elements|ranks|nodes|Done|falling back' || true
+mkdir -p log
+"${PROJECT_ROOT}/.venv/bin/python" -m preprocess > log/preprocess.log 2>&1 || {
+	cat log/preprocess.log >&2
+	echo "FAIL: preprocess failed" >&2
+	exit 1
+}
+grep -E 'elements|ranks|nodes|Done|falling back' log/preprocess.log || true
 
 [ -f "${CASE_DIR}/config.h5" ] || {
 	echo "FAIL: config.h5 not created"

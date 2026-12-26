@@ -5,6 +5,10 @@ set -euo pipefail
 CASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${CASE_DIR}/../../.." && pwd)"
 BACKEND="${1:-auto}"
+if [ "${BACKEND}" = "--check" ]; then
+	bash "${CASE_DIR}/forward.sh" --check
+	exec "${PROJECT_ROOT}/.venv/bin/python" -m py_compile "${CASE_DIR}/verify.py"
+fi
 
 source "${PROJECT_ROOT}/scripts/env.sh" >/dev/null 2>&1 || true
 BIN_DIR="${SEM_BIN_DIR:-${PROJECT_ROOT}/bin-debug}"

@@ -23,3 +23,11 @@ fi
 	--reference "${CASE_DIR}/layer_surface_reference.npz" \
 	--output "${CASE_DIR}/layer_surface_comparison.npz" \
 	--fit-scale
+
+"${PROJECT_ROOT}/.venv/bin/python" "${PROJECT_ROOT}/examples/_shared/verify_waveform.py" \
+	"${CASE_DIR}/layer_surface_comparison.npz" \
+	--end-time-s 2.0 \
+	--min-correlation 0.98 \
+	--max-fitted-rel-l2 0.20 \
+	--min-scale 0.8 \
+	--max-scale 1.2

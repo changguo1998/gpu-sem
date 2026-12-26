@@ -54,8 +54,19 @@ with open(sys.argv[2], "w") as f:
     f.write(f"PEAK_RSS_MB={peak/1024:.1f}")
 PYEOF
 	wait "$cpid"
-	echo "  compare.sh rc=$?"
+	local compare_rc=$?
+	echo "  compare.sh rc=${compare_rc}"
+	if [ "${compare_rc}" -ne 0 ]; then
+		FAILURES=$((FAILURES + 1))
+		return "${compare_rc}"
+	fi
 	stage6_fixed "$g"
+	local stage6_rc=$?
+	if [ "${stage6_rc}" -ne 0 ]; then
+		FAILURES=$((FAILURES + 1))
+		return "${stage6_rc}"
+	fi
+	return 0
 }
 
 stage6_fixed() { # $1 = 18|20|22|24|28; case dir must have output/
@@ -66,12 +77,19 @@ stage6_fixed() { # $1 = 18|20|22|24|28; case dir must have output/
 	"$PROJ/.venv/bin/python" "$PROJ/examples/_shared/analytical_compare.py" output/ \
 		--fullspace --fixed-receivers "$MESH/receivers_fixed.npy" \
 		>"$RES/stage6_fixed.$g.log" 2>&1
-	echo "  rc=$? -> $RES/stage6_fixed.$g.log"
+	local stage_rc=$?
+	echo "  rc=${stage_rc} -> $RES/stage6_fixed.$g.log"
+	return "${stage_rc}"
 }
 
+FAILURES=0
 for g in 18 20 22 24 28; do
 	echo "######## fullspace$g ########"
-	run_case "$g"
+	run_case "$g" || true
 done
 
+if [ "${FAILURES}" -gt 0 ]; then
+	echo "FAILED: ${FAILURES} meshsize grid(s) failed" >&2
+	exit 1
+fi
 echo "ALL DONE"

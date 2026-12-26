@@ -465,27 +465,24 @@ def run(
             try:
                 t_refl = first_surface_reflected_arrival_time_s(receiver, source_xyz, vp)
                 cutoff = min(n_steps, int(t_refl / dt_s) + 1)
-            except Exception:
+            except ValueError:
                 continue
             if cutoff < 10:
                 continue
 
-        try:
-            if fullspace:
-                tensor = stokes_displacement_piecewise_linear(
-                    receiver, source_xyz, vp, vs, rho, output_time_s, stf_time, stf_values
+        if fullspace:
+            tensor = stokes_displacement_piecewise_linear(
+                receiver, source_xyz, vp, vs, rho, output_time_s, stf_time, stf_values
+            )
+            analytical = project_green_tensor(tensor, force_vector)
+        else:
+            analytical = sum(
+                force_vector[force_dir]
+                * stokes_displacement_green_tensor(
+                    receiver, source_xyz, force_dir, vp, vs, rho, output_stf_values, dt_s
                 )
-                analytical = project_green_tensor(tensor, force_vector)
-            else:
-                analytical = sum(
-                    force_vector[force_dir]
-                    * stokes_displacement_green_tensor(
-                        receiver, source_xyz, force_dir, vp, vs, rho, output_stf_values, dt_s
-                    )
-                    for force_dir in range(3)
-                )
-        except Exception:
-            continue
+                for force_dir in range(3)
+            )
 
         r = _to_float(np.linalg.norm(receiver - source_xyz), "receiver distance")
         recv_corrs = []
@@ -527,6 +524,10 @@ def run(
         if cs:
             tag = "inf" if hi == np.inf else f"{hi:.1f}"
             print(f"    r/lambda_s in [{lo:.1f}, {tag}): n={len(cs)}, mean_corr={np.mean(cs):.4f}")
+
+    if not all(np.isfinite(metric) for metric in (mean_corr, mean_l2, scale, fitted_l2)):
+        print("\nFAILED: non-finite comparison metric detected")
+        return 1
 
     if not amplitude_scale_is_acceptable(scale):
         print(

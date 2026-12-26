@@ -21,10 +21,12 @@
 #include <hdf5.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -257,6 +259,11 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    if (cutoff_step >= 0 && (cutoff_step == 0 || cutoff_step >= nsteps - 2)) {
+        std::cerr << "FAIL: --cutoff-step must be strictly inside [1, " << (nsteps - 3) << "]\n";
+        return 1;
+    }
+
     // Load U_0, U_1, U_2 sliding window (record_0_{n}.h5 stores U_n).
     std::vector<double> disp_prev =
         unpack_to_rank(read_displacement_step(run_dir + "/output/record_0_0.h5"));
@@ -290,9 +297,13 @@ int main(int argc, char* argv[]) {
     double max_balance_abs_err = 0.0;
     int max_balance_step = -1;
     double energy_at_cutoff = 0.0;
+    bool captured_cutoff = false;
+    double min_post_cutoff_energy = std::numeric_limits<double>::infinity();
+    double max_post_cutoff_energy = -std::numeric_limits<double>::infinity();
     double max_post_cutoff_abs_drift = 0.0;
     int max_post_cutoff_step = -1;
     double max_total_energy = energy_init[0];
+    double min_total_energy = energy_init[0];
     double final_energy = energy_init[0];
     double final_balance_err = 0.0;
 
@@ -325,12 +336,16 @@ int main(int argc, char* argv[]) {
             max_balance_step = step;
         }
         max_total_energy = std::max(max_total_energy, energy_next[0]);
+        min_total_energy = std::min(min_total_energy, energy_next[0]);
         final_energy = energy_next[0];
         final_balance_err = balance_abs_err;
 
         if (cutoff_step > 0 && step == cutoff_step) {
             energy_at_cutoff = energy_next[0];
+            captured_cutoff = true;
         } else if (cutoff_step > 0 && step > cutoff_step) {
+            min_post_cutoff_energy = std::min(min_post_cutoff_energy, energy_next[0]);
+            max_post_cutoff_energy = std::max(max_post_cutoff_energy, energy_next[0]);
             const double drift = std::abs(energy_next[0] - energy_at_cutoff);
             if (drift > max_post_cutoff_abs_drift) {
                 max_post_cutoff_abs_drift = drift;
@@ -343,14 +358,21 @@ int main(int argc, char* argv[]) {
     }
 
     const double rel_balance_err = max_balance_abs_err / cumulative_abs_work;
-    const double rel_post_cutoff_drift = (cutoff_step > 0 && energy_at_cutoff > 0.0)
+    const bool cutoff_ok =
+        (cutoff_step <= 0) ||
+        (captured_cutoff && std::isfinite(energy_at_cutoff) && energy_at_cutoff > 0.0 &&
+         std::isfinite(min_post_cutoff_energy) && std::isfinite(max_post_cutoff_energy));
+    const double rel_post_cutoff_drift = (cutoff_step > 0 && cutoff_ok)
                                              ? (max_post_cutoff_abs_drift / energy_at_cutoff)
-                                             : 0.0;
+                                             : std::numeric_limits<double>::quiet_NaN();
     const bool valid_signal = std::isfinite(cumulative_abs_work) && cumulative_abs_work > 0.0 &&
-                              std::isfinite(energy_at_cutoff || max_total_energy) &&
-                              max_total_energy > 0.0 && std::isfinite(rel_balance_err) &&
-                              std::isfinite(rel_post_cutoff_drift);
-    const bool passed = valid_signal && rel_balance_err <= kEnergyWorkTol;
+                              std::isfinite(energy_init[0]) && std::isfinite(min_total_energy) &&
+                              std::isfinite(max_total_energy) && max_total_energy > 0.0 &&
+                              std::isfinite(final_energy) && std::isfinite(rel_balance_err) &&
+                              cutoff_ok &&
+                              ((cutoff_step <= 0) || std::isfinite(rel_post_cutoff_drift));
+    const bool passed = valid_signal && rel_balance_err <= kEnergyWorkTol &&
+                        ((cutoff_step <= 0) || rel_post_cutoff_drift <= kEnergyWorkTol);
 
     std::cout << std::setprecision(12) << "=== Group 4A Elastic External Work Balance ===\n"
               << "  n_cells=" << part.n_local_cell << " n_rank_node=" << n_rank_node
@@ -358,15 +380,19 @@ int main(int argc, char* argv[]) {
               << " cutoff_step=" << cutoff_step << "\n"
               << "  source_cell_independent=" << source_cell << "\n"
               << "  E_init=" << energy_init[0] << " E_final=" << final_energy
-              << " E_max=" << max_total_energy << " E_cutoff=" << energy_at_cutoff << "\n"
+              << " E_min=" << min_total_energy << " E_max=" << max_total_energy
+              << " E_cutoff=" << energy_at_cutoff << "\n"
               << "  cumulative_work=" << cumulative_work
               << " cumulative_abs_work=" << cumulative_abs_work << "\n"
               << "  max_balance_abs_err=" << max_balance_abs_err << " at step=" << max_balance_step
               << " rel_balance_err=" << rel_balance_err << " (limit " << kEnergyWorkTol << ")\n"
               << "  final_balance_rel_err=" << (final_balance_err / cumulative_abs_work) << "\n"
+              << "  post_cutoff_E_min=" << min_post_cutoff_energy
+              << " post_cutoff_E_max=" << max_post_cutoff_energy << "\n"
               << "  post_cutoff_max_abs_drift=" << max_post_cutoff_abs_drift
               << " at step=" << max_post_cutoff_step
-              << " rel_post_cutoff_drift=" << rel_post_cutoff_drift << "\n"
+              << " rel_post_cutoff_drift=" << rel_post_cutoff_drift << " (limit " << kEnergyWorkTol
+              << ")\n"
               << "  verdict=" << (passed ? "PASS" : "FAIL") << "\n";
 
     return passed ? 0 : 1;

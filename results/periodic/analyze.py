@@ -60,8 +60,10 @@ def save(name, header, rows):
         writer.writerows(rows)
     with path.open() as stream:
         records = list(csv.reader(stream))
-    assert records[0] == header.split()
-    assert records[-len(rows) :] == [list(map(str, row)) for row in rows]
+    if records[0] != header.split():
+        raise RuntimeError(f"Header mismatch in {path}: {records[0]}")
+    if records[-len(rows) :] != [list(map(str, row)) for row in rows]:
+        raise RuntimeError(f"Written rows mismatch in {path}")
 
 
 def analyze(root, log):
@@ -127,7 +129,8 @@ def analyze(root, log):
                 (kinetic + potential) / energy - 1,
             ]
         )
-    assert len(modes) == 31 and time == 15
+    if not (len(modes) == 31 and time == 15):
+        raise RuntimeError(f"Unexpected frame count/time: len(modes)={len(modes)}, time={time}")
     seconds = re.search(r"steps in ([\d.]+)s", log.read_text())[1]
     size = sum(item.stat().st_size for item in root.rglob("*.h5"))
     save("errors", "case time_s field component L1 L2 Linf", errors)

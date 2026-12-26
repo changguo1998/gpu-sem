@@ -508,9 +508,9 @@ int run_mms_verification(const std::string& cross_check_dir, const std::string& 
                     s_exact[idx * 6 + comp] = sv[comp];
                 }
             }
-            const double d_norm = (step == step_0500) ? vec_norm(d_exact) : vec_norm(d_exact);
+            const double d_norm = vec_norm(d_exact);
             const double v_norm = (step == step_0500) ? vel_peak_norm : vec_norm(v_exact);
-            const double s_norm = (step == step_0500) ? vec_norm(s_exact) : vec_norm(s_exact);
+            const double s_norm = vec_norm(s_exact);
             size_t di = 0, vi = 0, si = 0;
             double da = 0.0, va = 0.0, sa = 0.0;
             const double d_err = relative_l2_with_loc(disp, d_exact, d_norm, di, da);

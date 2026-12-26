@@ -192,7 +192,8 @@ def main(argv: list[str] | None = None) -> int:
     sem_point = _load_sem_point(args.output_dir, source_xyz_m, tolerance_m=args.tolerance_m)
     sem_time = sem_point["time"]
     sem_displacement = sem_point["displacement"]
-    assert sem_time is not None and sem_displacement is not None
+    if sem_time is None or sem_displacement is None:
+        raise RuntimeError("Missing SEM time or displacement data")
 
     ref_time = np.asarray(reference["time"], dtype=np.float64)
     if sem_time.shape != ref_time.shape or not np.allclose(ref_time, sem_time):

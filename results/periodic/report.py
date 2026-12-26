@@ -68,26 +68,33 @@ def verify(cases, errors, dispersion, energy):
             (48, 0.005),
         ]
     }
-    assert len(cases) == len(expected)
-    assert {(row["wave"], int(row["elements"]), float(row["dt_s"])) for row in cases} == expected
+    if len(cases) != len(expected):
+        raise RuntimeError(f"Expected {len(expected)} cases, got {len(cases)}")
+    if {(row["wave"], int(row["elements"]), float(row["dt_s"])) for row in cases} != expected:
+        raise RuntimeError("Periodic case manifest does not match expected matrix")
     frames = set(itertools.product([row["case"] for row in cases], np.arange(31) / 2))
     for data in [dispersion, energy]:
-        assert len(data) == len(frames)
-        assert {(row["case"], float(row["time_s"])) for row in data} == frames
-    assert len(errors) == 12 * len(frames)
-    assert {
+        if len(data) != len(frames):
+            raise RuntimeError(f"Expected {len(frames)} records, got {len(data)}")
+        if {(row["case"], float(row["time_s"])) for row in data} != frames:
+            raise RuntimeError("Periodic frame coverage mismatch")
+    if len(errors) != 12 * len(frames):
+        raise RuntimeError(f"Expected {12 * len(frames)} error records, got {len(errors)}")
+    if {
         ((row["case"], float(row["time_s"])), row["field"], row["component"]) for row in errors
-    } == set(itertools.product(frames, FIELDS, ["x", "y", "z", "all"]))
+    } != set(itertools.product(frames, FIELDS, ["x", "y", "z", "all"])):
+        raise RuntimeError("Periodic error record coverage mismatch")
     for data, columns in [
         (errors, NORMS),
         (dispersion, ["amplitude_change", "phase_rad", "speed_change", "leakage"]),
         (energy, ["kinetic_J", "potential_J", "relative_change"]),
     ]:
-        print(
-            len(data),
-            "records, nonfinite:",
-            sum(not np.isfinite(float(row[col])) for row in data for col in columns if row[col]),
+        nonfinite_count = sum(
+            not np.isfinite(float(row[col])) for row in data for col in columns if row[col]
         )
+        print(len(data), "records, nonfinite:", nonfinite_count)
+        if nonfinite_count > 0:
+            raise RuntimeError(f"Found {nonfinite_count} non-finite values in periodic records")
 
 
 def panels(title):

@@ -201,7 +201,8 @@ def verify_vectorized_integrator() -> float:
         )
         diff = float(np.max(np.abs(vec_val - ref_val)) / max(np.max(np.abs(ref_val)), 1.0e-300))
         max_diff = max(max_diff, diff)
-    assert max_diff < 1.0e-12, f"Vectorized integrator mismatch: {max_diff}"
+    if max_diff >= 1.0e-12:
+        raise RuntimeError(f"Vectorized integrator mismatch: {max_diff}")
     return max_diff
 
 
@@ -225,7 +226,8 @@ def run_case(n_ranks: int, work_root: Path | None = None) -> int:
 
     vec_diff = verify_vectorized_integrator()
     earliest_refl_s = earliest_boundary_reflection_s()
-    assert earliest_refl_s > 2.0, f"Reflection arrives too early: {earliest_refl_s:.4f} s"
+    if earliest_refl_s <= 2.0:
+        raise RuntimeError(f"Reflection arrives too early: {earliest_refl_s:.4f} s")
 
     polynomial_order = 4
     ngll = polynomial_order + 1
@@ -279,9 +281,8 @@ def run_case(n_ranks: int, work_root: Path | None = None) -> int:
             print(f"  reference baseline ({n_q}x{n_s}xt{t_ref}) computed", flush=True)
         prev_vert = cur_vert
         prev_rad = cur_rad
-    assert converged and ref_vert_fine is not None and ref_rad_fine is not None, (
-        "Reference did not converge"
-    )
+    if not converged or ref_vert_fine is None or ref_rad_fine is None:
+        raise RuntimeError("Analytical Lamb reference did not converge")
 
     cleanup = False
     if work_root is None:
@@ -347,7 +348,8 @@ def run_case(n_ranks: int, work_root: Path | None = None) -> int:
         src_loc = locate_source(
             topology, SOURCE_A, coords, boundary_tag, polynomial_order, is_pml=fields["is_pml"]
         )
-        assert src_loc["mode"] == "surface" and src_loc["n_src_cell"] == 4, src_loc
+        if src_loc["mode"] != "surface" or src_loc["n_src_cell"] != 4:
+            raise RuntimeError(f"Unexpected strict surface source location: {src_loc}")
         sta_loc = locate_stations(
             [{"name": "STA_B", "x_m": RECEIVER_B[0], "y_m": RECEIVER_B[1], "z_m": RECEIVER_B[2]}],
             coords,
@@ -371,7 +373,8 @@ def run_case(n_ranks: int, work_root: Path | None = None) -> int:
         part_dir.mkdir(parents=True, exist_ok=True)
         global_c2g, _ = compute_global_cell2global_node(topology, ngll)
         per_rank = compute_per_rank(topology, ngll, element_to_rank, global_c2g)
-        assert np.all(fields["damping"] == 0.0)
+        if not np.all(fields["damping"] == 0.0):
+            raise RuntimeError("Non-zero legacy damping detected in surface-lamb partition")
         for rank in range(n_ranks):
             rk = per_rank[rank]
             local_ids = np.asarray(rk["local_cell_ids"], dtype=np.int64)
@@ -508,7 +511,8 @@ def run_case(n_ranks: int, work_root: Path | None = None) -> int:
             sta_data = load_station_output(out_dir)
             sem_xyz = np.asarray(sta_data["displacement"], dtype=np.float64)[:, 0, :]
             sem_rtz = project_rtz(sem_xyz)
-            assert np.all(np.isfinite(sem_rtz))
+            if not np.all(np.isfinite(sem_rtz)):
+                raise RuntimeError("Non-finite station displacement in surface-lamb")
 
             primary_peak = float(max(np.max(np.abs(ref_rtz[:, 0])), np.max(np.abs(ref_rtz[:, 2]))))
             transverse_ratio = float(np.max(np.abs(sem_rtz[:, 1])) / primary_peak)

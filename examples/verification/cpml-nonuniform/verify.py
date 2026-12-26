@@ -25,7 +25,8 @@ from examples._shared.stokes_reference import sampled_stokes_displacement  # noq
 
 def _load_config(case_dir: Path):
     spec = importlib.util.spec_from_file_location("cpml_nonuniform_config", case_dir / "config.py")
-    assert spec is not None and spec.loader is not None
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Failed to load config module from {case_dir / 'config.py'}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

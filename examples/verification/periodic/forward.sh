@@ -8,6 +8,18 @@ fi
 source "$root/scripts/env.sh"
 mkdir -p "$root/tmp"
 work=$(mktemp -d "$root/tmp/periodic.XXXXXXXX")
+is_smoke=false
+if [[ ${1:-} == --smoke ]]; then
+    is_smoke=true
+fi
+cleanup_work() {
+    local status=$?
+    if [[ $status -ne 0 || $is_smoke == true ]]; then
+        rm -rf -- "$work"
+    fi
+    exit "$status"
+}
+trap cleanup_work EXIT
 echo "Output: $work"
 cd "$work"
 "${CXX:-c++}" -std=c++17 -I"$root/preprocess/include" "$case_dir/config_user.cpp" -o parameters

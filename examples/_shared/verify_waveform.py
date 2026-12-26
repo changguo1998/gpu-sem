@@ -51,6 +51,9 @@ def main() -> int:
     correlation = float(np.corrcoef(sem_samples, reference_samples)[0, 1])
 
     checks = [
+        np.isfinite(correlation),
+        np.isfinite(fitted_rel_l2),
+        np.isfinite(scale),
         correlation >= args.min_correlation,
         fitted_rel_l2 <= args.max_fitted_rel_l2,
         args.min_scale <= scale <= args.max_scale,

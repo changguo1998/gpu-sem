@@ -869,7 +869,8 @@ def run_case_mesh(
             except OSError:
                 pass
 
-    assert np.all(np.isfinite(sem_displacement))
+    if not np.all(np.isfinite(sem_displacement)):
+        raise RuntimeError(f"Non-finite displacement in zoeppritz case {case.name}")
 
     elapsed_time_s = (final_step - 1) * case.solver_dt_s
     xy_keys = np.round(np.column_stack([unique_x, unique_y]), 6)
@@ -1096,6 +1097,16 @@ def main() -> int:
                     f"leak={row['edge_leakage']:.2e}",
                     flush=True,
                 )
+
+    if not all_rows:
+        raise RuntimeError("No Zoeppritz result rows produced")
+    for row in all_rows:
+        if not (
+            np.isfinite(float(row["coeff_abs_error"]))
+            and np.isfinite(float(row["waveform_rel_l2_percent"]))
+            and np.isfinite(float(row["edge_leakage"]))
+        ):
+            raise RuntimeError(f"Non-finite metric in Zoeppritz row: {row}")
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", newline="", encoding="utf-8") as csv_file:

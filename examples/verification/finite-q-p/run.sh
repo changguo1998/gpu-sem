@@ -5,6 +5,9 @@ set -euo pipefail
 CASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${CASE_DIR}/../../.." && pwd)"
 BACKEND="${1:-auto}"
+if [ "${BACKEND}" = "--check" ]; then
+	exec bash "${CASE_DIR}/forward.sh" --check
+fi
 
 source "${PROJECT_ROOT}/scripts/env.sh" >/dev/null 2>&1 || true
 BIN_DIR="${SEM_BIN_DIR:-${PROJECT_ROOT}/bin-debug}"
@@ -17,12 +20,15 @@ if [ "${BACKEND}" = "auto" ]; then
 	fi
 fi
 if [ "${BACKEND}" != "cpu" ] && [ "${BACKEND}" != "cuda" ]; then
-	echo "Usage: $0 [auto|cpu|cuda]" >&2
+	echo "Usage: $0 [auto|cpu|cuda|--check]" >&2
 	exit 2
 fi
 
-cd "${CASE_DIR}"
-rm -rf model.h5 config.h5 config.py export_config partitions log output elastic_output viscoelastic_output
+mkdir -p "${PROJECT_ROOT}/tmp"
+WORK_DIR="$(mktemp -d "${PROJECT_ROOT}/tmp/finite_q_p.XXXXXXXX")"
+trap 'rm -rf -- "${WORK_DIR}"' EXIT
+
+cd "${WORK_DIR}"
 "${CXX:-c++}" -std=c++17 -I"${PROJECT_ROOT}/preprocess/include" -I"${CASE_DIR}" \
 	-DBULK_LOSS "${CASE_DIR}/../export_config.cpp" -o export_config
 ./export_config > config.py
@@ -50,4 +56,4 @@ run_solver viscoelastic viscoelastic_output
 
 echo "=== Analytical longitudinal attenuation and dispersion ==="
 PYTHONPATH="${PROJECT_ROOT}" "${PROJECT_ROOT}/.venv/bin/python" \
-	"${PROJECT_ROOT}/examples/_shared/finite_q_propagation.py" "${CASE_DIR}"
+	"${PROJECT_ROOT}/examples/_shared/finite_q_propagation.py" "${WORK_DIR}"

@@ -15,7 +15,8 @@ def extract(work, key):
         settings = dict(config["simulation"].attrs)
     component = settings["periodic_component"]
     step = settings["nsteps"] - 1
-    assert step * settings["solver_dt"] == 15
+    if step * settings["solver_dt"] != 15:
+        raise RuntimeError(f"Expected final time 15 s, got {step * settings['solver_dt']}")
     with h5py.File(work / "output/wavefield_map_0.h5") as wavefield_map:
         cell2output_node = np.asarray(
             wavefield_map["output_cell2output_node"], dtype=np.int64
@@ -33,7 +34,8 @@ def extract(work, key):
         [np.bincount(indices, weights=cell_mass * column) / weights for column in values.T]
     )
     spread = np.max(np.abs(values - means[indices]))
-    assert np.isfinite(spread)
+    if not np.isfinite(spread):
+        raise RuntimeError(f"Non-finite plane spread for {key}")
     expected = np.zeros_like(means)
     expected[:, component] = np.cos(
         2 * np.pi * settings["periodic_mode"] * x / settings["periodic_length_m"]

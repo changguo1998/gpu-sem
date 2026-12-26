@@ -86,10 +86,30 @@ def run(axis, count):
             response = values[mask] - 1
             if sign < 0:
                 response -= incident
+            if not (np.all(np.isfinite(basis)) and np.all(np.isfinite(response))):
+                raise RuntimeError(
+                    f"Non-finite interface wavefield for axis={axis}, count={count}, step={step}"
+                )
             rows.append([step, sign, basis @ response, basis @ basis, response @ response])
+    if not rows:
+        raise RuntimeError(
+            f"No interface comparison samples collected for axis={axis}, count={count}"
+        )
+    rows_array = np.asarray(rows, dtype=np.float64)
+    for sign, expected_amp in ((-1, -0.2), (1, 0.8)):
+        subset = rows_array[rows_array[:, 1] == sign]
+        basis_sq = float(np.sum(subset[:, 3]))
+        if basis_sq <= 0.0:
+            raise RuntimeError(f"Zero basis norm for axis={axis}, count={count}, side={sign}")
+        measured_amp = float(np.sum(subset[:, 2]) / basis_sq)
+        if abs(measured_amp - expected_amp) > 1.0e-3:
+            raise RuntimeError(
+                f"Interface amplitude mismatch axis={axis}, count={count}, side={sign}: "
+                f"measured={measured_amp:.6f}, expected={expected_amp:.6f}"
+            )
     np.savetxt(
         folder / f"interface-{axis}-{count}.csv",
-        rows,
+        rows_array,
         delimiter=",",
         header="step,side,cross,basis_sq,response_sq",
     )

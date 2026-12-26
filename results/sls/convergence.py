@@ -282,7 +282,8 @@ def _extract_traces(
     all_coords = np.concatenate(rank_node_coords, axis=0)
     targets = source_xyz[None, :] + target_offsets_m
     distances, indices = cKDTree(all_coords).query(targets)
-    assert float(np.max(distances)) < 1.0e-5, f"receiver mismatch: {distances}"
+    if float(np.max(distances)) >= 1.0e-5:
+        raise RuntimeError(f"Receiver mismatch: {distances}")
 
     stops = np.cumsum([len(arr) for arr in rank_node_coords])
     displacement = np.full((expected_frames, len(indices), 3), np.nan, dtype=np.float64)
@@ -300,7 +301,8 @@ def _extract_traces(
                 displacement[frame_index, mask] = np.asarray(
                     record["displacement"][0], dtype=np.float64
                 )[unique_local][inverse]
-    assert np.all(np.isfinite(displacement))
+    if not np.all(np.isfinite(displacement)):
+        raise RuntimeError("Non-finite displacement extracted in SLS convergence")
     return {
         "source": source_xyz,
         "xyz": all_coords[indices],

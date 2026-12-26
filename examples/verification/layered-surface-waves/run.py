@@ -96,7 +96,8 @@ def solve_love_mode(frequency_hz: float) -> dict[str, float]:
     wavenumber = omega / phase_speed
     q_val = float(np.sqrt((omega / VS_1) ** 2 - wavenumber**2))
     p_val = float(np.sqrt(wavenumber**2 - (omega / VS_2) ** 2))
-    assert 0.0 < q_val * INTERFACE_Z_M < 0.5 * np.pi
+    if not (0.0 < q_val * INTERFACE_Z_M < 0.5 * np.pi):
+        raise RuntimeError(f"Love mode q*H out of fundamental branch: {q_val * INTERFACE_Z_M}")
 
     # Normalized BC residual check
     bc_surf = 0.0  # -q sin(0) = 0 identically
@@ -105,7 +106,8 @@ def solve_love_mode(frequency_hz: float) -> dict[str, float]:
     t_lower = -MU_2 * p_val * np.cos(q_val * INTERFACE_Z_M)
     bc_trac = abs(t_upper - t_lower) / (MU_1 * wavenumber)
     bc_res = max(bc_surf, bc_disp, bc_trac)
-    assert bc_res < 1.0e-12, f"Love BC residual too large: {bc_res}"
+    if bc_res >= 1.0e-12:
+        raise RuntimeError(f"Love BC residual too large: {bc_res}")
     return {
         "frequency_hz": frequency_hz,
         "omega": omega,
@@ -246,14 +248,16 @@ def solve_rayleigh_mode(frequency_hz: float) -> dict:
     _, singular_values, vh = np.linalg.svd(mat)
     eigenvector = vh[-1]
     bc_residual = float(singular_values[-1] / singular_values[0])
-    assert bc_residual < 1.0e-10, f"Rayleigh BC residual too large: {bc_residual}"
+    if bc_residual >= 1.0e-10:
+        raise RuntimeError(f"Rayleigh BC residual too large: {bc_residual}")
 
     # Normalize so max(|U(0)|, |W(0)|) = 1.0
     a1, a2, b1, b2, a3, b3 = eigenvector
     u0 = a1 - b2
     w0 = a2 - b1
     scale = max(abs(u0), abs(w0))
-    assert scale > 1.0e-6, "Degenerate Rayleigh eigenfunction at z=0"
+    if scale <= 1.0e-6:
+        raise RuntimeError("Degenerate Rayleigh eigenfunction at z=0")
     eigenvector = eigenvector / scale
 
     nu1_sq = wavenumber**2 - (omega / VP_1) ** 2
@@ -721,19 +725,30 @@ def run_single_mode(mode_type: str, frequency_hz: float, solver_bin: Path) -> bo
         iface_trac_jump = float(np.max(np.abs(upper_trac - lower_trac)) / peak_stress)
         bottom_decay = float(np.exp(-min_decay * (lz_m - INTERFACE_Z_M)))
 
-        ok = (
-            speed_err <= 5.0e-3
-            and main_err <= 2.0e-2
-            and leak_ratio <= 1.0e-3
-            and bottom_decay <= 1.0e-8
+        if not (
+            np.isfinite(speed_err)
+            and np.isfinite(main_err)
+            and np.isfinite(leak_ratio)
+            and np.isfinite(init_accel_err)
+            and np.isfinite(surf_trac_ratio)
+            and np.isfinite(iface_trac_jump)
+            and np.isfinite(mode["bc_residual"])
+            and np.isfinite(bottom_decay)
+        ):
+            raise RuntimeError(f"Non-finite metric detected for {mode_type} f={frequency_hz} Hz")
+        ref_prereq_ok = mode["bc_residual"] < 1.0e-8 and bottom_decay <= 1.0e-8
+        sem_acc_ok = speed_err <= 5.0e-3 and main_err <= 2.0e-2 and leak_ratio <= 1.0e-3
+        weak_form_ok = (
+            init_accel_err <= 5.0e-3 and surf_trac_ratio <= 1.0e-3 and iface_trac_jump <= 1.0e-3
         )
+        ok = ref_prereq_ok and sem_acc_ok and weak_form_ok
         print(
             f"  {'PASS' if ok else 'FAIL'} {mode_type.upper():8s} f={frequency_hz:.1f} Hz | "
             f"c_ref={mode['phase_speed']:.4f} c_meas={c_meas:.4f} speed_err={speed_err:.4e} "
             f"mode_err={main_err:.4e} leak={leak_ratio:.4e} bc_res={mode['bc_residual']:.3e} | "
             f"lz={lz_m:.0f}m (nz={nz_elements}, decay={bottom_decay:.2e}) "
             f"dt={solver_dt:.6f}s nsteps={n_intervals} | "
-            f"init_a0_err={init_accel_err:.3e} (z={max_a0_z:.1f}m) "
+            f"[Weak-Form Sanity] init_a0_err={init_accel_err:.3e} (z={max_a0_z:.1f}m) "
             f"surf_trac={surf_trac_ratio:.3e} iface_trac_jump={iface_trac_jump:.3e}"
         )
         return ok
