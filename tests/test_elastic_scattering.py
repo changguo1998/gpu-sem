@@ -2,6 +2,17 @@ import numpy as np
 import pytest
 
 from results.elastic.scattering import BACKGROUND, receivers, reference, sphere_field
+from results.elastic.verify_geometry import channels
+
+
+def test_canyon_vertical_incidence_pairs_equal_offsets():
+    points = receivers("canyon")
+    displacement = np.zeros((1, len(points), 3))
+    displacement[0, :, 1] = np.abs(points[:, 0])
+    channels("canyon", 0, {"displacement": displacement})
+    displacement[0, 5, 1] *= 0.9
+    with pytest.raises(AssertionError):
+        channels("canyon", 0, {"displacement": displacement})
 
 
 @pytest.mark.parametrize("mode", ["P", "S"])

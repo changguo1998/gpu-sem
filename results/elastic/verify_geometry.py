@@ -91,7 +91,7 @@ def channels(kind, mode, record):
             abs(displacement[:, :, 1])
         )
         if mode == 0:
-            assert score(displacement[:, [0, 1, 5, 7]], displacement[:, [4, 3, 6, 8]], 0.001)
+            assert score(displacement[:, [0, 1, 5, 6]], displacement[:, [4, 3, 8, 7]], 0.001)
         return displacement[:, :, 1]
     indices = record["strain_station_index"]
     derivatives = np.concatenate([record["divergence"], record["rotation"]], axis=2)
