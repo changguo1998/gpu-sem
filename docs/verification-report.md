@@ -4,6 +4,22 @@ Standalone record of acceptance thresholds, verified analytical benchmark result
 
 No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; every benchmark can be reproduced with the commands listed below.
 
+## 2026 年 12 月 30 日 P2 弹性复杂几何预检
+
+**正式波形验收尚未执行。** 旋转单元的反定位、逆雅可比排列和共享面节点匹配在修复前均未通过。修复后，包含既有规则网格回归的 55 项检查通过。记录位于本地 `log/test_runs/p2-before.log` 和 `log/test_runs/p2-after.log`。C++ 与 Python 在旋转、拼接网格上核对节点位置，四阶八单元拼接得到 729 个唯一节点。旧非正交模型须重新预处理。
+
+[半圆柱峡谷](https://doi.org/10.1002/eqe.4290010307)和[弹性球](https://revistagi.geofisica.unam.mx/index.php/RGI/article/view/218)参考解分别将级数从 32 阶加至 40 阶、合成周期从 32 s 加至 64 s，整体相对变化最大为 4.29×10⁻⁷ 以内。球体无材料差异时，P、S 入射均恢复平面波。三档网格的最大面心半径偏差，峡谷为 2.141、0.535、0.134 m，球面为 14.612、6.735、3.839 m。
+
+单卡 FP32 的 `elastic-geometry-preflight` 严格验收通过，0 项跳过，临时目录和跟踪文件检查均为 clean。记录位于 `log/test_runs/run_20261230_175959_4pn2zx/`。每种网格独立执行 50 步和 300 步，以求解器计时之差除以 250。内存为采样峰值，显存含整卡其他占用。仅输出 FP64 检波器。
+
+| 编号 | 网格 | 每步耗时（ms） | 显存（MiB） | 主机 RSS（MiB） | 临时输入（GB） |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 30° 斜面 | 12.40 | 1802 | 1598 | 2.01 |
+| 2 | 96 段峡谷 | 2.16 | 1198 | 649 | 0.38 |
+| 3 | 每面 16×16 的球体 | 54.71 | 4606 | 6656 | 9.09 |
+
+短测仅验证输入、启动及采样。三个窗口均未覆盖完整目标波形。尚不能据此确认曲面散射精度、空间收敛性或黏弹性结果。
+
 ## 2026 年 12 月 29～30 日三机制 SLS 黏弹性复核
 
 **首轮科学计算已完成，严格验收通过 19／19 项。** `sls-refine` 在震源对照前按指令停止，退出码为 130。随后完成 GPU FP32 震源对照，复用归档记录通过单项严格验收。下表仅统计严格运行器记录，按目标名去重。

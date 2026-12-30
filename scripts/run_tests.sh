@@ -295,6 +295,14 @@ register_entry "results" "sls-controls" "none" "SLS spectral controls on two rec
 	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -m results.sls.spectrum"
 register_entry "results" "sls-history-stations" "gpu-fp64" "SLS historical meshes with station output" \
 	"'${PYTHON_BIN}' -m results.sls.propagation \"\${RUN_LOG_DIR}/sls-history\" cuda"
+register_entry "results" "elastic-geometry-preflight" "gpu-release" "Elastic geometry CUDA pilot" \
+	"'${PYTHON_BIN}' -u -m results.elastic.preflight \"\${RUN_LOG_DIR}/geometry\""
+register_entry "results" "elastic-tilted-lamb" "gpu-release" "Elastic tilted station comparison" \
+	"'${PYTHON_BIN}' -u -m results.elastic.verify_geometry tilted \"\${RUN_LOG_DIR}/tilted\""
+register_entry "results" "elastic-canyon-sh" "gpu-release" "Elastic canyon station comparison" \
+	"'${PYTHON_BIN}' -u -m results.elastic.verify_geometry canyon \"\${RUN_LOG_DIR}/canyon\""
+register_entry "results" "elastic-sphere" "gpu-release" "Elastic sphere station comparison" \
+	"'${PYTHON_BIN}' -u -m results.elastic.verify_geometry sphere \"\${RUN_LOG_DIR}/sphere\""
 register_entry "results" "elastic-interface" "gpu-release" "Normal-incidence density-jump interface (8/12/16 cubes)" \
 	"'${PYTHON_BIN}' results/elastic/interface.py"
 register_entry "results" "elastic-zoeppritz" "gpu-release" "Oblique elastic Zoeppritz & supercritical evanescent suite" \

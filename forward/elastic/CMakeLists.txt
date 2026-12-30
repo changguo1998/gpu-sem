@@ -18,3 +18,13 @@ add_sem_physics_solvers(
     ${ELASTIC_CPU_SRCS}
     CUDA_ELEM_SRCS
     ${ELASTIC_CUDA_SRCS})
+
+if(TARGET sem_elastic_cuda_nompi)
+    add_executable(
+        sem_elastic_packet_cuda
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../examples/verification/visco-interface/driver.cpp")
+    target_compile_definitions(sem_elastic_packet_cuda PRIVATE SEM_NO_MPI)
+    target_link_libraries(sem_elastic_packet_cuda PRIVATE sem_elastic_cuda_nompi)
+    set_target_properties(sem_elastic_packet_cuda PROPERTIES RUNTIME_OUTPUT_DIRECTORY
+                                                             "${SEM_RUNTIME_OUTPUT_DIRECTORY}")
+endif()
