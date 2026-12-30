@@ -193,6 +193,8 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
 
 三机制 SLS 验证使用固定检波器输出。选用 `sls` 套件执行边界、低频、高频及收敛扫描。该套件不包含全部 P0 检查。材料频带与无回波域波形检查分别为 `verification` 下的 `sls-material-band`、`sls-coupled-waveform`。制造解与非均匀 Q 对照分别为 `results` 下的 `sls-mms`、`sls-depth`。制造解默认调用 FP64 Debug 构建的 `build-debug-fp64/tests/test_mms_viscoelastic`。其他套件中的部分算例需要波场输出。
 
+`results` 下的 `sls-surface` 使用单卡 FP64 和带 SLS 补丁的 PyFK，比较均匀半空间和三种双层模型的地表位移。该目标直接生成参考解，无需旧版 `surface_wide` 的外部归档。`sls-convergence` 继续执行全空间 C-PML 扫描和误差分解。两项均只保存固定检波器波形。使用 `bash scripts/run_tests.sh --case sls-surface,sls-convergence --strict` 单独执行这两个目标。运行目录下的 `surface.csv` 记录逐台验收结果，`convergence.csv` 记录全空间误差诊断。后者的退出码不检查历史 2% 参考线。
+
 `sls-refine` 默认使用 FP64 执行收敛扫描和震源位置对照。`SEM_SLS_REFINE_DIR` 指定可复用的 FP64 记录目录，缺少记录时会启动计算。另设 `SEM_SLS_SOURCE_FP32_DIR` 可从独立目录只读加载角点、单元中心和偏离中心三组 FP32 震源记录。收敛扫描仍使用 FP64。复核方法见[验证报告的震源位置对照](docs/verification-report.md#%E9%9C%87%E6%BA%90%E4%BD%8D%E7%BD%AE%E5%AF%B9%E7%85%A7)。
 
 Use `scripts/run_tests.sh` as the unified automated entry point for unit tests, syntax/config checks, canonical pipelines, verification benchmarks, the seven-group FP64 suite, studies, and opt-in heavy `results/` / `meshsize/` suites:

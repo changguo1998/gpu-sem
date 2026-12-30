@@ -10,8 +10,9 @@ Sub-studies:
   3. ``surface_wide``: Expanded 34x34x15 mesh with 5-layer C-PML for the
      layered and homogeneous viscoelastic half-space models to diagnose the
      pt2 (2.54 km) residual shift after the SLS memory-stress update fix.
+  4. ``surface``: FP64 free-surface stations vs two PyFK wavenumber spacings.
 
-Runs single-GPU CUDA solves in temporary directories under ``tmp/sls-conv/``
+Runs single-GPU CUDA solves in temporary directories under ``tmp/``
 and cleans each workspace immediately after extracting receiver traces.
 """
 
@@ -28,8 +29,9 @@ from pathlib import Path
 import h5py
 import meshio
 import numpy as np
-from scipy.spatial import cKDTree
 
+from examples._shared.sem_output import load_station_output
+from preprocess.attenuation import compute_tau_from_q
 from tools.gmsh_to_hdf5 import extract_topology, write_topology
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -92,7 +94,7 @@ def _compute_reference_seiscl(
 ) -> np.ndarray:
     """Call reference_solvers/.venv viscoelastic.sls_3d in a clean subprocess."""
     reference_python = _require_reference_python()
-    with tempfile.TemporaryDirectory(prefix="seiscl_ref_") as ref_dir:
+    with tempfile.TemporaryDirectory(dir=PROJECT_ROOT / "tmp", prefix="seiscl_ref_") as ref_dir:
         input_path = Path(ref_dir) / "input.npz"
         output_path = Path(ref_dir) / "output.npz"
         np.savez(
@@ -148,6 +150,23 @@ def _write_rectilinear_topology(
     write_topology(str(model_path), topology)
 
 
+def _station_config(source, offsets, interval):
+    positions = np.asarray(source) + np.asarray(offsets)
+    stations = [
+        dict(
+            name=f"receiver_{index}",
+            x_m=float(position[0]),
+            y_m=float(position[1]),
+            z_m=float(position[2]),
+        )
+        for index, position in enumerate(positions)
+    ]
+    return f"""
+wavefield_output = dict(enabled=False, fields=[], dt_s=0.0, precision="float64", include_pml=False)
+station_output = dict(enabled=True, fields=["displacement"], dt_s={interval!r}, precision="float64", stations={stations!r})
+"""
+
+
 def _write_fullspace_config(
     work_dir: Path,
     *,
@@ -161,6 +180,7 @@ def _write_fullspace_config(
     pml_layers: int,
     source_xyz_m: tuple[float, float, float],
     cfl_safety: float,
+    offsets: np.ndarray,
     q_mu: float,
     q_kappa: float,
     n_ranks: int = 8,
@@ -190,14 +210,7 @@ source_z_m = {source_xyz_m[2]!r}
 source_force_vector = [1.0, 0.0, 0.0]
 source_force_amplitude_n = 1.0e18
 f0_for_pml_hz = 1.0
-snapshot_precision = "float32"
-wavefield_output = {{
-    "enabled": True,
-    "fields": ["displacement"],
-    "dt_s": {output_dt_s!r},
-    "precision": "float32",
-    "include_pml": True,
-}}
+{_station_config(source_xyz_m, offsets, output_dt_s)}
 pml_thickness = dict(
     xmin={pml_layers}, xmax={pml_layers},
     ymin={pml_layers}, ymax={pml_layers},
@@ -218,12 +231,7 @@ attenuation_reference_frequency_hz = 1.0
 
 
 def _extract_traces(
-    work_dir: Path,
-    *,
-    n_ranks: int,
-    target_offsets_m: np.ndarray,
-    expected_frames: int,
-    use_mpi: bool,
+    work_dir: Path, *, target_offsets_m: np.ndarray, expected_frames: int
 ) -> dict[str, np.ndarray]:
     with h5py.File(work_dir / "config.h5", "r") as cfg:
         source_xyz = np.array(
@@ -232,14 +240,15 @@ def _extract_traces(
         stf_values = np.asarray(cfg["source/stf_values"], dtype=np.float64)
         stf_t = np.asarray(cfg["source/stf_t"], dtype=np.float64)
         solver_dt_s = float(cfg["simulation"].attrs["solver_dt"])
-        snapshot_stride = int(cfg["simulation"].attrs["snapshot_stride"])
-    steps = np.arange(expected_frames) * snapshot_stride
+        station_stride = int(cfg["output/stations"].attrs["stride"])
+    steps = np.arange(expected_frames) * station_stride
     time_s = steps * solver_dt_s
 
     with h5py.File(work_dir / "model.h5", "r") as model:
         cells = model["field/cell"]
-        if len(cells["tau_sigma"]) > 1 and np.any(
-            np.abs(cells["tau_epsilon_mu"][0] - cells["tau_epsilon_mu"][-1]) > 1.0e-12
+        if len(cells["tau_sigma"]) > 1 and any(
+            not np.allclose(cells[key][0], cells[key][-1], rtol=1e-12, atol=1e-12)
+            for key in ("tau_epsilon_mu", "tau_epsilon_kappa")
         ):
             rows = [0, len(cells["tau_sigma"]) - 1]
             tau_times = np.stack(
@@ -258,60 +267,28 @@ def _extract_traces(
                 axis=0,
             )
 
-    part_coords = []
-    for rank_index in range(n_ranks):
-        with h5py.File(work_dir / "partitions" / f"partition_{rank_index}.h5", "r") as part:
-            part_coords.append(np.asarray(part["field/cell/coords"], dtype=np.float64))
-
-    record_ranks = range(n_ranks) if use_mpi else range(1)
-    rank_node_coords = []
-    for rank_index in record_ranks:
-        with h5py.File(work_dir / "output" / f"wavefield_map_{rank_index}.h5", "r") as wmap:
-            output_cell_local = np.asarray(wmap["output_cell_local"], dtype=np.int64)
-            cell2output_node = np.asarray(wmap["output_cell2output_node"], dtype=np.int64).ravel()
-            n_output_node = int(wmap.attrs["n_output_node"])
-            p_start = int(wmap.attrs["source_partition_start"])
-            p_count = int(wmap.attrs["source_partition_count"])
-        merged_coords = np.concatenate(part_coords[p_start : p_start + p_count], axis=0)
-        selected_coords = merged_coords[output_cell_local].reshape(-1, 3)
-        node_coords = np.empty((n_output_node, 3), dtype=np.float64)
-        node_coords[cell2output_node] = selected_coords
-        rank_node_coords.append(node_coords)
-
-    all_coords = np.concatenate(rank_node_coords, axis=0)
-    targets = source_xyz[None, :] + target_offsets_m
-    distances, indices = cKDTree(all_coords).query(targets)
-    if float(np.max(distances)) >= 1.0e-5:
-        raise RuntimeError(f"Receiver mismatch: {distances}")
-
-    stops = np.cumsum([len(arr) for arr in rank_node_coords])
-    displacement = np.full((expected_frames, len(indices), 3), np.nan, dtype=np.float64)
-    start = 0
-    for rank_index, stop in enumerate(stops):
-        mask = (indices >= start) & (indices < stop)
-        local = indices[mask] - start
-        start = stop
-        if local.size == 0:
-            continue
-        unique_local, inverse = np.unique(local, return_inverse=True)
-        for frame_index, step in enumerate(steps):
-            rec_path = work_dir / "output" / f"record_{rank_index}_{step}.h5"
-            with h5py.File(rec_path, "r") as record:
-                displacement[frame_index, mask] = np.asarray(
-                    record["displacement"][0], dtype=np.float64
-                )[unique_local][inverse]
+    output = work_dir / "output"
+    if set(output.glob("*.h5")) != {output / "stations.h5"}:
+        raise RuntimeError("Expected only stations.h5")
+    records = load_station_output(output)
+    np.testing.assert_allclose(records["coords"], source_xyz + target_offsets_m, rtol=0, atol=1e-5)
+    np.testing.assert_array_equal(records["steps"], steps)
+    np.testing.assert_allclose(records["time_s"], time_s, atol=1e-10)
+    displacement = records["displacement"]
+    if displacement.dtype != np.float64:
+        raise ValueError("Expected FP64 station output")
     if not np.all(np.isfinite(displacement)):
         raise RuntimeError("Non-finite displacement extracted in SLS convergence")
     return {
         "source": source_xyz,
-        "xyz": all_coords[indices],
-        "offsets": all_coords[indices] - source_xyz[None, :],
+        "xyz": records["coords"],
+        "offsets": records["coords"] - source_xyz[None, :],
         "time_s": time_s,
         "stf_t": stf_t,
         "stf_values": stf_values,
         "tau_times": tau_times,
         "solver_dt_s": np.array(solver_dt_s),
-        "snapshot_stride": np.array(snapshot_stride),
+        "station_stride": np.array(station_stride),
         "displacement": displacement,
     }
 
@@ -352,6 +329,7 @@ def _run_fullspace_case(
                 pml_layers=int(spec["pml"]),
                 source_xyz_m=tuple(spec["source"]),
                 cfl_safety=float(spec["cfl_safety"]),
+                offsets=spec["offsets"],
                 q_mu=float(spec["q_mu"]),
                 q_kappa=float(spec["q_kappa"]),
                 n_ranks=n_ranks,
@@ -377,7 +355,6 @@ def _run_fullspace_case(
                 cwd=work_dir,
                 env=env,
                 check=True,
-                capture_output=True,
                 text=True,
             )
             if use_mpi:
@@ -386,13 +363,11 @@ def _run_fullspace_case(
             else:
                 solver_path = _resolve_solver("sem_solver_viscoelastic_cuda")
                 cmd = [str(solver_path), "--output-dir", "output"]
-            subprocess.run(cmd, cwd=work_dir, check=True, capture_output=True, text=True)
+            subprocess.run(cmd, cwd=work_dir, check=True, text=True)
             data = _extract_traces(
                 work_dir,
-                n_ranks=n_ranks,
                 target_offsets_m=np.asarray(spec["offsets"], dtype=np.float64),
                 expected_frames=120,
-                use_mpi=use_mpi,
             )
     finally:
         if use_default_root:
@@ -445,29 +420,43 @@ def _trace_metrics(
     return result
 
 
+# Thickness (km), S/P velocity (km/s), density (g/cm³), shear and bulk Q.
+BASE_LAYER = (0.0, 3.0, 5.0, 2.7, 25.0, 35.0)
+SURFACE_MODELS = {
+    "uniform": [BASE_LAYER],
+    "shear_jump": [(0.5, 3.0, 5.0, 2.7, 50.0, 35.0), BASE_LAYER],
+    "bulk_jump": [(0.5, 3.0, 5.0, 2.7, 25.0, 70.0), BASE_LAYER],
+    "joint_jump": [(0.5, 1.5, 2.5, 2.2, 50.0, 70.0), BASE_LAYER],
+}
+
+
 def _run_surface_wide_case(
     name: str, cache_dir: Path, archive_dir: Path = SLS_DIR, work_parent: Path | None = None
 ) -> dict[str, np.ndarray]:
-    """Run expanded 34x34x15 viscoelastic half-space (5-layer C-PML, exact mesh spacing)."""
+    """Run generated or archived half-space geometry with five absorbing layers."""
     cache_path = cache_dir / f"{name}.npz"
     if cache_path.is_file():
         return dict(np.load(cache_path))
 
-    is_layered = name == "layer_wide"
-    base_npz = np.load(archive_dir / ("layer.npz" if is_layered else "halfspace.npz"))
-    orig_source = base_npz["source"]
-    orig_offsets = base_npz["xyz"] - orig_source[None, :]
+    generated = name in SURFACE_MODELS
+    # Use identical mesh and source placement for all four generated cases.
+    if generated:
+        orig_source = np.array([5000.0, 5000.0, 750.0])
+        orig_offsets = np.array([[distance, 0.0, -750.0] for distance in (1000.0, 2000.0, 3000.0)])
+    else:
+        base_npz = np.load(
+            archive_dir / ("layer.npz" if name == "layer_wide" else "halfspace.npz")
+        )
+        orig_source = base_npz["source"]
+        orig_offsets = base_npz["xyz"] - orig_source[None, :]
 
-    # Keep exact element sizes matching archived benchmarks:
-    # dx=dy=10000/22; layer uses dz_top=500, dz_lower=450; halfspace uses uniform 5000/11.
     dx_m = 10000.0 / 22.0
-    extra_xy_per_side = 6  # +2 PML layers + 4 extra physical elements per side
-    nx_new = 22 + 2 * extra_xy_per_side  # 34
-    ny_new = 22 + 2 * extra_xy_per_side  # 34
-    nz_new = 11 + 4  # 15 (+2 PML layers + 2 extra physical z layers)
+    extra_xy_per_side = 10 if generated else 6
+    nx_new = ny_new = 22 + 2 * extra_xy_per_side
+    nz_new = 22 if generated else 15
     lx_new = nx_new * dx_m
     ly_new = ny_new * dx_m
-    if is_layered:
+    if generated or name == "layer_wide":
         lz_new = 500.0 + (nz_new - 1) * 450.0
         z_coords = np.concatenate(([0.0], np.linspace(500.0, lz_new, nz_new, dtype=np.float64)))
         interface_line = "LAYER_INTERFACE_DEPTH_M = 500.0\n"
@@ -485,11 +474,22 @@ def _run_surface_wide_case(
         float(orig_source[2]),
     )
 
-    vp_top = 2500.0 if is_layered else 5000.0
-    vs_top = 1500.0 if is_layered else 3000.0
-    rho_top = 2200.0 if is_layered else 2700.0
-    q_mu_expr = "lambda z: np.where(z <= 500.0 + 1.0e-6, 40.0, 70.0)" if is_layered else "20.0"
-
+    # The legacy archive has a distinct material profile.
+    q_kappa_expr = "20.0"
+    if name == "layer_wide":
+        vp_top, vs_top, rho_top = 2500.0, 1500.0, 2200.0
+        q_mu_expr = "lambda depth: np.where(depth <= 500.0 + 1.0e-6, 40.0, 70.0)"
+    elif name == "halfspace_wide":
+        vp_top, vs_top, rho_top = 5000.0, 3000.0, 2700.0
+        q_mu_expr = "20.0"
+    else:
+        layers = SURFACE_MODELS[name]
+        _, vs_top, vp_top, rho_top, shear_quality, bulk_quality = layers[0]
+        vp_top *= 1000
+        vs_top *= 1000
+        rho_top *= 1000
+        q_mu_expr = f"lambda depth: np.where(depth < 500., {shear_quality}, {layers[-1][4]})"
+        q_kappa_expr = f"lambda depth: np.where(depth < 500., {bulk_quality}, {layers[-1][5]})"
     config_text = f"""
 import numpy as np
 title = {name!r}
@@ -499,15 +499,14 @@ nz_elements = {nz_new}
 lx = {lx_new!r}
 ly = {ly_new!r}
 lz = {lz_new!r}
-polynomial_order = 4
+polynomial_order = {5 if generated else 4}
 output_dt_s = 0.01
 total_duration_s = 2.5
 cfl_safety = 0.5
 log_stride = 100
 restart_dt_s = 0.0
-snapshot_precision = "float32"
 storage_limit_gb = 200.0
-n_ranks = 16
+n_ranks = {1 if generated else 16}
 pml_thickness = {{"xmin": 5, "xmax": 5, "ymin": 5, "ymax": 5, "zmin": 0, "zmax": 5}}
 source_x_m = {new_source[0]!r}
 source_y_m = {new_source[1]!r}
@@ -515,13 +514,7 @@ source_z_m = {new_source[2]!r}
 source_force_vector = [0.0, 0.0, 1.0]
 source_force_amplitude_n = 1.0e20
 f0_for_pml_hz = 1.0
-wavefield_output = {{
-    "enabled": True,
-    "fields": ["displacement"],
-    "dt_s": 0.01,
-    "precision": "float32",
-    "include_pml": True,
-}}
+{_station_config(new_source, orig_offsets, 0.01)}
 def stf_func(t_s):
     phase = np.pi * 1.0 * (t_s - 1.0)
     return source_force_amplitude_n * (1.0 - 2.0 * phase**2) * np.exp(-(phase**2))
@@ -532,7 +525,7 @@ def vs_m_s(x_m, y_m, z_m):
 def density_kg_m3(x_m, y_m, z_m):
     return np.where(z_m <= 500.0 + 1.0e-6, {rho_top!r}, 2700.0)
 q_mu = {q_mu_expr}
-q_kappa = 20.0
+q_kappa = {q_kappa_expr}
 n_sls = 3
 attenuation_reference_frequency_hz = 1.0
 """
@@ -562,23 +555,12 @@ attenuation_reference_frequency_hz = 1.0
                 cwd=work_dir,
                 env=env,
                 check=True,
-                capture_output=True,
                 text=True,
             )
             subprocess.run(
-                [str(solver_path), "--output-dir", "output"],
-                cwd=work_dir,
-                check=True,
-                capture_output=True,
-                text=True,
+                [str(solver_path), "--output-dir", "output"], cwd=work_dir, check=True, text=True
             )
-            data = _extract_traces(
-                work_dir,
-                n_ranks=16,
-                target_offsets_m=orig_offsets,
-                expected_frames=250,
-                use_mpi=False,
-            )
+            data = _extract_traces(work_dir, target_offsets_m=orig_offsets, expected_frames=250)
     finally:
         if use_default_root:
             try:
@@ -678,20 +660,88 @@ def _build_fullspace_specs() -> list[dict[str, object]]:
     return specs
 
 
+def _check_layer_times(data, layers):
+    expected = []
+    for layer in layers:
+        stress, shear = compute_tau_from_q(np.full((1, 1, 1, 1), layer[4]), 1, f0=1.0)
+        _, bulk = compute_tau_from_q(np.full((1, 1, 1, 1), layer[5]), 1, f0=1.0)
+        expected.append(np.stack([stress, shear, bulk]).reshape(3, 3))
+    np.testing.assert_allclose(
+        data["tau_times"].reshape(-1, 3, 3), expected, rtol=1e-12, atol=1e-12
+    )
+
+
+def _surface_rows(cache_dir, work_parent):
+    rows = []
+    for name, layers in SURFACE_MODELS.items():
+        print(f"Starting {name}", flush=True)
+        data = _run_surface_wide_case(name, cache_dir, work_parent=work_parent)
+        _check_layer_times(data, layers)
+        np.savez(cache_dir / f"{name}-layers.npz", layers=layers)
+        subprocess.run(
+            [
+                str(_require_reference_python()),
+                str(SLS_DIR / "surface_reference.py"),
+                str(cache_dir),
+                name,
+            ],
+            check=True,
+        )
+        with np.load(cache_dir / f"{name}-reference.npz") as reference:
+            prediction = reference["fine"]
+            coarse = reference["base"]
+        if name == "uniform":
+            uniform_solution = data["displacement"]
+            uniform_reference = prediction
+
+        # Difference traces isolate the layer signal even when total errors are small.
+        for point in range(len(data["xyz"])):
+            change = np.linalg.norm(prediction[:, point] - coarse[:, point]) / np.linalg.norm(
+                prediction[:, point]
+            )
+            metrics = _trace_metrics(
+                data["displacement"][:, point], prediction[:, point], data["time_s"]
+            )
+            row = dict(
+                group="surface",
+                case=name,
+                reference="PyFK",
+                point=point,
+                solver_dt_ms=float(data["solver_dt_s"]) * 1000,
+                rel_l2_percent=100 * metrics["rel_l2"],
+                corr=metrics["corr"],
+                scale=metrics["scale"],
+                lag_ms=metrics["lag_ms"],
+                reference_change_percent=100 * change,
+            )
+            if name != "uniform":
+                observed = data["displacement"][:, point] - uniform_solution[:, point]
+                expected = prediction[:, point] - uniform_reference[:, point]
+                row["contrast_l2_percent"] = (
+                    100 * np.linalg.norm(observed - expected) / np.linalg.norm(expected)
+                )
+            print(
+                f"{name} {point}: reference={change:.6%} L2={metrics['rel_l2']:.6%} corr={metrics['corr']:.9f} scale={metrics['scale']:.6f}",
+                flush=True,
+            )
+            rows.append(row)
+    return rows
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "sections",
         nargs="*",
-        choices=["pml_scan", "wide_decomp", "surface_wide"],
-        help="Sub-studies to run (default: all)",
+        choices=["pml_scan", "wide_decomp", "surface_wide", "surface"],
+        help="Sub-studies to run (default: historical studies)",
     )
     parser.add_argument("--archive-dir", type=Path, default=SLS_DIR)
     parser.add_argument("--output", type=Path, default=SLS_DIR / "convergence.csv")
     args = parser.parse_args(argv)
     selected = set(args.sections) if args.sections else {"pml_scan", "wide_decomp", "surface_wide"}
 
-    if "pml_scan" in selected or "wide_decomp" in selected:
+    if selected.intersection({"surface", "pml_scan", "wide_decomp"}):
         _require_reference_python()
     if "surface_wide" in selected:
         _require_surface_archives(args.archive_dir)
@@ -701,7 +751,7 @@ def main(argv: list[str] | None = None) -> int:
     rows: list[dict[str, object]] = []
     specs = _build_fullspace_specs()
 
-    # Keep cached SeisCL references keyed by (name_prefix, tau_hash)
+    # Share SeisCL references for identical material, offsets and source time sampling.
     ref_cache: dict[str, np.ndarray] = {}
     pml10_cache: dict[str, dict[str, np.ndarray]] = {}
 
@@ -845,6 +895,9 @@ def main(argv: list[str] | None = None) -> int:
                         flush=True,
                     )
 
+        if "surface" in selected:
+            rows.extend(_surface_rows(cache_dir, work_parent))
+
         if "surface_wide" in selected:
             for name, base_name in (("halfspace_wide", "halfspace"), ("layer_wide", "layer")):
                 data = _run_surface_wide_case(
@@ -907,13 +960,25 @@ def main(argv: list[str] | None = None) -> int:
         "corr",
         "lag_ms",
     ]
+    if "surface" in selected:
+        fieldnames.extend(["reference_change_percent", "contrast_l2_percent"])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", newline="", encoding="utf-8") as csv_file:
         writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
 
-    return 0
+    return int(
+        any(
+            not (
+                row["reference_change_percent"] <= 0.2
+                and row["rel_l2_percent"] <= 5
+                and row["corr"] >= 0.999
+            )
+            for row in rows
+            if row["group"] == "surface"
+        )
+    )
 
 
 if __name__ == "__main__":
