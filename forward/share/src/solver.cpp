@@ -486,7 +486,7 @@ int run_forward(const RunOptions& options) {
         std::vector<sem::Real> wavefield_acceleration;
         std::vector<sem::Real> wavefield_cell_displacement;
         const auto& wf_cfg = cfg.wavefield_output;
-        if (wf_cfg.enabled) {
+        if (wf_cfg.enabled || options.observe_final) {
             output_cell_local.reserve(n_local_cell);
             output_cell_global_ids.reserve(n_local_cell);
             for (int e = 0; e < n_local_cell; ++e) {
@@ -542,11 +542,14 @@ int run_forward(const RunOptions& options) {
             output_nodes_are_identity =
                 (static_cast<int>(output_node_rank.size()) == part.n_rank_node);
 
-            record_writer = std::make_unique<RecordWriter>(
-                output_dir, rank, output_cell_local, output_cell_global_ids, output_node_rank,
-                output_node_global_ids, output_cell2output_node, n_local_cell, part.n_rank_node,
-                ngll, wf_cfg, part.source_partition_start, part.source_partition_count);
-            record_writer->write_map();
+            if (wf_cfg.enabled) {
+                record_writer = std::make_unique<RecordWriter>(
+                    output_dir, rank, output_cell_local, output_cell_global_ids, output_node_rank,
+                    output_node_global_ids, output_cell2output_node, n_local_cell,
+                    part.n_rank_node, ngll, wf_cfg, part.source_partition_start,
+                    part.source_partition_count);
+                record_writer->write_map();
+            }
             if (!output_nodes_are_identity) {
                 const size_t node_vec_size = output_node_rank.size() * 3;
                 if (wf_cfg.fields.displacement)
@@ -561,9 +564,10 @@ int run_forward(const RunOptions& options) {
                     output_cell_local.size() * static_cast<size_t>(n_node) * 3, 0.0);
             }
             logger.info(
-                "  wavefield output: " + std::to_string(output_cell_local.size()) + "/" +
-                std::to_string(n_local_cell) + " cells, " +
-                std::to_string(output_node_rank.size()) + "/" + std::to_string(part.n_rank_node) +
+                std::string(wf_cfg.enabled ? "  wavefield output: " : "  final diagnostics: ") +
+                std::to_string(output_cell_local.size()) + "/" + std::to_string(n_local_cell) +
+                " cells, " + std::to_string(output_node_rank.size()) + "/" +
+                std::to_string(part.n_rank_node) +
                 " nodes, include_pml=" + (wf_cfg.include_pml ? "true" : "false") +
                 " stride=" + std::to_string(wf_cfg.stride) + " precision=" + wf_cfg.precision);
         }
@@ -833,11 +837,15 @@ int run_forward(const RunOptions& options) {
         // === Timing ===
         auto t_start = std::chrono::steady_clock::now();
 
-        int n_snapshots = periodic ? 1 + (cfg.nsteps - 1) / cfg.snapshot_stride
-                                   : cfg.nsteps / cfg.snapshot_stride;
-        logger.info("  snapshots: " + std::to_string(n_snapshots) + " (stride=" +
-                    std::to_string(cfg.snapshot_stride) + ")" + "  total sim time: " +
-                    std::to_string((cfg.nsteps - int(periodic)) * cfg.solver_dt) + " s");
+        int n_snapshots = 0;
+        if (record_writer && wf_cfg.stride > 0) {
+            n_snapshots = (cfg.nsteps - 1) / wf_cfg.stride + (options.initialize ? 0 : 1);
+        }
+        logger.info(
+            "  snapshots: " + std::to_string(n_snapshots) +
+            " (stride=" + std::to_string(cfg.snapshot_stride) + ")" + "  total sim time: " +
+            std::to_string((cfg.nsteps - int(periodic || options.initialize)) * cfg.solver_dt) +
+            " s");
 
         // === Initialize restart writer ===
         int restart_stride = 0;
@@ -857,7 +865,11 @@ int run_forward(const RunOptions& options) {
 
         // === Main time loop ===
         int start_step = 0;
-        if (resume_mode) {
+        if (options.initialize) {
+            options.initialize(displacement, velocity, acceleration, part.rmemory_sls,
+                               part.strain_old);
+            start_step = 1;
+        } else if (resume_mode) {
             try {
                 RestartState rs = read_restart(output_dir, rank);
                 if (!rs.displacement.empty() && rs.step > 0 && rs.step < cfg.nsteps) {
@@ -942,6 +954,16 @@ int run_forward(const RunOptions& options) {
 #endif
         SEM_PROFILE_ACCUMULATE(profile.setup_s, setup_start);
         for (int step = start_step; step < cfg.nsteps; ++step) {
+            const bool write_snapshot =
+                record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0;
+            const bool observe_final = options.observe_final && step == cfg.nsteps - 1;
+            auto consume_fields = [&](const WavefieldStepData& fields, double time_s) {
+                if (write_snapshot)
+                    record_writer->write_step(step, time_s, fields);
+                if (observe_final)
+                    options.observe_final(fields, output_node_rank.size(),
+                                          output_cell_local.size() * n_node);
+            };
             // A zero-length Newmark step assembles acceleration from the initial field.
             const sem::Real solver_dt = periodic && step == 0 ? 0.0 : cfg.solver_dt;
 #ifdef SEM_WITH_CUDA
@@ -1061,8 +1083,7 @@ int run_forward(const RunOptions& options) {
             }
 
             // 3. Write wavefield snapshot: deduplicated nodal fields + element-local fields
-            if (record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0 &&
-                !output_cell_local.empty()) {
+            if ((write_snapshot || observe_final) && !output_cell_local.empty()) {
                 SEM_PROFILE_START(stage_start);
                 const bool need_element_fields = wf_cfg.fields.any_element_local();
                 const bool need_disp = wf_cfg.fields.displacement || need_element_fields;
@@ -1129,7 +1150,7 @@ int run_forward(const RunOptions& options) {
                 }
 
                 SEM_PROFILE_START(write_start);
-                record_writer->write_step(step, step_time_s, step_data);
+                consume_fields(step_data, step_time_s);
                 SEM_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
             }
 #else
@@ -1316,8 +1337,7 @@ int run_forward(const RunOptions& options) {
             }
 
             // 3. Write wavefield snapshot: deduplicated nodal fields + element-local fields
-            if (record_writer && wf_cfg.stride > 0 && step % wf_cfg.stride == 0 &&
-                !output_cell_local.empty()) {
+            if ((write_snapshot || observe_final) && !output_cell_local.empty()) {
                 SEM_PROFILE_START(stage_start);
                 const bool need_element_fields = wf_cfg.fields.any_element_local();
                 WavefieldStepData step_data;
@@ -1370,7 +1390,7 @@ int run_forward(const RunOptions& options) {
                 }
 
                 SEM_PROFILE_START(write_start);
-                record_writer->write_step(step, step_time_s, step_data);
+                consume_fields(step_data, step_time_s);
                 SEM_PROFILE_ACCUMULATE(profile.snapshot_write_s, write_start);
             }
 #endif

@@ -217,8 +217,10 @@ register_entry "verification" "oblique-deformed" "bin-debug" "3D oblique P/S wav
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/verification/oblique-deformed/forward.sh ${DEFAULT_VERIF_BACKEND}"
 register_entry "verification" "free-surface-rayleigh" "bin-debug" "Analytical Rayleigh surface wave (all 8 fields)" \
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/verification/free-surface-rayleigh/forward.sh ${DEFAULT_VERIF_BACKEND}"
-register_entry "verification" "visco-interface" "bin-debug" "Viscoelastic planar interface complex Zoeppritz" \
-	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/verification/visco-interface/forward.sh ${DEFAULT_VERIF_BACKEND}"
+register_entry "verification" "visco-interface" "bin-fp64" "Viscoelastic planar interface complex Zoeppritz" \
+	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-fp64' bash examples/verification/visco-interface/forward.sh ${DEFAULT_VERIF_BACKEND}"
+register_entry "verification" "sls-surface-modes" "bin-fp64" "Rayleigh and Love packet phase velocities and spatial attenuation" \
+	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-fp64' OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u examples/verification/visco-interface/surface.py --backend ${DEFAULT_VERIF_BACKEND}"
 register_entry "verification" "sls-material-band" "none" "Causal Q bands and independent point-force reference" \
 	"'${PYTHON_BIN}' -m results.sls.material_band"
 register_entry "verification" "finite-q-s" "bin-debug" "Finite Q_mu shear attenuation and dispersion" \

@@ -206,6 +206,35 @@ FP64 路径间差异均满足 10⁻⁸ 限值。FP32 仅报告精度差异。该
 
 `sls-convergence` 使用默认 FP32 求解器完成 13 个 CUDA 算例，共 43 条诊断记录。按历史 2% 相对 L₂ 参考线，小域吸收层扫描有 12／15 条超限，最大 2.5855%。扩域组有 0／18 条超限，最大 1.3924%。相对十层吸收层的 10 条对照最大相对 L₂ 为 0.23804%。该入口通过表示扫描和统计完成，历史参考线不参与其退出码判定。依赖外部归档的旧 `surface_wide` 未执行。
 
+## 2026 年 12 月 30 日 SLS 界面与面波（P1）
+
+`bash scripts/run_tests.sh --case visco-interface,sls-surface-modes --strict` 在单卡 CUDA、FP64 下通过 2 项，失败和跳过均为零。`tmp/` 和跟踪文件检查均为 `clean`。日志位于 `log/test_runs/run_20261230_155553_k8WwYk/`。两项均采用五阶谱元和 2 ms 步长，直接在内存中初始化位移、速度、加速度、记忆应力与历史应变。求解器只写临时 `stations.h5`，无波场快照和重启文件。
+
+### 多角度焊接平面界面
+
+两侧纵、横波速度分别为 4000、2400 m/s 和 5200、3100 m/s，密度分别为 2500、2800 kg/m³，Qμ、Qκ 分别为 25、40 和 60、100。2 Hz 高斯波包中心距界面 20 km。固定切向波数，角度指中心频率处相对界面法线的入射角。法向域长 90 km，界面居中，法向单元长 500 m。P 波推进 8.6 s，SV 和 SH 波推进 14.5 s。
+
+末态与复波数 Zoeppritz 波包积分比较。位移、速度、应变、应力及 P、SV 的压力分别要求相对 L₂ ≤2%。质量加权投影得到各反射、透射与转换波包的振幅，分别要求与理论值之比偏离 1 不超过 2%。界面两侧牵引向量的时程相对 L₂ ≤2%，法向或剪切应变跳变 >5%，末态应力与解析弹性试算应力的差异 >2%。下表按每种入射波的 15°、20°、25° 三组分别取最不利值。
+
+| 编号 | 入射波 | 最大全域误差 | 最大牵引误差 | 最大振幅比误差 | 最小应变跳变 | 最小应力差异 |
+| 1 | P | 0.30763% | 0.040166% | 0.004914% | 91.628% | 2.4160% |
+| 2 | SV | 0.52414% | 0.32630% | 0.0076321% | 86.367% | 3.3359% |
+| 3 | SH | 0.50737% | 0.30666% | 0.006945% | 86.422% | 3.4112% |
+
+先导试验中，25° SV 的 121 点积分初态在界面处超过峰值的 10⁻⁶，SV 改为 481 点积分。原 80 km 域内四阶 25° SV 牵引误差为 2.6534%，未通过。15° P 初态在左边界也超过泄漏限值。最终两端各外移 5 km，保持入射距离不变，统一用五阶。25° SV 牵引误差降至 0.30559%。谱阶与边界均有变动，不能单独归因于谱阶。
+
+### 基阶面波相速度与空间衰减
+
+Rayleigh 波使用均匀半空间，Love 波使用厚 1 km 的低速层及高速基底。均匀介质与低速层的纵、横波速度为 3000、1500 m/s，密度 2000 kg/m³，Qμ、Qκ 为 25、35。基底对应值为 5000、3000 m/s、2500 kg/m³、60、100。参考频率为 1 Hz。用复频散方程生成 0.5～1.5 Hz 高斯波包，沿传播方向在距初始中心 11～13.4 km 处设置 9 个地表台站，间距 300 m，每 10 ms 采样，共 20 s。
+
+逐台核对 Rayleigh 竖向、Love 横向位移。对 0.9、1.0、1.1 Hz 的展开相位和对数振幅分别按距离做线性拟合，由斜率求相速度与空间衰减系数。比较目标分别为 ω／Re(k) 和 Im(k)。本次暂定波形、相速度、衰减相对误差上限为 2%、0.5%、5%。同窗解析波形的相速度与衰减提取误差上限为 0.05%、0.5%，实测最大值分别为 0.000015% 和 0.000414%。
+
+| 编号 | 波型 | 1 Hz 实测相速度（m/s） | 1 Hz 实测衰减（m⁻¹） | 最大波形相对 L₂ | 最大相速度误差 | 最大衰减误差 |
+| 1 | Rayleigh | 1399.589 | 8.66921×10⁻⁵ | 0.052142% | 0.001214% | 0.031211% |
+| 2 | Love | 1604.690 | 8.60413×10⁻⁵ | 0.044714% | 0.001001% | 0.024634% |
+
+结论限于上述各向同性模型、角度、波型和频点。未验证曲面界面、分层 Rayleigh 波、高阶面波或多进程传播。
+
 ## Environment & Scope
 
 - **Date**: 2026-12-26
@@ -221,7 +250,7 @@ FP64 路径间差异均满足 10⁻⁸ 限值。FP32 仅报告精度差异。该
 | 2 | High-order SEM spatial discretization & curvilinear geometry | `oblique-deformed`, `results/refinement/periodic.sh`, `meshsize`, `test_mms_variable_elastic` | Non-diagonal `dxi_dx` all 8 fields `5.57e-6–3.34e-4`, monotonic `N=2→3→4` `p`-convergence (`7.44e-3→7.58e-6`); FP64 `h`-convergence to `5.04e-7` (P) / `7.10e-6` (S), observed order `4.06–8.62`, 1D discrete modal difference `<= 3.653e-12`; `meshsize` `18³–28³` `fitted L2` `0.0041→0.0023`; order-5 variable-coefficient MMS `t=0` mass-weighted accel `1.307e-13`, `t=0.125/0.5 s` `2.788e-8–3.312e-7` |
 | 3 | Explicit Newmark time integration & conservation | `results/periodic/suite.sh`, `test_elastic_work` | `48³` observed temporal order `1.98–2.00` (theoretical 2nd-order Newmark), `~4.00×` phase-lag drop per `dt` halving; 15 s `\|energy drift\| <= 9.326e-13` (`24³–48³`), parasitic `leakage <= 2.604e-15`; `8³` forced elastic work-energy residual `<= 1.782e-14`, post-cutoff relative drift `<= 1.921e-14` |
 | 4 | Free-surface BC & surface waves | `free-surface-rayleigh`, `halfspace`, `halfspace-50x50x25`, `surface-lamb`, `layered-surface-waves` | Zero traction (`z=0`) `2.17e-4` (FP32) / `1.28e-4` (FP64), phase speed err `3.47e-6`, retrograde `1.12e-2 rad`, depth reversal `-0.2024`; 3D Lamb `500 m–14 km` `corr=0.99938–1.0000`; strict `z=0` surface-to-buried Lamb `corr=0.999997–1.000000`, unfitted `rel_l2 = 5.20e-4–2.61e-3 (0.052%–0.261%)`; two-layer Love/Rayleigh `speed_err = 6.651e-7–2.678e-6`, `mode_err = 2.123e-5–8.496e-5` |
-| 5 | Welded interfaces & layered propagation | `results/elastic/`, `visco-interface`, `layer`, `layer-shallow-source`, `layer-surface-source-cpp`, `layered-surface-waves` | 16-cube normal `R=-0.2 / T=+0.8` err `<= 1.28e-5` (`x`-axis `<= 6.69e-6`); oblique P/SV/SH & supercritical evanescent `L2=0.080%–0.176%`; viscoelastic complex Zoeppritz ratio err `<= 5.12e-4`, normal traction `2.90e-3–1.61e-2 (0.29%–1.61%)`, element-local strain jump preserved; layered vs PyFK 0–2 s `corr = 0.999887–0.999987`, fitted `rel_l2 = 5.16e-3–1.54e-2 (0.52%–1.54%)`; two-layer post-`5T` diagnostic interface traction jump `3.402e-7–2.864e-5` |
+| 5 | Welded interfaces & layered propagation | `results/elastic/`, `visco-interface`, `layer`, `layer-shallow-source`, `layer-surface-source-cpp`, `layered-surface-waves` | 16-cube normal `R=-0.2 / T=+0.8` err `<= 1.28e-5` (`x`-axis `<= 6.69e-6`); oblique P/SV/SH & supercritical evanescent `L2=0.080%–0.176%`; 2026-12-26 viscoelastic complex Zoeppritz ratio err `<= 5.12e-4`, normal traction `2.90e-3–1.61e-2 (0.29%–1.61%)`, element-local strain jump preserved; layered vs PyFK 0–2 s `corr = 0.999887–0.999987`, fitted `rel_l2 = 5.16e-3–1.54e-2 (0.52%–1.54%)`; two-layer post-`5T` diagnostic interface traction jump `3.402e-7–2.864e-5` |
 | 6 | Three-mechanism SLS attenuation & causal dispersion | `finite-q-s`, `finite-q-p`, `finite-q-coupled`, `results/sls/convergence.py`, `test_visco_energy` | Independent/coupled `Q_mu`/`Q_kappa` spectral checks pass (`kappa*(f0)/kappa_U` `0.06% / 0.0005 rad`); vs patched SeisCL 3D `0.44%–0.85%` at `dt=8.33 ms`, `corr >= 0.99996`; material-point branch ODE peak err `<= 4.284e-14` (stress `<= 3.432e-15`); periodic P/S global energy balance `3.985e-5 / 1.305e-5` (`~4.00×` reduction under `dt/2`) and identical IEEE-754 FP64 state (`rel_l2 = 0`, tol `<= 1e-13`) vs production `--resume` |
 | 7 | C-PML absorbing boundaries & long-time stability | `cpml-nonuniform`, `grazing` vs `expanded`, `results/sls/convergence.py` (`pml_scan`) | Asymmetric stretched 6-face widths, 20 s `late/peak <= 1.49e-4`, decaying tail RMS; grazing `refl_ratio = 1.00e-3–1.683e-2 (0.100%–1.683%, GLOBAL = 0.172%)`; monotonic `pml5/7` vs `pml10` reflection drop `0.015%–0.238%` |
 | 8 | Backend, parallel, precision & restart invariance | `periodic --smoke`, CPU-MPI cross-checks, FP32 vs FP64, `tests/test_restart_trajectory.py` | CUDA vs 1/2/3/4/8/16-rank CPU MPI: FP64 max abs diff `<= 2.50e-18`, FP32 4–6 digits; FP32 vs FP64 roundoff floor quantified; small-grid `--resume` trajectory invariance with C-PML, SLS, and stations |
@@ -238,7 +267,7 @@ FP64 路径间差异均满足 10⁻⁸ 限值。FP32 仅报告精度差异。该
 | `examples/verification/periodic/forward.sh --smoke` | Debug + FP64 + MPI + CUDA; `1e-12` / `1e-16` tolerances |
 | `examples/verification/oblique-deformed` | `N=4`: all 8 fields `<= 5e-3`, mode-purity invariants `<= 1e-3`, monotonic `N=2,3,4` convergence |
 | `examples/verification/free-surface-rayleigh` | All 8 fields `<= 5e-3`, free-surface zero traction `<= 5e-3`, phase speed `<= 1e-3`, retrograde polarization and depth reversal match analytical |
-| `examples/verification/visco-interface` (P-SV / SH) | Full-domain fields, interface normal traction, and Zoeppritz ratios `<= 2%`; active SLS memory difference `> 2%`; interface strain jump `> 5%` |
+| `examples/verification/visco-interface` (P / SV / SH) | Full-domain fields, interface normal traction, and Zoeppritz ratios `<= 2%`; active SLS memory difference `> 2%`; interface strain jump `> 5%` |
 | `examples/verification/finite-q-coupled` | Coupled S `<= 12% / 0.11 rad`, coupled P `<= 10% / 0.10 rad`, `pressure == -tr(stress)/3 <= 1e-6`, `kappa*(f0)/kappa_U <= 5% / 0.05 rad` |
 | `examples/verification/cpml-nonuniform` | Exact physical PML face widths, 0–8 s Stokes `corr >= 0.98`, `scale in [0.90, 1.10]`, `L2 <= 0.10`, 12–20 s `late/peak < 2%`, non-growing tail RMS |
 | `examples/verification/grazing` vs `expanded` | Pure C-PML grazing reflection ratio `max_station <= 5%` |
@@ -290,13 +319,9 @@ Spectral order convergence (`CUDA`, monotonic `N=2, 3, 4`):
 | CUDA | `2.22e-5`–`1.41e-3` | `2.17e-4` | `3.47e-6` (`2742.5884 m/s`) | `1.12e-2 rad` | `-0.2024` (analytical `-0.2024`, 4-digit rounded) | PASS |
 | CPU | `2.22e-5`–`1.42e-3` | `2.27e-4` | `3.48e-6` (`2742.5884 m/s`) | `1.12e-2 rad` | `-0.2024` (analytical `-0.2024`, 4-digit rounded) | PASS |
 
-### 3. `visco-interface` (viscoelastic planar interface complex Zoeppritz)
+### 3. `visco-interface`（历史四阶 25° 基线）
 
-- **Setup**: Contrasting elastic moduli and `(Q_mu, Q_kappa) = (25, 40)` vs `(60, 100)` at `f_0 = 2.0 Hz`, 3-mechanism SLS with analytical steady-state initial memory state via `--resume`, element-local interface station.
-- **Command**:
-  ```bash
-  SEM_BIN_DIR="$PWD/bin" bash examples/verification/visco-interface/forward.sh cuda
-  ```
+下表为旧版通过重启文件初始化的结果。当前入口的判据和结果见上文“SLS 界面与面波（P1）”。
 
 | Mode | `t` (s) | Full-domain `rel_l2` | `sls_vs_elastic` | `iface_traction` | `iface_strain_jump` | Zoeppritz coefficient ratios | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -737,7 +762,7 @@ Environment-ready cases intentionally left unexecuted due to runtime, scratch-di
 1. **Periodic plane-wave spatial convergence**: FP32 P-wave time-extrapolated error turns upward from 16³ to 24³ (observed order −0.28); FP64 (`--double`) eliminates this roundoff floor (`results/refinement/periodic.sh`: P `8³→24³` reaches `5.04e-7` with observed order `5.81`, S reaches `7.10e-6` with observed order `6.95`, 1D discrete modal difference `<= 3.653e-12`; `results/periodic/suite.sh`: observed 2nd-order Newmark temporal convergence `1.98–2.00` at `48³`). Oblique 3D P/S waves on smoothly deformed meshes with full non-diagonal `dxi_dx` and monotonic `N=2,3,4` spectral order convergence are verified in `examples/verification/oblique-deformed` (CUDA + 2/4/8-rank CPU MPI).
 1. **Large layered horizontal refinement**: Archived refined records end at 7.3 s; 7.3–10 s remains uncompared.
 1. **Non-uniform grid PML width**: Structured rectangular grids compute one PML width per face from actual outer element spans; asymmetric stretched meshes and 20 s stability are verified in `examples/verification/cpml-nonuniform` (`late/peak <= 1.5e-4`), and grazing-incidence reflections vs `expanded` are verified in `examples/verification/grazing` (`global=0.17%`, `max_station=1.68%`). Spatially varying PML width along a face remains unverified.
-1. **Elastic & viscoelastic interface scope**: Planar elastic Zoeppritz mode conversion and supercritical evanescent transmission are verified (`0.080%–0.176%` fine-grid relative L2); planar viscoelastic P-SV and SH interfaces across contrasting moduli and `(Q_mu, Q_kappa)` are verified in `examples/verification/visco-interface` (Zoeppritz ratio errors `<= 5.12e-4`, interface normal traction `0.29%` P-SV / `1.61%` SH). Curved, non-planar, and anisotropic interfaces remain unverified.
+1. **弹性与黏弹性界面范围**。弹性平面界面已验证 Zoeppritz 模式转换与超临界倏逝透射，细网格相对 L₂ 为 0.080%～0.176%。黏弹性平面界面已核对 15°、20°、25° 的 P、SV、SH 入射，最大振幅比误差为 0.0076321%，最大牵引误差为 0.32630%。尚未验证非平面界面或各向异性介质界面。
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
 1. **External reference & plotting dependencies**:

@@ -22,3 +22,19 @@ add_sem_physics_solvers(
     ${VISCO_CPU_SRCS}
     CUDA_ELEM_SRCS
     ${VISCO_CUDA_SRCS})
+
+set(INTERFACE_DRIVER
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../examples/verification/visco-interface/driver.cpp")
+if(TARGET sem_visco)
+    add_executable(sem_interface_cpu ${INTERFACE_DRIVER})
+    target_link_libraries(sem_interface_cpu PRIVATE sem_visco)
+    set_target_properties(sem_interface_cpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY
+                                                       "${SEM_RUNTIME_OUTPUT_DIRECTORY}")
+endif()
+if(TARGET sem_visco_cuda_nompi)
+    add_executable(sem_interface_cuda ${INTERFACE_DRIVER})
+    target_compile_definitions(sem_interface_cuda PRIVATE SEM_NO_MPI)
+    target_link_libraries(sem_interface_cuda PRIVATE sem_visco_cuda_nompi)
+    set_target_properties(sem_interface_cuda PROPERTIES RUNTIME_OUTPUT_DIRECTORY
+                                                        "${SEM_RUNTIME_OUTPUT_DIRECTORY}")
+endif()

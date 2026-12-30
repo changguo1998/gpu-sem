@@ -3,8 +3,7 @@
 
 Tests oblique P-SV and SH wave packets crossing a welded planar interface with
 simultaneous contrasts in elastic moduli and finite (Q_mu, Q_kappa) using exact
-3-mechanism SLS initial memory states and ``sem_solver_viscoelastic_{cuda,mpi}
---resume``. Verifies:
+3-mechanism SLS initial memory states passed directly to the solver. Verifies:
   1. Full-domain viscoelastic displacement, velocity, strain, stress, pressure.
   2. Complex Zoeppritz reflection/transmission/conversion coefficients.
   3. Interface station normal-traction continuity and strain/tangential-stress jumps.
@@ -16,6 +15,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -301,7 +301,8 @@ def _evaluate_packet_on_side(
 
     # Spectral quadrature over real frequencies where incident wave has fixed ky.
     sigma_f = bandwidth_fraction * f0_hz
-    n_freq = 121
+    # Resolve the converted P branch close to critical incidence for SV packets.
+    n_freq = 481 if incident_mode == "SV" else 121
     # Keep frequencies well above cut-off ky * c1_real so incident wave is propagating.
     f_min = max(f0_hz - 6.0 * sigma_f, 1.08 * f0_hz * math.sin(math.radians(angle_deg)))
     f_max = f0_hz + 6.0 * sigma_f
@@ -311,7 +312,9 @@ def _evaluate_packet_on_side(
     spectral_weights /= np.sum(spectral_weights)
 
     tau_sigma, _, _, weights_mu, weights_kappa, mu_u, lam_u, kappa_u = medium.sls_parameters()
-    n_pts = x_coords.size
+    # All frequencies share the same tangential wavenumber.
+    normal_positions, position_index = np.unique(x_coords, return_inverse=True)
+    n_pts = normal_positions.size
 
     disp = np.zeros((n_pts, 3), dtype=np.complex128)
     vel = np.zeros((n_pts, 3), dtype=np.complex128)
@@ -320,7 +323,7 @@ def _evaluate_packet_on_side(
     stress = np.zeros((n_pts, 6), dtype=np.complex128)
     rmemory = np.zeros((n_pts, 3, 6), dtype=np.complex128)
 
-    dx_int = x_coords - x_interface_m
+    dx_int = normal_positions - x_interface_m
     dx_init = x_center_m - x_interface_m
 
     for freq_hz, weight in zip(freq_grid, spectral_weights):
@@ -364,7 +367,7 @@ def _evaluate_packet_on_side(
                 continue
             if abs(amp_coeff) == 0.0:
                 continue
-            phase = np.exp(1j * (signed_kx * dx_int + ky_tangential * y_coords - omega * time_s))
+            phase = np.exp(1j * (signed_kx * dx_int - omega * time_s))
             factor = amplitude_m * weight * amp_coeff * incident_shift * phase
             disp += factor[:, None] * pol[None, :]
             vel += (-1j * omega * factor)[:, None] * pol[None, :]
@@ -409,11 +412,17 @@ def _evaluate_packet_on_side(
                 rmemory[:, mech, 4] += mu_fac * sls_strain[:, 4]
                 rmemory[:, mech, 5] += mu_fac * sls_strain[:, 5]
 
-    disp_r = np.real(disp)
-    vel_r = np.real(vel)
-    acc_r = np.real(acc)
-    strain_r = np.real(strain)
-    stress_r = np.real(stress)
+    tangential_phase = np.exp(1j * ky_tangential * y_coords)
+
+    def real_field(values):
+        phase_shape = (len(y_coords),) + (1,) * (values.ndim - 1)
+        return (values[position_index] * tangential_phase.reshape(phase_shape)).real
+
+    disp_r = real_field(disp)
+    vel_r = real_field(vel)
+    acc_r = real_field(acc)
+    strain_r = real_field(strain)
+    stress_r = real_field(stress)
     pressure_r = -(stress_r[:, 0] + stress_r[:, 1] + stress_r[:, 2]) / 3.0
     trace_r = strain_r[:, 0] + strain_r[:, 1] + strain_r[:, 2]
     sls_strain_old_r = np.column_stack(
@@ -443,7 +452,7 @@ def _evaluate_packet_on_side(
         "strain": strain_r,
         "stress": stress_r,
         "pressure": pressure_r,
-        "rmemory_sls": np.real(rmemory),
+        "rmemory_sls": real_field(rmemory),
         "sls_strain_old": sls_strain_old_r,
         "elastic_trial_stress": elastic_trial_stress,
     }
@@ -504,13 +513,208 @@ def _resolve_solver(backend: str) -> tuple[str, Path]:
         except (FileNotFoundError, subprocess.CalledProcessError):
             backend = "cpu"
     bin_dir = Path(os.environ.get("SEM_BIN_DIR", PROJECT_ROOT / "bin"))
-    executable = (
-        "sem_solver_viscoelastic_cuda" if backend == "cuda" else "sem_solver_viscoelastic_mpi"
-    )
+    executable = f"sem_interface_{backend}"
     solver_path = bin_dir / executable
     if not solver_path.is_file():
         raise FileNotFoundError(f"Solver binary not found: {solver_path}")
     return backend, solver_path
+
+
+def propagate(
+    solver_path,
+    title,
+    order,
+    dimensions,
+    lengths,
+    solver_dt_s,
+    final_step,
+    station_stride,
+    station_loc,
+    coords,
+    node_ids,
+    mass_cell,
+    jacobian_val,
+    dxi_dx_cell,
+    rho_arr,
+    vp_arr,
+    vs_arr,
+    mu_cell,
+    lam_cell,
+    relaxation_times,
+    initial_state,
+    *,
+    stations_only=False,
+):
+    """Run one single-rank packet, optionally returning full fields in memory."""
+    nx_elements, ny_elements, nz_elements = dimensions
+    lx_m, ly_m, lz_m = lengths
+    shape = coords.shape[:-1]
+    n_cells, ngll = shape[:2]
+    n_local_total = n_cells * ngll**3
+    n_unique_nodes = int(node_ids.max()) + 1
+    nsteps = final_step + 1
+    tau_sigma_arr, tau_emu_arr, tau_eka_arr = relaxation_times
+    tmp_root = PROJECT_ROOT / "tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=tmp_root, prefix=f"{title}_") as work_str:
+        work_dir = Path(work_str)
+        (work_dir / "partitions").mkdir()
+        (work_dir / "output").mkdir()
+        (work_dir / "log").mkdir()
+
+        with h5py.File(work_dir / "config.h5", "w") as config_file:
+            config_file.create_group("simulation").attrs.update(
+                title=title,
+                polynomial_order=order,
+                solver_dt=solver_dt_s,
+                output_dt_s=solver_dt_s * final_step,
+                snapshot_stride=final_step,
+                nsteps=nsteps,
+                cfl_safety=0.5,
+                snapshot_precision="float64",
+                restart_dt_s=0.0,
+                log_stride=final_step,
+                nx_elements=nx_elements,
+                ny_elements=ny_elements,
+                nz_elements=nz_elements,
+            )
+            config_file.create_group("output/wavefield").attrs.update(
+                enabled=0,
+                dt_s=solver_dt_s * final_step,
+                stride=final_step,
+                precision="float64",
+                include_pml=1,
+                fields=",".join(ALL_FIELDS),
+            )
+            st_grp = config_file.create_group("output/stations")
+            st_grp.attrs.update(
+                enabled=1,
+                dt_s=solver_dt_s * station_stride,
+                stride=station_stride,
+                precision="float64",
+                fields=",".join(ALL_FIELDS),
+                n_stations=int(station_loc["n_stations"]),
+                n_strain_entries=int(station_loc["n_strain_entries"]),
+            )
+            names = [str(name) for name in station_loc["names"]]
+            max_len = max(len(name.encode("ascii")) for name in names)
+            st_grp.create_dataset(
+                "names",
+                data=np.asarray([name.encode("ascii") for name in names], dtype=f"S{max_len}"),
+                compression=None,
+            )
+            for ds_name in (
+                "coords",
+                "allow_pml",
+                "canonical_cell_ids",
+                "canonical_xi",
+                "canonical_weights",
+                "strain_station_index",
+                "strain_cell_ids",
+                "strain_xi",
+                "strain_weights",
+                "strain_grad_weights",
+                "strain_cell_centroids",
+                "strain_vp_m_s",
+                "strain_vs_m_s",
+                "strain_density_kg_m3",
+            ):
+                st_grp.create_dataset(ds_name, data=station_loc[ds_name], compression=None)
+            config_file.create_group("domain").attrs.update(
+                xmin=0.0, xmax=lx_m, ymin=0.0, ymax=ly_m, zmin=0.0, zmax=lz_m
+            )
+            source = config_file.create_group("source")
+            source.attrs.update(x=0.0, y=0.0, z=0.0)
+            source.create_dataset(
+                "stf_t", data=np.array([0.0], dtype=np.float64), compression=None
+            )
+            source.create_dataset(
+                "stf_values", data=np.array([0.0], dtype=np.float64), compression=None
+            )
+            cells_grp = source.create_group("cells")
+            cells_grp.create_dataset(
+                "cell_ids", data=np.array([0], dtype=np.int64), compression=None
+            )
+            cells_grp.create_dataset(
+                "weights", data=np.zeros((1, ngll**3), dtype=np.float64), compression=None
+            )
+
+        # Write the single-rank geometry and nodal material fields.
+        with h5py.File(work_dir / "partitions" / "partition_0.h5", "w") as part_file:
+            part_file.create_group("partition").create_dataset(
+                "local_cell_ids", data=np.arange(n_cells, dtype=np.int64), compression=None
+            )
+            part_file.create_group("partition/exchange")
+            field = part_file.create_group("field/cell")
+            field.attrs["n_rank_node"] = n_unique_nodes
+            field.create_dataset("mass", data=mass_cell, compression=None)
+            field.create_dataset("jacobian", data=np.full(shape, jacobian_val), compression=None)
+            field.create_dataset("density", data=rho_arr, compression=None)
+            field.create_dataset("vp", data=vp_arr, compression=None)
+            field.create_dataset("vs", data=vs_arr, compression=None)
+            field.create_dataset(
+                "mu", data=np.broadcast_to(mu_cell[:, None, None, None], shape), compression=None
+            )
+            field.create_dataset(
+                "lambda",
+                data=np.broadcast_to(lam_cell[:, None, None, None], shape),
+                compression=None,
+            )
+            field.create_dataset("damping", data=np.zeros(shape), compression=None)
+            field.create_dataset(
+                "dxi_dx",
+                data=np.broadcast_to(dxi_dx_cell[None, None, None, None, :, :], shape + (3, 3)),
+                compression=None,
+            )
+            field.create_dataset("coords", data=coords, compression=None)
+            field.create_dataset("local_cell2global_node", data=node_ids, compression=None)
+            field.create_dataset("local_cell2rank_node", data=node_ids, compression=None)
+            field.create_dataset("tau_sigma", data=tau_sigma_arr, compression=None)
+            field.create_dataset("tau_epsilon_mu", data=tau_emu_arr, compression=None)
+            field.create_dataset("tau_epsilon_kappa", data=tau_eka_arr, compression=None)
+
+        # A local socket transfers the initial and final state without checkpoint or snapshot files.
+        parent, child = socket.socketpair()
+        command = [str(solver_path), str(child.fileno())]
+        if stations_only:
+            command.append("--stations-only")
+        with (
+            parent,
+            child,
+            subprocess.Popen(command, cwd=work_dir, pass_fds=(child.fileno(),)) as process,
+        ):
+            child.close()
+            for field in initial_state:
+                parent.sendall(np.ascontiguousarray(field, dtype=np.float64))
+            parent.shutdown(socket.SHUT_WR)
+
+            def receive(*shape):
+                values = np.empty(shape, dtype=np.float64)
+                remaining = memoryview(values).cast("B")
+                while remaining:
+                    received = parent.recv_into(remaining)
+                    if not received:
+                        raise RuntimeError("Incomplete final diagnostic field")
+                    remaining = remaining[received:]
+                return values
+
+            diagnostics = (
+                ()
+                if stations_only
+                else (
+                    receive(n_unique_nodes, 3),
+                    receive(n_unique_nodes, 3),
+                    receive(n_local_total, 6),
+                    receive(n_local_total, 6),
+                    receive(n_local_total),
+                )
+            )
+            if process.wait():
+                raise RuntimeError("Interface solver failed")
+        if set((work_dir / "output").iterdir()) != {work_dir / "output/stations.h5"}:
+            raise RuntimeError("Expected only stations.h5")
+        station_data = load_station_output(work_dir / "output")
+    return (*diagnostics, station_data)
 
 
 def run_mode(
@@ -522,11 +726,11 @@ def run_mode(
     bandwidth_fraction: float = 0.085,
 ) -> bool:
     resolved_backend, solver_path = _resolve_solver(backend)
-    order = 4
+    order = 5
     ngll = order + 1
-    lx_m = 80000.0
+    lx_m = 90000.0
     x_interface_m = 0.5 * lx_m
-    x_center_m = 20000.0
+    x_center_m = 25000.0
     omega_0 = 2.0 * np.pi * f0_hz
     mu1_0, lam1_0, _ = MEDIUM1.complex_moduli(omega_0)
     c1_0 = float(
@@ -538,17 +742,16 @@ def run_mode(
     )
     ky_tangential = (omega_0 / c1_0) * math.sin(math.radians(angle_deg))
     ly_m = 2.0 * np.pi / ky_tangential
-    nx_elements, ny_elements, nz_elements = 160, 8, 2
+    nx_elements, ny_elements, nz_elements = 180, 8, 2
     dx_elem = lx_m / nx_elements
     dy_elem = ly_m / ny_elements
     dz_elem = dx_elem
     lz_m = nz_elements * dz_elem
 
-    solver_dt_s = 0.002 if incident_mode == "P" else 0.002
+    solver_dt_s = 0.002
     final_time_s = 8.6 if incident_mode == "P" else 14.5
     n_intervals = round(final_time_s / solver_dt_s)
-    final_step = 1 + n_intervals
-    nsteps = final_step + 1
+    final_step = n_intervals
     station_stride = 10
 
     gll_points = gll_quadrature_points(order)
@@ -708,160 +911,30 @@ def run_mode(
         init_rmemory[node_mask] = fields["rmemory_sls"]
         init_strain_old[node_mask] = fields["sls_strain_old"]
 
-    tmp_root = PROJECT_ROOT / "tmp"
-    tmp_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        dir=tmp_root, prefix=f"visco_interface_{incident_mode}_"
-    ) as work_str:
-        work_dir = Path(work_str)
-        (work_dir / "partitions").mkdir()
-        (work_dir / "output").mkdir()
-        (work_dir / "log").mkdir()
-
-        with h5py.File(work_dir / "config.h5", "w") as config_file:
-            config_file.create_group("simulation").attrs.update(
-                title=f"visco_interface_{incident_mode}",
-                polynomial_order=order,
-                solver_dt=solver_dt_s,
-                output_dt_s=solver_dt_s * final_step,
-                snapshot_stride=final_step,
-                nsteps=nsteps,
-                cfl_safety=0.5,
-                snapshot_precision="float64",
-                restart_dt_s=0.0,
-                log_stride=final_step,
-                nx_elements=nx_elements,
-                ny_elements=ny_elements,
-                nz_elements=nz_elements,
-            )
-            config_file.create_group("output/wavefield").attrs.update(
-                enabled=1,
-                dt_s=solver_dt_s * final_step,
-                stride=final_step,
-                precision="float64",
-                include_pml=1,
-                fields=",".join(ALL_FIELDS),
-            )
-            st_grp = config_file.create_group("output/stations")
-            st_grp.attrs.update(
-                enabled=1,
-                dt_s=solver_dt_s * station_stride,
-                stride=station_stride,
-                precision="float64",
-                fields=",".join(ALL_FIELDS),
-                n_stations=int(station_loc["n_stations"]),
-                n_strain_entries=int(station_loc["n_strain_entries"]),
-            )
-            names = [str(name) for name in station_loc["names"]]
-            max_len = max(len(name.encode("ascii")) for name in names)
-            st_grp.create_dataset(
-                "names",
-                data=np.asarray([name.encode("ascii") for name in names], dtype=f"S{max_len}"),
-                compression=None,
-            )
-            for ds_name in (
-                "coords",
-                "allow_pml",
-                "canonical_cell_ids",
-                "canonical_xi",
-                "canonical_weights",
-                "strain_station_index",
-                "strain_cell_ids",
-                "strain_xi",
-                "strain_weights",
-                "strain_grad_weights",
-                "strain_cell_centroids",
-                "strain_vp_m_s",
-                "strain_vs_m_s",
-                "strain_density_kg_m3",
-            ):
-                st_grp.create_dataset(ds_name, data=station_loc[ds_name], compression=None)
-            config_file.create_group("domain").attrs.update(
-                xmin=0.0, xmax=lx_m, ymin=0.0, ymax=ly_m, zmin=0.0, zmax=lz_m
-            )
-            source = config_file.create_group("source")
-            source.attrs.update(x=0.0, y=0.0, z=0.0)
-            source.create_dataset(
-                "stf_t", data=np.array([0.0], dtype=np.float64), compression=None
-            )
-            source.create_dataset(
-                "stf_values", data=np.array([0.0], dtype=np.float64), compression=None
-            )
-            cells_grp = source.create_group("cells")
-            cells_grp.create_dataset(
-                "cell_ids", data=np.array([0], dtype=np.int64), compression=None
-            )
-            cells_grp.create_dataset(
-                "weights", data=np.zeros((1, ngll**3), dtype=np.float64), compression=None
-            )
-
-        with h5py.File(work_dir / "partitions" / "partition_0.h5", "w") as part_file:
-            part_file.create_group("partition").create_dataset(
-                "local_cell_ids", data=np.arange(n_cells, dtype=np.int64), compression=None
-            )
-            part_file.create_group("partition/exchange")
-            field = part_file.create_group("field/cell")
-            field.attrs["n_rank_node"] = n_unique_nodes
-            field.create_dataset("mass", data=mass_cell, compression=None)
-            field.create_dataset("jacobian", data=np.full(shape, jacobian_val), compression=None)
-            field.create_dataset("density", data=rho_arr, compression=None)
-            field.create_dataset("vp", data=vp_arr, compression=None)
-            field.create_dataset("vs", data=vs_arr, compression=None)
-            field.create_dataset(
-                "mu", data=np.broadcast_to(mu_cell[:, None, None, None], shape), compression=None
-            )
-            field.create_dataset(
-                "lambda",
-                data=np.broadcast_to(lam_cell[:, None, None, None], shape),
-                compression=None,
-            )
-            field.create_dataset("damping", data=np.zeros(shape), compression=None)
-            field.create_dataset(
-                "dxi_dx",
-                data=np.broadcast_to(dxi_dx_cell[None, None, None, None, :, :], shape + (3, 3)),
-                compression=None,
-            )
-            field.create_dataset("coords", data=coords, compression=None)
-            field.create_dataset("local_cell2global_node", data=node_ids, compression=None)
-            field.create_dataset("local_cell2rank_node", data=node_ids, compression=None)
-            field.create_dataset("tau_sigma", data=tau_sigma_arr, compression=None)
-            field.create_dataset("tau_epsilon_mu", data=tau_emu_arr, compression=None)
-            field.create_dataset("tau_epsilon_kappa", data=tau_eka_arr, compression=None)
-
-        with h5py.File(work_dir / "output" / "restart_0.h5", "w") as restart_file:
-            restart_file.attrs["rank"] = 0
-            restart_file.attrs["ngll"] = ngll
-            restart_file.attrs["use_global_dof"] = 1
-            restart_file.attrs["n_rank_node"] = n_unique_nodes
-            restart_file.attrs["step"] = 1
-            restart_file.attrs["time_s"] = 0.0
-            restart_file.create_dataset("displacement", data=init_disp.ravel(), compression=None)
-            restart_file.create_dataset("velocity", data=init_vel.ravel(), compression=None)
-            restart_file.create_dataset("acceleration", data=init_acc.ravel(), compression=None)
-            restart_file.create_dataset(
-                "pml_damping", data=np.zeros(n_unique_nodes), compression=None
-            )
-            restart_file.create_dataset("rmemory_sls", data=init_rmemory.ravel(), compression=None)
-            restart_file.create_dataset(
-                "sls_strain_old", data=init_strain_old.ravel(), compression=None
-            )
-
-        subprocess.run(
-            [str(solver_path), "--output-dir", "output", "--resume"],
-            cwd=work_dir,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-
-        elapsed_time_s = (final_step - 1) * solver_dt_s
-        with h5py.File(work_dir / "output" / f"record_0_{final_step}.h5", "r") as record:
-            sem_disp = np.asarray(record["displacement"][0], dtype=np.float64)
-            sem_vel = np.asarray(record["velocity"][0], dtype=np.float64)
-            sem_strain = np.asarray(record["strain"][0], dtype=np.float64).reshape(-1, 6)
-            sem_stress = np.asarray(record["stress"][0], dtype=np.float64).reshape(-1, 6)
-            sem_pressure = np.asarray(record["pressure"][0], dtype=np.float64).reshape(-1)
-        station_data = load_station_output(work_dir / "output")
+    sem_disp, sem_vel, sem_strain, sem_stress, sem_pressure, station_data = propagate(
+        solver_path,
+        f"visco_interface_{incident_mode}",
+        order,
+        (nx_elements, ny_elements, nz_elements),
+        (lx_m, ly_m, lz_m),
+        solver_dt_s,
+        final_step,
+        station_stride,
+        station_loc,
+        coords,
+        node_ids,
+        mass_cell,
+        jacobian_val,
+        dxi_dx_cell,
+        rho_arr,
+        vp_arr,
+        vs_arr,
+        mu_cell,
+        lam_cell,
+        (tau_sigma_arr, tau_emu_arr, tau_eka_arr),
+        (init_disp, init_vel, init_acc, init_rmemory, init_strain_old),
+    )
+    elapsed_time_s = final_step * solver_dt_s
 
     # Compare full-domain wavefield against exact complex-wavenumber Zoeppritz integral.
     ref_disp = np.zeros_like(sem_disp)
@@ -910,7 +983,7 @@ def run_mode(
 
     all_passed = True
     print(
-        f"=== visco-interface mode={incident_mode} backend={resolved_backend} t={elapsed_time_s:.3f} s ==="
+        f"=== visco-interface mode={incident_mode} angle={angle_deg:g} backend={resolved_backend} t={elapsed_time_s:.3f} s ==="
     )
     checks = [
         ("displacement", sem_disp, ref_disp, 0.02),
@@ -918,7 +991,7 @@ def run_mode(
         ("strain", sem_strain, ref_strain, 0.02),
         ("stress", sem_stress, ref_stress, 0.02),
     ]
-    if incident_mode == "P":
+    if incident_mode != "SH":
         checks.append(("pressure", sem_pressure, ref_pressure, 0.02))
     for name, measured, exact, limit in checks:
         err = _relative_l2(measured, exact)
@@ -959,7 +1032,7 @@ def run_mode(
         f"  {'iface_traction':>18} rel_l2={traction_cont:.4e} (limit 0.020) {'PASS' if ok else 'FAIL'}"
     )
 
-    jump_comp = 0 if incident_mode == "P" else 4  # eps_xx (P-SV) or eps_xz (SH)
+    jump_comp = {"P": 0, "SV": 3, "SH": 4}[incident_mode]
     strain_jump = _relative_l2(
         st_strain[:, left_entry, jump_comp], st_strain[:, right_entry, jump_comp]
     )
@@ -1024,11 +1097,15 @@ def run_mode(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("P", "SH", "both"), default="both")
+    parser.add_argument("--mode", choices=("P", "SV", "SH", "both", "all"), default="all")
+    parser.add_argument("--angles", nargs="+", type=float, default=[15, 20, 25])
     parser.add_argument("--backend", choices=("auto", "cpu", "cuda"), default="auto")
     args = parser.parse_args()
-    modes = ("P", "SH") if args.mode == "both" else (args.mode,)
-    passed = all(run_mode(mode, backend=args.backend) for mode in modes)
+    modes = {"both": ("P", "SH"), "all": ("P", "SV", "SH")}.get(args.mode, (args.mode,))
+    passed = True
+    for angle in args.angles:
+        for mode in modes:
+            passed &= run_mode(mode, backend=args.backend, angle_deg=angle)
     print(f"VERDICT: {'PASS' if passed else 'FAIL'}")
     return 0 if passed else 1
 

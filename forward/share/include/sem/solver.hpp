@@ -1,8 +1,13 @@
 #pragma once
 
+#include <functional>
 #include <string>
+#include <vector>
+
+#include "sem/precision.hpp"
 
 namespace sem {
+struct WavefieldStepData;
 
 struct RunOptions {
     std::string config_path = "config.h5";
@@ -10,6 +15,11 @@ struct RunOptions {
     std::string output_dir = "output";
     bool resume_mode = false;
     int effective_nprocs = 0;
+    // Optional in-process initial conditions and final diagnostics for analytical tests.
+    std::function<void(std::vector<Real>&, std::vector<Real>&, std::vector<Real>&,
+                       std::vector<Real>&, std::vector<Real>&)>
+        initialize;
+    std::function<void(const WavefieldStepData&, size_t, size_t)> observe_final;
 };
 
 /// Main forward simulation driver.

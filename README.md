@@ -172,7 +172,8 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
 
 - **Analytical verification benchmarks** (`examples/verification/`):
 
-  - `periodic`, `oblique-deformed` (3D oblique P/S on deformed mesh, all 8 fields, spectral order convergence), `free-surface-rayleigh` (zero-traction free surface & phase speed), `visco-interface` (complex-wavenumber Zoeppritz P-SV/SH & interface station jumps)
+  - `periodic`, `oblique-deformed` (3D oblique P/S on deformed mesh, all 8 fields, spectral order convergence), `free-surface-rayleigh` (zero-traction free surface & phase speed)
+  - `visco-interface` 验证 15°、20°、25° 的 P、SV、SH 入射，`sls-surface-modes` 核对 Rayleigh、Love 波相速度与空间衰减。执行 `bash scripts/run_tests.sh --case visco-interface,sls-surface-modes --strict`。两项使用 FP64 构建的 `sem_interface_cuda` 或 `sem_interface_cpu`，仅写检波器记录。
   - `finite-q-s`, `finite-q-p`, `finite-q-coupled` (coupled finite $Q\_\\mu + Q\_\\kappa$ dispersion/attenuation & anelastic pressure)
   - `cpml-nonuniform` (non-uniform stretched mesh, asymmetric C-PML widths, 20 s stability), `grazing` (with `run.sh` reflection comparison against `expanded`), `expanded`, `loh1`, `loh3`
   - Seven-group FP64 suite (`seven_group_suite.py`): `reciprocity` (Group 3), `surface-lamb` (Group 5), `layered-surface-waves` (Group 7), plus C++ HDF5-backed drivers for Groups 1, 2, 4A, 4B, 4C, and 6
