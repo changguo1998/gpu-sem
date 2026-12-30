@@ -289,7 +289,7 @@ register_entry "results" "elastic-zoeppritz" "gpu-release" "Oblique elastic Zoep
 	"'${PYTHON_BIN}' results/elastic/zoeppritz.py"
 register_entry "results" "sls-convergence" "gpu-ref-venv" "SLS C-PML scan & error decomposition vs SeisCL" \
 	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u results/sls/convergence.py pml_scan wide_decomp --output \"\${RUN_LOG_DIR}/convergence.csv\""
-register_entry "results" "sls-surface" "gpu-fp64" "Station-only SLS half-space, two-layer and three-layer comparison vs PyFK" \
+register_entry "results" "sls-surface" "gpu-fp64" "Station-only SLS half-space and two-, three-, five-layer comparison vs PyFK" \
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-fp64' OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u results/sls/convergence.py surface --output \"\${RUN_LOG_DIR}/surface.csv\""
 register_entry "results" "refinement-periodic" "gpu-fp64" "FP64 Richardson time-extrapolated spatial refinement (24 runs)" \
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-fp64' bash results/refinement/periodic.sh"
