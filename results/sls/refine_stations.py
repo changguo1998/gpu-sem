@@ -1,5 +1,6 @@
 """Separate time, spatial and source-placement errors on fixed station lines."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -127,15 +128,59 @@ def refine(root, grid):
         records.append(observation(root, grid, stride, np.zeros(3), backend))
 
 
+def check_resolution(precision_error, center, shifted):
+    change = np.abs(shifted - center)
+    print("precision error and source effect (relative L2, scale)", precision_error, change)
+    if not np.all((change > 0) & (precision_error <= 0.1 * change)):
+        raise ValueError("Source effect unresolved at FP32 precision")
+
+
 def source_check(root):
-    for shift in (np.full(3, 400.0), np.array([560.0, 400.0, 400.0])):
-        records = observation(root, 1, 16, shift)
-        with h5py.File(root / f"grid-1-stride-16-offset-{int(shift[0])}" / "config.h5") as config:
+    # An explicit FP32 archive is read-only. Never fill missing cases with FP64 runs.
+    archive = os.environ.get("SEM_SLS_SOURCE_FP32_DIR")
+    directory = Path(archive).resolve() if archive else root
+    corner = "grid-1-stride-16-offset-0"
+    shifts = (np.full(3, 400.0), np.array([560.0, 400.0, 400.0]))
+    if archive:
+        if directory == root:
+            raise ValueError("Use separate FP32 and FP64 directories")
+        shifts = (np.zeros(3), *shifts)
+    times = np.load(root / corner / "times.npy")
+    with h5py.File(root / corner / "config.h5") as config:
+        baseline_signal = config["source/stf_values"][:]
+    metrics = []
+    for shift in shifts:
+        case = directory / f"grid-1-stride-16-offset-{int(shift[0])}"
+        if archive and not (case / "stations.h5").is_file():
+            raise FileNotFoundError(case / "stations.h5")
+        records = observation(directory, 1, 16, shift)
+        with h5py.File(case / "config.h5") as config:
             signal = config["source/stf_values"][:]
-        times = np.load(root / "grid-1-stride-16-offset-400" / "times.npy")
+        np.testing.assert_array_equal(signal, baseline_signal)
+        np.testing.assert_array_equal(np.load(case / "times.npy"), times)
         reference = green(times, 0.01 / 16, signal, OFFSETS - shift, FORCE)[::16]
+        # Estimate the combined precision and backend discrepancy at the shared corner.
+        if archive and not shift.any():
+            baseline = observation(root, 1, 16, shift)
+            precision_error = np.array(
+                [
+                    [
+                        waveform(observed, original)[0],
+                        abs(waveform(observed, target)[1] - waveform(original, target)[1]),
+                    ]
+                    for observed, original, target in zip(
+                        records.transpose(1, 0, 2),
+                        baseline.transpose(1, 0, 2),
+                        reference.transpose(1, 0, 2),
+                    )
+                ]
+            )
+        # Compare each placement with its own source-to-station Green function.
+        station_metrics = []
         for index in range(len(OFFSETS)):
             first, second = records[:, index], reference[:, index]
+            relative, scale = waveform(first, second)[:2]
+            station_metrics.append([relative, abs(scale - 1)])
             peak = np.argmax(np.linalg.norm(first, axis=1)) - np.argmax(
                 np.linalg.norm(second, axis=1)
             )
@@ -143,11 +188,14 @@ def source_check(root):
                 "shift, station, scale, peak lag (s)",
                 shift,
                 index,
-                waveform(first, second)[1],
+                scale,
                 0.01 * peak,
                 "relative L2",
-                waveform(first, second)[0],
+                relative,
             )
+        metrics.append(np.array(station_metrics))
+    if archive:
+        check_resolution(precision_error, metrics[1], metrics[2])
 
 
 if __name__ == "__main__":

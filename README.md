@@ -193,6 +193,8 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
 
 三机制 SLS 验证使用固定检波器输出。选用 `sls` 套件执行边界、低频、高频及收敛扫描。该套件不包含全部 P0 检查。材料频带与无回波域波形检查分别为 `verification` 下的 `sls-material-band`、`sls-coupled-waveform`。制造解与非均匀 Q 对照分别为 `results` 下的 `sls-mms`、`sls-depth`。制造解默认调用 FP64 Debug 构建的 `build-debug-fp64/tests/test_mms_viscoelastic`。其他套件中的部分算例需要波场输出。
 
+`sls-refine` 默认使用 FP64 执行收敛扫描和震源位置对照。`SEM_SLS_REFINE_DIR` 指定可复用的 FP64 记录目录，缺少记录时会启动计算。另设 `SEM_SLS_SOURCE_FP32_DIR` 可从独立目录只读加载角点、单元中心和偏离中心三组 FP32 震源记录。收敛扫描仍使用 FP64。复核方法见[验证报告的震源位置对照](docs/verification-report.md#%E9%9C%87%E6%BA%90%E4%BD%8D%E7%BD%AE%E5%AF%B9%E7%85%A7)。
+
 Use `scripts/run_tests.sh` as the unified automated entry point for unit tests, syntax/config checks, canonical pipelines, verification benchmarks, the seven-group FP64 suite, studies, and opt-in heavy `results/` / `meshsize/` suites:
 
 ```bash
