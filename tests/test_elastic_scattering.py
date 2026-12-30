@@ -1,8 +1,51 @@
 import numpy as np
 import pytest
 
+from results.elastic import verify_geometry
 from results.elastic.scattering import BACKGROUND, receivers, reference, sphere_field
 from results.elastic.verify_geometry import channels
+
+
+@pytest.mark.parametrize("failure", [None, "SP64", "SS32", "PP32", "sampling"])
+def test_sphere_precision_gate(monkeypatch, tmp_path, failure, capsys):
+    calls = []
+    signal = np.arange(1, 5, dtype=float)[:, None, None] * np.ones((1, 24, 7))
+    monkeypatch.setattr(verify_geometry, "incident", lambda kind, mode: signal)
+    monkeypatch.setattr(verify_geometry, "reference", lambda kind, mode: 2 * signal)
+
+    def synthetic_record(directory, kind, count, mode, control, half, precision):
+        double = precision == "bin-fp64"
+        calls.append((directory, precision))
+        displacement = signal.copy()
+        if not control:
+            displacement += signal * (1 + 0.2 / count)
+            if half:
+                if mode == "S" and (not double or failure == "SP64"):
+                    displacement[:, :, 3] += 0.01 * signal[:, :, 3]
+                if mode == "S" and not double and failure == "SS32":
+                    displacement[:, :, 4:] += 0.01 * signal[:, :, 4:]
+                if mode == "P" and failure == "PP32":
+                    displacement[:, :, 3] += 0.01 * signal[:, :, 3]
+        return {
+            "coords": receivers(kind),
+            "time_s": np.arange(4) + int(double and failure == "sampling"),
+            "strain_station_index": np.arange(24),
+            "displacement": displacement[:, :, :3],
+            "divergence": displacement[:, :, 3:4],
+            "rotation": displacement[:, :, 4:],
+        }
+
+    monkeypatch.setattr(verify_geometry, "solve", synthetic_record)
+    if failure:
+        with pytest.raises(AssertionError):
+            verify_geometry.scatter(tmp_path, "sphere")
+        return
+    verify_geometry.scatter(tmp_path, "sphere")
+    assert len(set(directory for directory, _ in calls)) == 20
+    assert [precision for _, precision in calls] == ["bin"] * 16 + ["bin-fp64"] * 4
+    output = capsys.readouterr().out
+    assert "SP half-step FP32 diagnostic FAIL" in output
+    assert "SP half-step FP64 acceptance PASS" in output
 
 
 def test_canyon_vertical_incidence_pairs_equal_offsets():

@@ -194,7 +194,7 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
 
 稳定性与规模专项使用 `sls` 套件中的 `sls-stability`（长时与时间步）、`sls-reciprocity`（互易性）、`sls-parallel`（跨后端）、`sls-restart`（续算）和 `sls-layered-scale`（分层基准）。需准备 FP64、FP32 两套 Release 二进制、CUDA 和 MPI。分层基准还需要带 SLS 补丁的 PyFK。周期驻波能量及检查点对照另用 `seven-group-4c`，需 FP64 Debug 测试程序。上述入口均不写波场快照，仅续算和检查点对照保留运行所需的临时检查点。
 
-弹性复杂几何验证使用单卡 CUDA FP32。通过 `scripts/run_tests.sh` 的 `--case` 选择短测 `elastic-geometry-preflight`，或选择正式长算例 `elastic-tilted-lamb`、`elastic-canyon-sh`、`elastic-sphere`。波包通过内存初始化，仅保存 FP64 检波器记录。使用旧版生成的旋转、变形或多块拼接网格时，请从原始拓扑重新预处理。
+弹性复杂几何验证使用单卡 CUDA。通过 `scripts/run_tests.sh` 的 `--case` 选择短测 `elastic-geometry-preflight`，或选择正式长算例 `elastic-tilted-lamb`、`elastic-canyon-sh`、`elastic-sphere`。球形异常体验证需要 FP32 和 FP64 两套 Release 构建，完成 16 次 FP32 正演后自动执行 4 次 FP64 复核，详见验证报告。其他三项使用 FP32。波包通过内存初始化，仅保存 FP64 检波器记录。使用旧版生成的旋转、变形或多块拼接网格时，请从原始拓扑重新预处理。
 
 三机制 SLS 验证使用固定检波器输出。选用 `sls` 套件执行边界、低频、高频及收敛扫描。该套件不包含全部 P0 检查。材料频带与无回波域波形检查分别为 `verification` 下的 `sls-material-band`、`sls-coupled-waveform`。制造解与非均匀 Q 对照分别为 `results` 下的 `sls-mms`、`sls-depth`。制造解默认调用 FP64 Debug 构建的 `build-debug-fp64/tests/test_mms_viscoelastic`。其他套件中的部分算例需要波场输出。
 

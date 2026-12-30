@@ -301,7 +301,7 @@ register_entry "results" "elastic-tilted-lamb" "gpu-release" "Elastic tilted sta
 	"'${PYTHON_BIN}' -u -m results.elastic.verify_geometry tilted \"\${RUN_LOG_DIR}/tilted\""
 register_entry "results" "elastic-canyon-sh" "gpu-release" "Elastic canyon station comparison" \
 	"'${PYTHON_BIN}' -u -m results.elastic.verify_geometry canyon \"\${RUN_LOG_DIR}/canyon\""
-register_entry "results" "elastic-sphere" "gpu-release" "Elastic sphere station comparison" \
+register_entry "results" "elastic-sphere" "gpu-sphere" "Elastic sphere FP32 and FP64 station comparison" \
 	"'${PYTHON_BIN}' -u -m results.elastic.verify_geometry sphere \"\${RUN_LOG_DIR}/sphere\""
 register_entry "results" "elastic-interface" "gpu-release" "Normal-incidence density-jump interface (8/12/16 cubes)" \
 	"'${PYTHON_BIN}' results/elastic/interface.py"
@@ -927,6 +927,17 @@ prepare_requirement() {
 	gpu-fp64)
 		prepare_requirement gpu "${build_log}" || return 1
 		ensure_build_dir bin-fp64-cuda "${build_log}" || return 1
+		;;
+	gpu-sphere)
+		prepare_requirement gpu-release "${build_log}" || return 1
+		prepare_requirement gpu-fp64 "${build_log}" || return 1
+		local directory
+		for directory in bin bin-fp64; do
+			if [ ! -x "${PROJECT_ROOT}/${directory}/sem_elastic_packet_cuda" ]; then
+				REQ_ERROR="missing ${directory}/sem_elastic_packet_cuda"
+				return 1
+			fi
+		done
 		;;
 	gpu-and-pyfk-layer)
 		prepare_requirement gpu-release "${build_log}" || return 1
