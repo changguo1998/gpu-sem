@@ -235,6 +235,51 @@ Rayleigh 波使用均匀半空间，Love 波使用厚 1 km 的低速层及高速
 
 结论限于上述各向同性模型、角度、波型和频点。未验证曲面界面、分层 Rayleigh 波、高阶面波或多进程传播。
 
+## 2026 年 12 月 30 日 SLS 稳定性与规模（P1）
+
+五项验证分六个目标执行。最终配置均通过，未跳过。严格检查各批次的 `tmp/` 和跟踪文件均为 `clean`。首批小域长时测试未达标，扩域后单独复验。各批次日志位于 `log/test_runs/` 下。
+
+| 编号 | 运行目录 | 严格检查结果 |
+| 1 | `run_20261230_161413_QzcX0I` | `sls-reciprocity`、`sls-parallel` 通过，原小域 `sls-stability` 未通过 |
+| 2 | `run_20261230_162127_KAxuO5` | `sls-restart` 通过。`seven-group-4c` 因测试二进制过期未启动 |
+| 3 | `run_20261230_162229_X4WwbZ` | 重建后 `seven-group-4c` 与扩域 `sls-stability` 均通过 |
+| 4 | `run_20261230_163337_ssFMiy` | `sls-layered-scale` 通过 |
+
+### 长时传播、时间步与能量
+
+均匀全空间模型取纵、横波速度 5000、3000 m/s，密度 2700 kg/m³。震源为 1 Hz 的 x 向 Ricker 点力，材料参考频率 1 Hz。四阶单元边长 1 km，六面各五层 C-PML。三台每 16 ms 采样，记录 32 s。FP64 单卡分别计算 16、8、4 ms 三档，FP32 复核 16 ms 档。预处理报告安全系数 0.5 时弹性步长上限 17.267 ms，C-PML 上限 19.302 ms。最大实测稳定步长为 16 ms，未搜索失稳临界点。
+
+首轮 20×16×16 网格的强衰减远台全窗时间阶为 1.7592，低于 1.8。前 3.5 s 为 2.0193。保持单元尺寸、吸收层厚度和源台相对位置不变，六面入口各外移 3 km 后，26×22×22 网格的远台全窗时间阶升至 1.9740。原结果对边界位置敏感，不能仅凭早窗判定通过。
+
+逐台用相邻步长位移差范数之比的以 2 为底的对数估计时间阶，要求 1.8～2.2。末 8 s 三台速度平方和须低于首 8 s 的 10⁻⁴，且低于第 2 个 8 s 窗。该量仅用于检测晚窗增长。表中时间阶取全窗，速度平方和比覆盖两档精度，FP32 相对 FP64 的差异取位移、速度与应力的逐台最大相对 L₂，限值为 10⁻³。
+
+| 编号 | Qμ、Qκ | 时间阶 | 16 与 4 ms 最大位移差 | 最大末窗／首窗比 | 最大精度差异 |
+| 1 | 20、30 | 1.9740～1.9954 | 0.9051% | 9.36×10⁻¹⁵ | 1.50×10⁻⁶ |
+| 2 | 200、300 | 1.9790～1.9946 | 1.0336% | 5.49×10⁻⁹ | 3.15×10⁻⁶ |
+
+全域能量另用 4×2×2 周期驻波核对。保留原 Qμ、Qκ 为 25、35 的基线，增加上述两组 Q。参考频率 2 Hz，时长 0.5 s。六个 P、S 算例的逐步耗散均非负，步长从 1 ms 减半后，最大能量平衡残差降至 3.9943×10⁻⁵，满足 10⁻³ 限值。与 FP64 生产求解器末步检查点的位移、速度、加速度、记忆应力和历史应变逐项相对 L₂ 均为零。未对 32 s 含吸收层模型做全域能量守恒断言。
+
+### 互易性、并行与续算
+
+1. 互易性和并行对照使用 20×16×16 小域、两组 Q、10 ms 步长和 4 s 记录。交换（6450，7120，7530）m 处的 x 向点力与（13550，8880，8470）m 处的 y 向接收分量。交叉位移相对 L₂ 最大为 FP64 1.38×10⁻¹⁵、FP32 3.57×10⁻⁷。
+1. 同一输入下，单进程 CPU 和双进程 MPI 分别对照单卡 CUDA。核对震源与远台分属不同分区。位移、速度、应力的逐台相对 L₂ 最大为 FP64 5.61×10⁻¹⁵、FP32 2.91×10⁻⁶。互易性与并行对照的限值均为 FP64 10⁻⁸、FP32 10⁻³。未验证多 GPU 通信。
+1. 续算采用 6×6×6 二阶模型，Qμ＝Qκ＝20，时长 0.5 s，0.25 s 处检查 C-PML 与 SLS 状态并恢复计算。两台八个字段与连续计算的采样步、时间均一致。恢复后的最大相对 L₂ 为单卡 FP64 1.95×10⁻¹⁶、FP32 2.61×10⁻⁷，限值 10⁻⁵。两档精度的双进程 MPI 均逐值一致。仅验证小模型续算。
+
+### 50×50×25 分层基准
+
+采用 `examples/studies/layered-50x50x25/config.py` 的几何与材料速度、密度。62,500 个四阶单元含侧面和底部吸收层，共 4,080,501 个全局节点。上层厚 1 km，Qμ、Qκ 为 20、30，基底为 200、300。竖直点力深 100 m，主频与材料参考频率均为 1 Hz。模拟 10 s，求解与采样步长均为 10 ms。按原模型各台截止时间核对未经缩放或平移的三分量位移。PyFK 使用对应层的三机制松弛时间，2048 点，波数步长参数从 0.025 减至 0.0125。两档均低于 PyFK 常规建议范围，加密变化只检验该参数的敏感性。
+
+| 编号 | 台距（km） | 截止时间（s） | 参考变化 | FP64 相对 L₂ | FP32 相对 L₂ | 两档最低相关系数 |
+| 1 | 2 | 3.5 | 0.000043% | 2.07675% | 2.07676% | 0.999808 |
+| 2 | 5 | 4.5 | 0.000067% | 2.55575% | 2.55575% | 0.999686 |
+| 3 | 8 | 5.5 | 0.000073% | 2.75018% | 2.75017% | 0.999625 |
+| 4 | 11 | 6.5 | 0.000106% | 3.08824% | 3.08822% | 0.999523 |
+| 5 | 14 | 7.3 | 0.000197% | 3.73428% | 3.73427% | 0.999421 |
+
+10 条记录满足 P1 暂定判据，参考变化 ≤0.2%、相对 L₂ ≤5%、相关系数 ≥0.999。全 10 s 的 FP32 对 FP64 最大相对 L₂ 为位移 4.31×10⁻⁷、速度 1.84×10⁻⁶、应力 2.09×10⁻⁶。结论只覆盖该震源深度和表中参考窗，未执行七档深度扫描。
+
+预处理 18.79 s，临时输入 10.70 GiB。单卡 FP64、FP32 正演分别用时 70.19、55.45 s，半秒采样的整卡显存峰值分别为 10,826、5,906 MiB。两次正演结束时统计到的累计子进程峰值 RSS 为 10.67 GiB。单分区读取可选的 `/partition/exchange` 时 HDF5 报告组不存在，该算例没有跨分区交换。两次正演均完成 1000 步，未写出波场或检查点。
+
 ## Environment & Scope
 
 - **Date**: 2026-12-26
@@ -632,7 +677,7 @@ All seven groups ran in **FP64 CPU** with zero legacy damping (`/field/cell/damp
     - `mixed`: `stress_peak_err = 3.4313e-15` (step `3002`), `branch_peak_err = 4.2837e-14`, `min_dD = 4.9250e-10`, `max_dD = 1.8567e-4`, `bal_err = 5.2116e-12` — **PASS**.
 - **4C Viscoelastic periodic standing waves** (`4×2×2`, `L_x = 1000 m`, `h = 250 m`, `Q_mu = 25, Q_kappa = 35, f0 = 2 Hz`, pure initial velocity, `T = 0.5 s`, `dt = 1.0 / 0.5 ms`, `min_step_D` initialized to `+infinity`). Because built-in `periodic_mode` rejects attenuation (`solver.cpp:810–817`), the driver re-implements unexported `newmark_predict`/`newmark_correct` over periodic topology calling `SLS::precompute_sls_coefficients`, `gather_from_rank`, `sem_visco::compute_element_residual`, and `scatter_to_rank`, and cross-checks all 5 final state arrays against `bin-fp64/sem_solver_viscoelastic_mpi --resume` (`step = 1001`, pre-declared tolerance `<= 1e-13`, identical `init_state/restart_0.h5` and matching `solver.cpp` IEEE-754 parenthesization):
   - **CTest coverage**: **Not** registered in `ctest`.
-  - **Automated execution**: `.venv/bin/python examples/verification/seven_group_suite.py --group 4c` (or `bash scripts/run_tests.sh --case seven-group-4c`) builds the 3D periodic SLS partition and initial restart states for both P (`component = 0`) and S (`component = 1`), runs `bin-fp64/sem_solver_viscoelastic_mpi --resume`, and runs `test_visco_energy --verify-4c`.
+  - **当前入口**使用 `seven-group-4c`。每组 Q 均验证 P、S 驻波，直接从续算检查点读取五个末态数组，不写波场快照。下列结果对应原 Qμ＝25、Qκ＝35 基线，三组汇总见上文“SLS 稳定性与规模（P1）”。
   - **Results**:
     - **P mode**: `D/E0 = 0.3291`, coarse `dt = 1 ms` bal err `1.5940e-4` (`min_step_D = 0.1502`, `max_step_D = 228.06`) → fine `dt = 0.5 ms` **`3.9846e-5`** (`min_step_D = 0.01902`, `max_step_D = 114.02`, `4.00×` reduction, consistent with `O(dt²)`, threshold `<= 1e-3`); cross-check `disp_rel_l2 = 0, vel_rel_l2 = 0, acc_rel_l2 = 0, rmemory_sls_rel_l2 = 0, sls_strain_old_rel_l2 = 0` (identical IEEE-754 FP64 state, tol `<= 1e-13`) — **PASS**.
     - **S mode**: `D/E0 = 0.2368`, coarse `dt = 1 ms` bal err `5.2174e-5` (`min_step_D = 0.05937`, `max_step_D = 137.24`) → fine `dt = 0.5 ms` **`1.3043e-5`** (`min_step_D = 0.007517`, `max_step_D = 68.62`, `4.00×` reduction, consistent with `O(dt²)`, threshold `<= 1e-3`); cross-check `disp_rel_l2 = 0, vel_rel_l2 = 0, acc_rel_l2 = 0, rmemory_sls_rel_l2 = 0, sls_strain_old_rel_l2 = 0` (identical IEEE-754 FP64 state, tol `<= 1e-13`) — **PASS**.

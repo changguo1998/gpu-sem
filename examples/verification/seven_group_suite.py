@@ -102,6 +102,7 @@ def _write_zero_source_config(
     nsteps: int,
     snapshot_stride: int,
     wavefield_fields: str,
+    wavefield_enabled: bool = True,
     restart_dt_s: float = 0.0,
 ) -> None:
     """Write a minimal FP64 config.h5 with zero point-source weights."""
@@ -125,7 +126,7 @@ def _write_zero_source_config(
             nz_elements=int(nz_elements),
         )
         config_file.create_group("output/wavefield").attrs.update(
-            enabled=1,
+            enabled=int(wavefield_enabled),
             dt_s=float(solver_dt * snapshot_stride),
             stride=int(snapshot_stride),
             precision="float64",
@@ -657,6 +658,15 @@ def run_group_4b(build_dir: Path) -> bool:
 
 def run_group_4c(build_dir: Path, bin_dir: Path) -> bool:
     """Group 4C: Viscoelastic 3D periodic standing waves & production --resume cross-check."""
+    for shear_quality, bulk_quality in ((25.0, 35.0), (20.0, 30.0), (200.0, 300.0)):
+        print(f"Group 4C Q_mu={shear_quality} Q_kappa={bulk_quality}", flush=True)
+        _standing_wave_checkpoint(build_dir, bin_dir, shear_quality, bulk_quality)
+    return True
+
+
+def _standing_wave_checkpoint(
+    build_dir: Path, bin_dir: Path, q_mu_val: float, q_kappa_val: float
+) -> None:
     verifier = _require_file(
         build_dir / "tests/test_visco_energy", "build with: bash scripts/build.sh --debug --fp64"
     )
@@ -674,8 +684,6 @@ def run_group_4c(build_dir: Path, bin_dir: Path) -> bool:
     density_kg_m3 = 2500.0
     vp_ref_m_s = 4000.0
     vs_ref_m_s = 2300.0
-    q_mu_val = 25.0
-    q_kappa_val = 35.0
     reference_hz = 2.0
     solver_dt = 0.0005
     duration_s = 0.5
@@ -801,6 +809,7 @@ def run_group_4c(build_dir: Path, bin_dir: Path) -> bool:
             nsteps=nsteps,
             snapshot_stride=compare_step,
             wavefield_fields="displacement,velocity,acceleration",
+            wavefield_enabled=False,
             restart_dt_s=solver_dt * compare_step,
         )
 
@@ -849,6 +858,7 @@ def run_group_4c(build_dir: Path, bin_dir: Path) -> bool:
             shutil.copy2(init_dir / "restart_0.h5", output_dir / "restart_0.h5")
 
             _run_cmd([str(solver_bin), "--output-dir", "output", "--resume"], cwd=work_dir)
+            assert set(output_dir.glob("*.h5")) == {output_dir / "restart_0.h5"}
             verify_res = _run_cmd(
                 [
                     str(verifier),
@@ -869,7 +879,6 @@ def run_group_4c(build_dir: Path, bin_dir: Path) -> bool:
                 ]
             )
             print(verify_res.stdout.strip())
-        return True
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 

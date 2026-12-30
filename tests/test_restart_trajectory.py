@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import h5py
@@ -39,7 +40,7 @@ def _resolve_bin_dir() -> Path:
     return debug_dir if debug_dir.is_dir() else PROJECT_ROOT / "bin"
 
 
-def _write_case_config(case_dir: Path) -> None:
+def _write_case_config(case_dir: Path, stations_only: bool = False) -> None:
     """Write a small full-space C-PML + finite-Q SLS config with mid-run checkpointing."""
     output_dt_s = 0.05
     config_text = f"""
@@ -82,7 +83,7 @@ source_force_amplitude_n = 1.0e16
 f0_for_pml_hz = 2.0
 
 wavefield_output = {{
-    "enabled": True,
+    "enabled": {not stations_only},
     "fields": [
         "displacement",
         "velocity",
@@ -144,12 +145,12 @@ def density_kg_m3(x_m, y_m, z_m):
     (case_dir / "config.py").write_text(config_text.lstrip(), encoding="utf-8")
 
 
-def _prepare_case(case_dir: Path) -> tuple[float, int, int]:
+def _prepare_case(case_dir: Path, stations_only: bool = False) -> tuple[float, int, int]:
     """Generate mesh and run Python preprocessing once for a test workspace."""
     case_dir.mkdir(parents=True, exist_ok=True)
     mesh = create_regular_hex_mesh(6, 6, 6, 6000.0, 6000.0, 6000.0)
     write_topology(str(case_dir / "model.h5"), extract_topology(mesh))
-    _write_case_config(case_dir)
+    _write_case_config(case_dir, stations_only)
     env = os.environ.copy()
     env["PYTHONPATH"] = str(PROJECT_ROOT)
     subprocess.run(
@@ -161,6 +162,9 @@ def _prepare_case(case_dir: Path) -> tuple[float, int, int]:
         text=True,
     )
     with h5py.File(case_dir / "config.h5", "r") as config_file:
+        if stations_only:
+            assert not config_file["output/wavefield"].attrs["enabled"]
+            assert config_file["output/stations"].attrs["precision"] == "float64"
         actual_dt_s = float(config_file["simulation"].attrs["solver_dt"])
         actual_nsteps = int(config_file["simulation"].attrs["nsteps"])
         actual_stride = int(config_file["simulation"].attrs["snapshot_stride"])
@@ -244,7 +248,12 @@ def _record_map(record_dir: Path) -> dict[tuple[int, int], Path]:
 )
 def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, backend: str) -> None:
     """Resuming from a mid-run C-PML (+ SLS) checkpoint reproduces the continuous run."""
-    bin_dir = _resolve_bin_dir()
+    _check_trajectory(tmp_path, physics, backend, _resolve_bin_dir(), stations_only=False)
+
+
+def _check_trajectory(
+    tmp_path: Path, physics: str, backend: str, bin_dir: Path, *, stations_only: bool
+) -> None:
     solver_path = bin_dir / f"sem_solver_{physics}_{backend}"
     if not solver_path.is_file():
         pytest.skip(f"solver binary not built: {solver_path}")
@@ -254,11 +263,16 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
         pytest.skip("mpirun is unavailable")
 
     base_dir = tmp_path / "prepared"
-    solver_dt_s, total_steps, checkpoint_step = _prepare_case(base_dir)
+    solver_dt_s, total_steps, checkpoint_step = _prepare_case(base_dir, stations_only)
     continuous_dir = tmp_path / "continuous"
     resumed_dir = tmp_path / "resumed"
     _copy_inputs(base_dir, continuous_dir)
     _copy_inputs(base_dir, resumed_dir)
+    if stations_only:
+        # The uninterrupted baseline needs no checkpoint.
+        with h5py.File(continuous_dir / "config.h5", "r+") as config:
+            config["simulation"].attrs["restart_dt_s"] = 0.0
+            config["simulation"].attrs["restart_stride"] = 0
 
     subprocess.run(
         _solver_command(solver_path, backend, resume=False),
@@ -286,6 +300,10 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
             expect_sls=(physics == "viscoelastic"),
         )
 
+    if stations_only:
+        for directory in (continuous_dir, resumed_dir):
+            assert not list((directory / "output").glob("record_*"))
+            assert not list((directory / "output").glob("wavefield_map_*"))
     for stale_record in (resumed_dir / "output").glob("record_*_*.h5"):
         stale_record.unlink()
 
@@ -334,7 +352,11 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
     expected_keys = {
         (rank_index, step) for rank_index, step in continuous_records if step > checkpoint_step
     }
-    assert expected_keys, "expected post-checkpoint snapshot records"
+    if stations_only:
+        assert not continuous_records and not resumed_records
+        assert not list((resumed_dir / "output").glob("wavefield_map_*"))
+    else:
+        assert expected_keys, "expected post-checkpoint snapshot records"
     assert set(resumed_records) == expected_keys
 
     worst_rel_l2 = 0.0
@@ -377,6 +399,8 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
         h5py.File(resumed_dir / "output" / "stations.h5", "r") as res_sta,
     ):
         np.testing.assert_array_equal(res_sta["steps"][:], cont_sta["steps"][:])
+        np.testing.assert_array_equal(res_sta["time_s"][:], cont_sta["time_s"][:])
+        assert np.any(res_sta["steps"][:] > checkpoint_step)
         for field_name in (
             "displacement",
             "velocity",
@@ -390,6 +414,16 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
             cont_val = np.asarray(cont_sta[field_name], dtype=np.float64)
             res_val = np.asarray(res_sta[field_name], dtype=np.float64)
             assert res_val.shape == cont_val.shape
+            assert np.isfinite(res_val).all()
+            if stations_only:
+                after = cont_sta["steps"][:] > checkpoint_step
+                difference = res_val[after] - cont_val[after]
+                reference_norm = np.linalg.norm(cont_val[after])
+                assert reference_norm > 0
+                error = float(np.linalg.norm(difference) / reference_norm)
+                assert error < 1e-5
+                worst_rel_l2 = max(worst_rel_l2, error)
+                worst_max_abs = max(worst_max_abs, float(np.max(np.abs(difference))))
             if backend == "mpi":
                 assert np.array_equal(res_val, cont_val)
             else:
@@ -400,3 +434,16 @@ def test_resume_matches_continuous_trajectory(tmp_path: Path, physics: str, back
         f"RESTART_DIFF {physics} {backend} bin={bin_dir.name} "
         f"worst_rel_l2={worst_rel_l2:.6e} worst_max_abs={worst_max_abs:.6e}"
     )
+
+
+if __name__ == "__main__":
+    for binary_directory in ("bin-fp64", "bin"):
+        for backend_name in ("cuda", "mpi"):
+            with tempfile.TemporaryDirectory(dir=PROJECT_ROOT / "tmp") as work:
+                _check_trajectory(
+                    Path(work),
+                    "viscoelastic",
+                    backend_name,
+                    PROJECT_ROOT / binary_directory,
+                    stations_only=True,
+                )

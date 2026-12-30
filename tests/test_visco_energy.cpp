@@ -7,7 +7,7 @@
 //   and exact work == Delta(stored) + cumulative dissipation.
 //
 // Part 4C (CLI mode --verify-4c <work_dir>):
-//   Reads periodic-topology viscoelastic partition_0.h5 written for Q_mu=25, Q_kappa=35, f0=2 Hz.
+//   Reads a periodic viscoelastic partition with prescribed shear and bulk Q at 2 Hz.
 //   Runs pure initial velocity P and S standing waves at dt_coarse and dt_fine calling
 //   SLS::precompute_sls_coefficients, gather_from_rank, sem_visco::compute_element_residual,
 //   and scatter_to_rank. Checks global energy balance <= 1e-3 and error reduction under dt/2.
@@ -440,16 +440,6 @@ double relative_l2(const std::vector<CandT>& candidate, const std::vector<RefT>&
     return std::sqrt(diff_sq) / std::max(std::sqrt(ref_sq), 1.0e-300);
 }
 
-std::vector<double> read_h5_double_vector(const std::string& path, const char* dataset_name) {
-    hid_t file_id = H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
-    if (file_id < 0) {
-        throw std::runtime_error("Cannot open HDF5 file: " + path);
-    }
-    auto data = sem::read_dataset_double(file_id, dataset_name);
-    H5Fclose(file_id);
-    return std::vector<double>(data.begin(), data.end());
-}
-
 void compute_element_strains(const sem::RankData& part, const std::vector<sem::Real>& disp_local,
                              const std::vector<sem::Real>& derivative_matrix,
                              std::vector<std::array<double, 6>>& strain_ortho_all) {
@@ -758,16 +748,11 @@ int run_cli_4c(const std::string& work_dir, int wave_component, double domain_le
 
     bool ok_cross = true;
     if (compare_step > 0) {
-        const std::string rec_path =
-            work_dir + "/output/record_0_" + std::to_string(compare_step) + ".h5";
-        const auto prod_disp = read_h5_double_vector(rec_path, "/displacement");
-        const auto prod_vel = read_h5_double_vector(rec_path, "/velocity");
-        const auto prod_acc = read_h5_double_vector(rec_path, "/acceleration");
         const sem::RestartState prod_rs = sem::read_restart(work_dir + "/output", 0);
 
-        const double err_disp = relative_l2(res_fine.displacement, prod_disp);
-        const double err_vel = relative_l2(res_fine.velocity, prod_vel);
-        const double err_acc = relative_l2(res_fine.acceleration, prod_acc);
+        const double err_disp = relative_l2(res_fine.displacement, prod_rs.displacement);
+        const double err_vel = relative_l2(res_fine.velocity, prod_rs.velocity);
+        const double err_acc = relative_l2(res_fine.acceleration, prod_rs.acceleration);
         const double err_rmem = relative_l2(res_fine.rmemory_sls, prod_rs.rmemory_sls);
         const double err_sold = relative_l2(res_fine.strain_old, prod_rs.sls_strain_old);
 

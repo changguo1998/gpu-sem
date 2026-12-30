@@ -20,7 +20,7 @@ def predict(data, layers, spacing):
         model=SeisModel(model, flattening=False),
         source=source,
         receiver_distance=(data["offsets"][:, 0] / 1000).tolist(),
-        npt=512,
+        npt=max(512, 1 << (2 * len(times) - 1).bit_length()),
         dt=sample_interval,
         dk=spacing,
         suppression_sigma=8.0,

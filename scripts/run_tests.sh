@@ -269,6 +269,16 @@ register_entry "studies" "halfspace-50x50x25" "gpu-debug" "Large half-space (50x
 	"SEM_REUSE_OUTPUT=0 SEM_REUSE_PREPROCESSED=0 SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/studies/halfspace-50x50x25/run.sh"
 
 # Suite: results (opt-in heavy convergence & interface studies)
+register_entry "sls" "sls-stability" "gpu-fp64" "Station-only SLS stability" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.stability stability \"\${RUN_LOG_DIR}/stability\""
+register_entry "sls" "sls-reciprocity" "gpu-fp64" "Station-only SLS reciprocity" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.stability reciprocity \"\${RUN_LOG_DIR}/reciprocity\""
+register_entry "sls" "sls-parallel" "gpu-fp64" "Station-only SLS parallel" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.stability parallel \"\${RUN_LOG_DIR}/parallel\""
+register_entry "sls" "sls-restart" "gpu-fp64" "SLS station-only trajectory after CUDA and two-rank MPI resume" \
+	"'${PYTHON_BIN}' -u tests/test_restart_trajectory.py"
+register_entry "sls" "sls-layered-scale" "gpu-fp64" "SLS 50x50x25 layered benchmark vs PyFK" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.layered_scale \"\${RUN_LOG_DIR}/layered-scale\""
 register_entry "sls" "sls-boundary" "bin-release-mpi" "Station-only CPU MPI boundary diagnostics" \
 	"bash scripts/with_mem_limit.sh -- '${PYTHON_BIN}' -u -m results.sls.propagation \"\${RUN_LOG_DIR}/boundary\" mpi"
 register_entry "sls" "sls-wide-low" "bin-fp64" "Station-only 0.5-2 Hz SLS propagation" \
