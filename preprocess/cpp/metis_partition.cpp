@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <stdexcept>
 #include <vector>
 
 #include "debug.hpp"
@@ -21,6 +22,8 @@
 extern "C" {
 #include <metis.h>
 }
+
+void get_cell_vertex_ids(int64_t, const int64_t*, const int64_t*, const int64_t*, int64_t*);
 
 namespace sem {
 namespace {
@@ -220,6 +223,23 @@ void compute_global_node_ids(const char* model_path, int ngll) {
     std::vector<int32_t> global_node_ids(n_cell * n_node_per_cell, -1);
     int next_global_id = 0;
 
+    auto surfaces = h5::read_int64(model_fid, "topology/surface_to_edge");
+    auto edges = h5::read_int64(model_fid, "topology/edge_to_vertex");
+    std::vector<std::array<int64_t, 8>> corners(n_cell);
+    for (int cell = 0; cell < n_cell; ++cell)
+        get_cell_vertex_ids(cell, cell_to_surface.data(), surfaces.data(), edges.data(),
+                            corners[cell].data());
+    constexpr int face_corners[][4] = {{0, 3, 1, 2}, {4, 7, 5, 6}, {0, 4, 1, 5},
+                                       {3, 7, 2, 6}, {0, 4, 3, 7}, {1, 5, 2, 6}};
+    std::vector<int> parents;
+    auto root = [&](int index) {
+        while (parents[index] != index) {
+            parents[index] = parents[parents[index]];
+            index = parents[index];
+        }
+        return index;
+    };
+
     // Pass 1: match shared-face nodes between face-neighbour elements
     for (const auto& [sid, cellfaces] : surface_to_cellface) {
         if (cellfaces.size() != 2)
@@ -231,9 +251,21 @@ void compute_global_node_ids(const char* model_path, int ngll) {
         const auto& nodes_f0 = face_nodes[f0];
         const auto& nodes_f1 = face_nodes[f1];
 
-        for (size_t k = 0; k < nodes_f0.size(); ++k) {
+        // Map origin and both tangents through the shared vertex IDs.
+        int offsets[3]{};
+        for (int i = 0; i < 3; ++i) {
+            int j = 0;
+            while (j < 4 && corners[e0][face_corners[f0][i]] != corners[e1][face_corners[f1][j]])
+                ++j;
+            if (j == 4)
+                throw std::runtime_error("Inconsistent shared face");
+            offsets[i] = (j / 2) * ngll + j % 2;
+        }
+        for (int k = 0; k < ngll * ngll; ++k) {
+            int other = offsets[0] * (ngll - 1) + (offsets[1] - offsets[0]) * (k % ngll) +
+                        (offsets[2] - offsets[0]) * (k / ngll);
             int flat0 = e0 * n_node_per_cell + nodes_f0[k];
-            int flat1 = e1 * n_node_per_cell + nodes_f1[k];
+            int flat1 = e1 * n_node_per_cell + nodes_f1[other];
 
             int gid0 = global_node_ids[flat0];
             int gid1 = global_node_ids[flat1];
@@ -241,14 +273,25 @@ void compute_global_node_ids(const char* model_path, int ngll) {
             if (gid0 < 0 && gid1 < 0) {
                 global_node_ids[flat0] = next_global_id;
                 global_node_ids[flat1] = next_global_id;
-                ++next_global_id;
+                parents.push_back(next_global_id++);
             } else if (gid0 >= 0 && gid1 < 0) {
                 global_node_ids[flat1] = gid0;
             } else if (gid0 < 0 && gid1 >= 0) {
                 global_node_ids[flat0] = gid1;
+            } else if (gid0 != gid1) {
+                int first = root(gid0), second = root(gid1);
+                parents[std::max(first, second)] = std::min(first, second);
             }
         }
     }
+
+    std::vector<int> compact(parents.size());
+    next_global_id = 0;
+    for (int i = 0; i < static_cast<int>(parents.size()); ++i)
+        compact[i] = parents[i] == i ? next_global_id++ : compact[root(i)];
+    for (auto& index : global_node_ids)
+        if (index >= 0)
+            index = compact[index];
 
     // Pass 2: assign remaining unassigned (interior) nodes
     for (int flat = 0; flat < n_cell * n_node_per_cell; ++flat) {

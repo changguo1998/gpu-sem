@@ -20,6 +20,7 @@ import h5py
 import numpy as np
 import numpy.typing as npt
 
+from preprocess.gll_geometry import _get_cell_vertex_ids
 from preprocess.topology_reader import TopologyData
 
 
@@ -122,10 +123,8 @@ def compute_global_cell2global_node(
     """Assign global node IDs using topology face adjacency (no coordinates).
 
     Uses surface-sharing information from the mesh topology to match GLL
-    nodes on shared faces between adjacent elements.  Assumes consistent
-    hex element orientation (standard Gmsh output).  Face GLL nodes are
-    matched by their position in the canonical face node lists — two
-    adjacent elements' shared-face nodes correspond index-by-index.
+    nodes on shared faces between adjacent elements.  Match each face by its
+    vertex IDs, accounting for rotations and reversals.
 
     This replaces the old O(N log N) coordinate quantize-sort-dedup with
     an O(N_faces · ngll²) topology-driven pass.
@@ -158,6 +157,25 @@ def compute_global_cell2global_node(
 
     next_id = 0
 
+    corners = [
+        _get_cell_vertex_ids(cell, c2s, topology.surface_to_edge, topology.edge_to_vertex)
+        for cell in range(n_cell)
+    ]
+    face_corners = (
+        (0, 3, 1, 2),
+        (4, 7, 5, 6),
+        (0, 4, 1, 5),
+        (3, 7, 2, 6),
+        (0, 4, 3, 7),
+        (1, 5, 2, 6),
+    )
+    aliases = {}
+
+    def root(index):
+        while index in aliases:
+            index = aliases[index]
+        return index
+
     # Pass 1: match shared-face nodes between adjacent elements
     for _, cellfaces in surf_to_cellface.items():
         if len(cellfaces) != 2:
@@ -167,7 +185,15 @@ def compute_global_cell2global_node(
         nodes0 = face_node_tuples[f0]
         nodes1 = face_node_tuples[f1]
 
-        # Consistent orientation: nodes0[k] ↔ nodes1[k] positionally
+        target = [corners[e1][index] for index in face_corners[f1]]
+        permutation = tuple(target.index(corners[e0][index]) for index in face_corners[f0])
+        if permutation != (0, 1, 2, 3):
+            origin, second, first = [(index // 2) * ngll + index % 2 for index in permutation[:3]]
+            nodes1 = [
+                nodes1[origin * (ngll - 1) + (first - origin) * i + (second - origin) * j]
+                for i in range(ngll)
+                for j in range(ngll)
+            ]
         for (i0, j0, k0), (i1, j1, k1) in zip(nodes0, nodes1):
             gid0 = global_ids[e0, i0, j0, k0]
             gid1 = global_ids[e1, i1, j1, k1]
@@ -180,7 +206,23 @@ def compute_global_cell2global_node(
                 global_ids[e1, i1, j1, k1] = gid0
             elif gid0 < 0 and gid1 >= 0:
                 global_ids[e0, i0, j0, k0] = gid1
-            # else: both already assigned (edge/corner shared by ≥2 faces)
+            elif gid0 != gid1:
+                left, right = root(gid0), root(gid1)
+                if left != right:
+                    aliases[max(left, right)] = min(left, right)
+
+    # Merge independently labelled edges before assigning element interiors.
+    if aliases:
+        compact = np.empty(next_id, dtype=np.int32)
+        next_id = 0
+        for index in range(len(compact)):
+            if index in aliases:
+                compact[index] = compact[root(index)]
+            else:
+                compact[index] = next_id
+                next_id += 1
+        assigned = global_ids >= 0
+        global_ids[assigned] = compact[global_ids[assigned]]
 
     # Pass 2: assign remaining unassigned nodes (boundary faces + interior)
     unassigned = np.argwhere(global_ids < 0)  # [n_remain, 4] → (e,i,j,k)

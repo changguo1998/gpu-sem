@@ -309,11 +309,11 @@ static Topology read_topology(const char* mesh_path) {
 // -----------------------------------------------------------------------
 // GLL vertex IDs for one element (GMSH hex ordering)
 // -----------------------------------------------------------------------
-static void get_cell_vertex_ids(int64_t e,
-                                const int64_t* c2s,  // [n_cell, 6]
-                                const int64_t* s2e,  // [n_surface, 4]
-                                const int64_t* e2v,  // [n_edge, 2]
-                                int64_t* vertex_ids  // [8] output
+void get_cell_vertex_ids(int64_t e,
+                         const int64_t* c2s,  // [n_cell, 6]
+                         const int64_t* s2e,  // [n_surface, 4]
+                         const int64_t* e2v,  // [n_edge, 2]
+                         int64_t* vertex_ids  // [8] output
 ) {
     // Collect face vertices for all 6 faces of element e
     int64_t face_verts[6][8];
@@ -706,15 +706,16 @@ static ComputeResult compute_all(
                     int64_t coord_off = base * 3;
                     res.jacobian[base] = detJ;
 
+                    // Kernel rows correspond to physical derivative directions.
                     int64_t dxi_off = base * 9;
                     res.dxi_dx[dxi_off + 0] = Jinv00;
-                    res.dxi_dx[dxi_off + 1] = Jinv01;
-                    res.dxi_dx[dxi_off + 2] = Jinv02;
-                    res.dxi_dx[dxi_off + 3] = Jinv10;
+                    res.dxi_dx[dxi_off + 1] = Jinv10;
+                    res.dxi_dx[dxi_off + 2] = Jinv20;
+                    res.dxi_dx[dxi_off + 3] = Jinv01;
                     res.dxi_dx[dxi_off + 4] = Jinv11;
-                    res.dxi_dx[dxi_off + 5] = Jinv12;
-                    res.dxi_dx[dxi_off + 6] = Jinv20;
-                    res.dxi_dx[dxi_off + 7] = Jinv21;
+                    res.dxi_dx[dxi_off + 5] = Jinv21;
+                    res.dxi_dx[dxi_off + 6] = Jinv02;
+                    res.dxi_dx[dxi_off + 7] = Jinv12;
                     res.dxi_dx[dxi_off + 8] = Jinv22;
 
                     res.mass[base] = detJ * w3[(i * ngll + j) * ngll + k];

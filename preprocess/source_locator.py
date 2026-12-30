@@ -91,11 +91,11 @@ def _newton_find_xi(
     for _ in range(max_iter):
         _N, dN = _linear_shape_derivs_loc(xi[0], xi[1], xi[2])
         x_current = _N @ corners  # [3] current physical estimate
-        J = dN.T @ corners  # [3, 3] dx/dxi
+        jacobian = corners.T @ dN
 
         residual = x_target - x_current
         try:
-            dxi = np.linalg.solve(J, residual)
+            dxi = np.linalg.solve(jacobian, residual)
         except np.linalg.LinAlgError:
             return None
 
