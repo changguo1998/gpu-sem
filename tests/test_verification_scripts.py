@@ -23,9 +23,7 @@ def _load_module(module_name: str, file_path: Path) -> ModuleType:
     return module
 
 
-def test_sls_convergence_resolves_solver_and_validates_archives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_sls_convergence_resolves_solver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     convergence = _load_module("sls_convergence_test", PROJECT_ROOT / "results/sls/convergence.py")
     custom_bin_dir = tmp_path / "custom_bin"
     custom_bin_dir.mkdir()
@@ -35,11 +33,6 @@ def test_sls_convergence_resolves_solver_and_validates_archives(
 
     monkeypatch.setenv("SEM_BIN_DIR", str(custom_bin_dir))
     assert convergence._resolve_solver("sem_solver_viscoelastic_cuda") == fake_solver
-
-    empty_archive_dir = tmp_path / "empty_archives"
-    empty_archive_dir.mkdir()
-    with pytest.raises(FileNotFoundError, match="surface_wide"):
-        convergence.main(["surface_wide", "--archive-dir", str(empty_archive_dir)])
 
 
 def test_summarize_reference_convergence_2d_without_matplotlib(

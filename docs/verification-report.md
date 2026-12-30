@@ -204,7 +204,7 @@ FP64 路径间差异均满足 10⁻⁸ 限值。FP32 仅报告精度差异。该
 
 ### 全空间旧入口复核
 
-`sls-convergence` 使用默认 FP32 求解器完成 13 个 CUDA 算例，共 43 条诊断记录。按历史 2% 相对 L₂ 参考线，小域吸收层扫描有 12／15 条超限，最大 2.5855%。扩域组有 0／18 条超限，最大 1.3924%。相对十层吸收层的 10 条对照最大相对 L₂ 为 0.23804%。该入口通过表示扫描和统计完成，历史参考线不参与其退出码判定。依赖外部归档的旧 `surface_wide` 未执行。
+`sls-convergence` 使用默认 FP32 求解器完成 13 个 CUDA 算例，共 43 条诊断记录。按历史 2% 相对 L₂ 参考线，小域吸收层扫描有 12／15 条超限，最大 2.5855%。扩域组有 0／18 条超限，最大 1.3924%。相对十层吸收层的 10 条对照最大相对 L₂ 为 0.23804%。该入口通过表示扫描和统计完成，历史参考线不参与其退出码判定。
 
 ## 2026 年 12 月 30 日 SLS 界面与面波（P1）
 
@@ -514,7 +514,6 @@ Full suite result: **3/3 PASSED** (`halfspace`, `layer`, `fullspace-cubic`, `0 f
 ### 4. SLS Viscoelastic Convergence & Error Decomposition (`results/sls/convergence.py`)
 
 - **Command**: `bash scripts/run_tests.sh --suite results --strict` (invokes `OPENBLAS_NUM_THREADS=1 .venv/bin/python -u results/sls/convergence.py pml_scan wide_decomp`; 13 CUDA runs via `bin/sem_solver_viscoelastic_cuda` vs patched SeisCL 3D in `reference_solvers/.venv`; wall time `7m36s`).
-- `surface_wide` requires external archived PyFK `.npz` files via `--archive-dir` and is not run here.
 
 | Group | Case | `dt` (ms) | `rel_l2` vs SeisCL | `early / late L2` | `scale` | `corr` | `lag` (ms) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -772,7 +771,7 @@ Strict acceptance mode (`--strict`, default in `scripts/run_tests.sh`; pass `--a
 - `bash scripts/run_tests.sh --suite results --strict` (`log/test_runs/summary_20261226_210250.txt`, wall time `49m48s`): **5/5 passed, 0 failed, 0 skipped, `tmp/` clean**
   - `results:elastic-interface` (`3 s`): 6 normal-incidence runs (`x/y × 8/12/16` cubes) **PASS**
   - `results:elastic-zoeppritz` (`112 s`): 13 meshes across 5 oblique/postcritical cases (`bin/sem_solver_elastic_cuda`, 68 rows, `0` non-finite) **PASS**
-  - `results:sls-convergence` (`456 s`): `pml_scan` + `wide_decomp` only (13 CUDA runs + 4 `vs_pml10` controls, 43 rows, `0` non-finite; `surface_wide` excluded) **PASS**
+  - `results:sls-convergence` (`456 s`): `pml_scan` + `wide_decomp` only (13 CUDA runs + 4 `vs_pml10` controls, 43 rows, `0` non-finite) **PASS**
   - `results:refinement-periodic` (`349 s`): 24 FP64 CUDA runs (`bin-fp64/`, `discrete_difference <= 3.6524e-12`) **PASS**
   - `results:periodic-suite` (`2067 s`): 10 FP64 CUDA runs (`bin-fp64/`); verified via `.venv/bin/python results/periodic/report.py` (`3,720 / 310 / 310` records, `0` non-finite, `48³` temporal order `1.98–2.00`) **PASS**
 - Post-hardening strict regression verification:
@@ -787,13 +786,12 @@ Strict acceptance mode (`--strict`, default in `scripts/run_tests.sh`; pass `--a
 
 ## Deferred Long-Running Benchmarks (Not Executed)
 
-Environment-ready cases intentionally left unexecuted due to runtime, scratch-disk cost, or missing external archives:
+Environment-ready cases intentionally left unexecuted due to runtime or scratch-disk cost:
 
 - `examples/studies/fullspace-40cube/forward.sh` (`40³` forward solve; reference time-convergence script `check_reference_convergence.py` already verified)
 - `examples/verification/loh1/forward.sh` and `examples/verification/loh3/forward.sh` (`50×50×30` point-force runs; `--check` only, standard moment-tensor source not yet supported)
 - `examples/studies/halfspace-50x50x25/run_depth_sweep.py` and post-processing (`check_reference_convergence.py`, `compare_sem_depths.py`, `summarize_reference_convergence.py`; default single-depth `run.sh` already verified)
 - `examples/studies/layered-50x50x25/run_depth_sweep.py` and `compare_depths.py` (7-depth `50×50×25` sweep requiring `>= 360 GiB` free scratch space)
-- `results/sls/convergence.py surface_wide` (requires external archived PyFK `.npz` files supplied via `--archive-dir`)
 
 ## Validation Boundaries & Known Limitations
 
@@ -811,5 +809,5 @@ Environment-ready cases intentionally left unexecuted due to runtime, scratch-di
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
 1. **External reference & plotting dependencies**:
-   - `reference_solvers/build.sh` defaults to `../examples/canonical/layer/.venv/bin/python` (override via `REFERENCE_SOLVER_PYTHON`). Python 3.9.25 PyFK/SeisCL environments (`examples/canonical/layer/.venv`, `examples/studies/layer-shallow-source/.venv`, `reference_solvers/.venv` with `pyfk==0.3.0`, `numpy==1.26.4`, `scipy==1.13.1`, `obspy==1.5.2`, `cython==0.29.37`, `setuptools==69.5.1`) are installed, pass `reference_solvers/tests/check.py`, and end-to-end SEM-vs-PyFK/SeisCL runs (`examples/canonical/layer/compare.sh`, `examples/studies/layer-shallow-source/compare.sh`, `examples/studies/layer-surface-source-cpp/compare_theory.sh`, and `results/sls/convergence.py pml_scan wide_decomp`) are verified. Note that PyFK's `sdep=1 m, rdep=0 m` approximation exhibits late-time (`t > 3 s`) `suppression_sigma=8.0` un-damping blow-up, so `layer-surface-source-cpp` is validated over `[0, 2) s` (and remains accurate through `[0, 3) s`). `results/sls/convergence.py surface_wide` requires external archived PyFK `.npz` files (`--archive-dir`).
+   - `reference_solvers/build.sh` defaults to `../examples/canonical/layer/.venv/bin/python` (override via `REFERENCE_SOLVER_PYTHON`). Python 3.9.25 PyFK/SeisCL environments (`examples/canonical/layer/.venv`, `examples/studies/layer-shallow-source/.venv`, `reference_solvers/.venv` with `pyfk==0.3.0`, `numpy==1.26.4`, `scipy==1.13.1`, `obspy==1.5.2`, `cython==0.29.37`, `setuptools==69.5.1`) are installed, pass `reference_solvers/tests/check.py`, and end-to-end SEM-vs-PyFK/SeisCL runs (`examples/canonical/layer/compare.sh`, `examples/studies/layer-shallow-source/compare.sh`, `examples/studies/layer-surface-source-cpp/compare_theory.sh`, and `results/sls/convergence.py pml_scan wide_decomp`) are verified. Note that PyFK's `sdep=1 m, rdep=0 m` approximation exhibits late-time (`t > 3 s`) `suppression_sigma=8.0` un-damping blow-up, so `layer-surface-source-cpp` is validated over `[0, 2) s` (and remains accurate through `[0, 3) s`).
    - Plotting scripts (`examples/_shared/plot_compare.py`, `results/periodic/report.py`, `examples/studies/halfspace-50x50x25/summarize_reference_convergence.py`) prefer `gnuplot` (`pngcairo` / `svg`), falling back to optional `matplotlib` only if `gnuplot` is unavailable. `.venv` intentionally omits `matplotlib`.

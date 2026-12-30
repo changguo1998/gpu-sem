@@ -7,10 +7,7 @@ Sub-studies:
   2. ``wide_decomp``: Expanded 26x18x18 km physical interior separating
      timestep dispersion (dt=16.67 ms vs 8.33 ms), C-PML thickness (5 vs 7
      layers), and spatial refinement (``joint_fine``, h=2/3 km, dt=8.33 ms).
-  3. ``surface_wide``: Expanded 34x34x15 mesh with 5-layer C-PML for the
-     layered and homogeneous viscoelastic half-space models to diagnose the
-     pt2 (2.54 km) residual shift after the SLS memory-stress update fix.
-  4. ``surface``: FP64 free-surface stations vs two PyFK wavenumber spacings.
+  3. ``surface``: FP64 free-surface stations vs two PyFK wavenumber spacings.
 
 Runs single-GPU CUDA solves in temporary directories under ``tmp/``
 and cleans each workspace immediately after extracting receiver traces.
@@ -36,12 +33,6 @@ from tools.gmsh_to_hdf5 import extract_topology, write_topology
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SLS_DIR = Path(__file__).resolve().parent
-SURFACE_ARCHIVE_FILES = (
-    "halfspace.npz",
-    "halfspace-reference.npz",
-    "layer.npz",
-    "layer-reference.npz",
-)
 
 
 def _resolve_solver(binary_name: str) -> Path:
@@ -71,17 +62,6 @@ def _require_reference_python() -> Path:
             "or set REFERENCE_SOLVER_PYTHON."
         )
     return candidate
-
-
-def _require_surface_archives(archive_dir: Path) -> None:
-    missing = [name for name in SURFACE_ARCHIVE_FILES if not (archive_dir / name).is_file()]
-    if missing:
-        missing_list = ", ".join(missing)
-        raise FileNotFoundError(
-            f"Missing archived PyFK surface_wide files in {archive_dir}: {missing_list}. "
-            "Archived PyFK .npz files are not stored in the repository; pass "
-            "--archive-dir <dir> or run only pml_scan / wide_decomp."
-        )
 
 
 def _compute_reference_seiscl(
@@ -446,41 +426,26 @@ SURFACE_MODELS = {
 }
 
 
-def _run_surface_wide_case(
-    name: str, cache_dir: Path, archive_dir: Path = SLS_DIR, work_parent: Path | None = None
+def _run_surface_case(
+    name: str, cache_dir: Path, work_parent: Path | None = None
 ) -> dict[str, np.ndarray]:
-    """Run generated or archived half-space geometry with five absorbing layers."""
+    """Run generated half-space geometry with five absorbing layers."""
     cache_path = cache_dir / f"{name}.npz"
     if cache_path.is_file():
         return dict(np.load(cache_path))
 
-    generated = name in SURFACE_MODELS
-    # Use identical mesh and source placement for all generated cases.
-    if generated:
-        orig_source = np.array([5000.0, 5000.0, 750.0])
-        orig_offsets = np.array([[distance, 0.0, -750.0] for distance in (1000.0, 2000.0, 3000.0)])
-    else:
-        base_npz = np.load(
-            archive_dir / ("layer.npz" if name == "layer_wide" else "halfspace.npz")
-        )
-        orig_source = base_npz["source"]
-        orig_offsets = base_npz["xyz"] - orig_source[None, :]
+    orig_source = np.array([5000.0, 5000.0, 750.0])
+    orig_offsets = np.array([[distance, 0.0, -750.0] for distance in (1000.0, 2000.0, 3000.0)])
 
     dx_m = 10000.0 / 22.0
-    extra_xy_per_side = 10 if generated else 6
+    extra_xy_per_side = 10
     nx_new = ny_new = 22 + 2 * extra_xy_per_side
-    nz_new = 22 if generated else 15
+    nz_new = 22
     lx_new = nx_new * dx_m
     ly_new = ny_new * dx_m
-    if generated or name == "layer_wide":
-        lz_new = 500.0 + (nz_new - 1) * 450.0
-        z_coords = np.concatenate(([0.0], np.linspace(500.0, lz_new, nz_new, dtype=np.float64)))
-        interface_line = "LAYER_INTERFACE_DEPTH_M = 500.0\n"
-    else:
-        dz_uniform = 5000.0 / 11.0
-        lz_new = nz_new * dz_uniform
-        z_coords = np.linspace(0.0, lz_new, nz_new + 1, dtype=np.float64)
-        interface_line = ""
+    lz_new = 500.0 + (nz_new - 1) * 450.0
+    z_coords = np.concatenate(([0.0], np.linspace(500.0, lz_new, nz_new, dtype=np.float64)))
+    interface_line = "LAYER_INTERFACE_DEPTH_M = 500.0\n"
     x_coords = np.linspace(0.0, lx_new, nx_new + 1, dtype=np.float64)
     y_coords = np.linspace(0.0, ly_new, ny_new + 1, dtype=np.float64)
     shift_xy = extra_xy_per_side * dx_m
@@ -490,41 +455,22 @@ def _run_surface_wide_case(
         float(orig_source[2]),
     )
 
-    # The legacy archive has a distinct material profile.
-    q_kappa_expr = "20.0"
-    layer_rows = None
-    material_profile = ""
-    if name == "layer_wide":
-        vp_top, vs_top, rho_top = 2500.0, 1500.0, 2200.0
-        q_mu_expr = "lambda depth: np.where(depth <= 500.0 + 1.0e-6, 40.0, 70.0)"
-    elif name == "halfspace_wide":
-        vp_top, vs_top, rho_top = 5000.0, 3000.0, 2700.0
-        q_mu_expr = "20.0"
-    else:
-        layers = SURFACE_MODELS[name]
-        interfaces = np.cumsum([layer[0] for layer in layers[:-1]]) * 1000
-        # Cells are ordered with x fastest, then y, then depth.
-        depth_indices = [
-            0,
-            *(int(np.flatnonzero(np.isclose(z_coords, depth))[0]) for depth in interfaces),
-        ]
-        layer_rows = [index * nx_new * ny_new for index in depth_indices]
-        material_profile = f"""
+    layers = SURFACE_MODELS[name]
+    interfaces = np.cumsum([layer[0] for layer in layers[:-1]]) * 1000
+    # Cells are ordered with x fastest, then y, then depth.
+    depth_indices = [
+        0,
+        *(int(np.flatnonzero(np.isclose(z_coords, depth))[0]) for depth in interfaces),
+    ]
+    layer_rows = [index * nx_new * ny_new for index in depth_indices]
+    material_profile = f"""
 layers = np.array({layers!r})
 def material(depth, column):
     return layers[np.searchsorted({interfaces.tolist()!r}, depth, side="right"), column]
 """
-        q_mu_expr = "lambda depth: material(depth, 4)"
-        q_kappa_expr = "lambda depth: material(depth, 5)"
-    if generated:
-        velocity_p, velocity_s, density = [
-            f"1000.0 * material(z_m, {column})" for column in (2, 1, 3)
-        ]
-    else:
-        velocity_p, velocity_s, density = [
-            f"np.where(z_m <= 500.0 + 1.0e-6, {top!r}, {base!r})"
-            for top, base in ((vp_top, 5000.0), (vs_top, 3000.0), (rho_top, 2700.0))
-        ]
+    q_mu_expr = "lambda depth: material(depth, 4)"
+    q_kappa_expr = "lambda depth: material(depth, 5)"
+    velocity_p, velocity_s, density = [f"1000.0 * material(z_m, {column})" for column in (2, 1, 3)]
     config_text = f"""
 import numpy as np
 title = {name!r}
@@ -534,14 +480,14 @@ nz_elements = {nz_new}
 lx = {lx_new!r}
 ly = {ly_new!r}
 lz = {lz_new!r}
-polynomial_order = {5 if generated else 4}
+polynomial_order = 5
 output_dt_s = 0.01
 total_duration_s = 2.5
 cfl_safety = 0.5
 log_stride = 100
 restart_dt_s = 0.0
 storage_limit_gb = 200.0
-n_ranks = {1 if generated else 16}
+n_ranks = 1
 pml_thickness = {{"xmin": 5, "xmax": 5, "ymin": 5, "ymax": 5, "zmin": 0, "zmax": 5}}
 source_x_m = {new_source[0]!r}
 source_y_m = {new_source[1]!r}
@@ -713,7 +659,7 @@ def _surface_rows(cache_dir, work_parent):
     rows = []
     for name, layers in SURFACE_MODELS.items():
         print(f"Starting {name}", flush=True)
-        data = _run_surface_wide_case(name, cache_dir, work_parent=work_parent)
+        data = _run_surface_case(name, cache_dir, work_parent=work_parent)
         _check_layer_times(data, layers)
         np.savez(cache_dir / f"{name}-layers.npz", layers=layers)
         subprocess.run(
@@ -771,18 +717,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "sections",
         nargs="*",
-        choices=["pml_scan", "wide_decomp", "surface_wide", "surface"],
-        help="Sub-studies to run (default: historical studies)",
+        choices=["pml_scan", "wide_decomp", "surface"],
+        help="Sub-studies to run (default: pml_scan and wide_decomp)",
     )
-    parser.add_argument("--archive-dir", type=Path, default=SLS_DIR)
     parser.add_argument("--output", type=Path, default=SLS_DIR / "convergence.csv")
     args = parser.parse_args(argv)
-    selected = set(args.sections) if args.sections else {"pml_scan", "wide_decomp", "surface_wide"}
+    selected = set(args.sections) if args.sections else {"pml_scan", "wide_decomp"}
 
-    if selected.intersection({"surface", "pml_scan", "wide_decomp"}):
-        _require_reference_python()
-    if "surface_wide" in selected:
-        _require_surface_archives(args.archive_dir)
+    _require_reference_python()
 
     tmp_base = PROJECT_ROOT / "tmp"
     tmp_base.mkdir(parents=True, exist_ok=True)
@@ -935,54 +877,6 @@ def main(argv: list[str] | None = None) -> int:
 
         if "surface" in selected:
             rows.extend(_surface_rows(cache_dir, work_parent))
-
-        if "surface_wide" in selected:
-            for name, base_name in (("halfspace_wide", "halfspace"), ("layer_wide", "layer")):
-                data = _run_surface_wide_case(
-                    name, cache_dir, archive_dir=args.archive_dir, work_parent=work_parent
-                )
-                ref_npz = np.load(args.archive_dir / f"{base_name}-reference.npz")
-                np.testing.assert_allclose(data["time_s"], ref_npz["time_s"], atol=1.0e-10)
-                np.testing.assert_allclose(
-                    data["xyz"] - data["source"],
-                    ref_npz["xyz"] - np.load(args.archive_dir / f"{base_name}.npz")["source"],
-                    atol=1.0e-4,
-                )
-                expected_times = ref_npz["times"]
-                if expected_times.ndim == 3 and data["tau_times"].ndim == 2:
-                    expected_times = expected_times[0]
-                np.testing.assert_allclose(
-                    data["tau_times"], expected_times, rtol=1.0e-10, atol=1.0e-12
-                )
-                for pt_idx in range(len(data["xyz"])):
-                    metrics = _trace_metrics(
-                        data["displacement"][:, pt_idx],
-                        ref_npz["pred"][:, pt_idx],
-                        data["time_s"],
-                        late_split_s=None,
-                    )
-                    rows.append(
-                        {
-                            "group": "surface_wide",
-                            "case": name,
-                            "reference": "PyFK",
-                            "point": pt_idx,
-                            "solver_dt_ms": float(data["solver_dt_s"]) * 1000.0,
-                            "rel_l2_percent": 100.0 * metrics["rel_l2"],
-                            "fitted_rel_l2_percent": 100.0 * metrics["fitted_rel_l2"],
-                            "early_l2_percent": float("nan"),
-                            "late_l2_percent": float("nan"),
-                            "scale": metrics["scale"],
-                            "corr": metrics["corr"],
-                            "lag_ms": metrics["lag_ms"],
-                        }
-                    )
-                    print(
-                        f"[surf_wid] {name:20s} pt{pt_idx}: "
-                        f"rel={100 * metrics['rel_l2']:.4f}% fit={100 * metrics['fitted_rel_l2']:.4f}% "
-                        f"scale={metrics['scale']:.5f} corr={metrics['corr']:.7f} lag={metrics['lag_ms']:+.3f}ms",
-                        flush=True,
-                    )
 
     fieldnames = [
         "group",
