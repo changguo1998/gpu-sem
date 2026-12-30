@@ -27,6 +27,7 @@ from examples._shared.finite_q_propagation import (  # noqa: E402
     evaluate_transfer_error,
 )
 from examples._shared.sem_output import find_station_index, load_station_output  # noqa: E402
+from examples._shared.sls_reference import check_coupled  # noqa: E402
 
 
 def _windowed_spectrum(
@@ -68,9 +69,9 @@ def validate_case(case_dir: Path) -> int:
         reference_hz = float(fields["tau_sigma"].attrs["f0_Hz"])
 
     elastic = load_station_output(case_dir / "elastic_output")
-    visco = load_station_output(case_dir / "viscoelastic_output")
+    viscoelastic = load_station_output(case_dir / "viscoelastic_output")
     time_s = np.asarray(elastic["time_s"], dtype=np.float64)
-    if not np.allclose(time_s, visco["time_s"], rtol=0.0, atol=1.0e-12):
+    if not np.allclose(time_s, viscoelastic["time_s"], rtol=0.0, atol=1.0e-12):
         raise ValueError("Elastic and viscoelastic station time axes differ")
 
     all_passed = True
@@ -97,11 +98,13 @@ def validate_case(case_dir: Path) -> int:
     for mode, component, speed_m_s, distances_m, amp_limit, phase_limit in modes:
         receivers = source_xyz + np.column_stack([distances_m, np.zeros((2, 2))])
         e_idx = [find_station_index(elastic, pt, tolerance_m=10.0) for pt in receivers]
-        v_idx = [find_station_index(visco, pt, tolerance_m=10.0) for pt in receivers]
+        v_idx = [find_station_index(viscoelastic, pt, tolerance_m=10.0) for pt in receivers]
         elastic_signals = np.asarray(elastic["displacement"], dtype=np.float64)[
             :, e_idx, component
         ].T
-        visco_signals = np.asarray(visco["displacement"], dtype=np.float64)[:, v_idx, component].T
+        visco_signals = np.asarray(viscoelastic["displacement"], dtype=np.float64)[
+            :, v_idx, component
+        ].T
         arrivals = source_peak_time_s + distances_m / speed_m_s
         print(f"=== coupled {mode} transfer (Q_mu=25, Q_kappa=35) ===")
         for factor in (0.75, 0.875, 1.0):
@@ -138,9 +141,9 @@ def validate_case(case_dir: Path) -> int:
             )
 
     # Viscoelastic constitutive checks on station stress/pressure/divergence.
-    v_stress = np.asarray(visco["stress"], dtype=np.float64)
-    v_pressure = np.asarray(visco["pressure"], dtype=np.float64).reshape(v_stress.shape[:2])
-    v_div = np.asarray(visco["divergence"], dtype=np.float64).reshape(v_stress.shape[:2])
+    v_stress = np.asarray(viscoelastic["stress"], dtype=np.float64)
+    v_pressure = np.asarray(viscoelastic["pressure"], dtype=np.float64).reshape(v_stress.shape[:2])
+    v_div = np.asarray(viscoelastic["divergence"], dtype=np.float64).reshape(v_stress.shape[:2])
     pressure_from_stress = -(v_stress[..., 0] + v_stress[..., 1] + v_stress[..., 2]) / 3.0
     pressure_consistency = float(
         np.linalg.norm(v_pressure - pressure_from_stress)
@@ -155,9 +158,9 @@ def validate_case(case_dir: Path) -> int:
 
     # Frequency-domain complex bulk modulus ratio at P_NEAR.
     p_near_idx = find_station_index(
-        visco, source_xyz + np.array([5000.0, 0.0, 0.0]), tolerance_m=10.0
+        viscoelastic, source_xyz + np.array([5000.0, 0.0, 0.0]), tolerance_m=10.0
     )
-    strain_station_idx = np.asarray(visco["strain_station_index"], dtype=np.int32)
+    strain_station_idx = np.asarray(viscoelastic["strain_station_index"], dtype=np.int32)
     p_near_strain = int(np.flatnonzero(strain_station_idx == p_near_idx)[0])
     arrival_p_near = source_peak_time_s + 5000.0 / vp_m_s
     p_spec = _windowed_spectrum(
@@ -177,6 +180,9 @@ def validate_case(case_dir: Path) -> int:
         f"phase_err={bulk_err.phase_error_rad:.4f} rad (lim 0.05) {'PASS' if bulk_err.passed else 'FAIL'}"
     )
 
+    with h5py.File(case_dir / "model.h5") as model, h5py.File(case_dir / "config.h5") as config:
+        print("Small-domain waveform diagnostic (waveform gate: sls-coupled-waveform)")
+        check_coupled(model["field/cell"], config["source"], viscoelastic)
     print(f"VERDICT: {'PASS' if all_passed else 'FAIL'}")
     return 0 if all_passed else 1
 

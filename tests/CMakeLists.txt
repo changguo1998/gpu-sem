@@ -148,6 +148,12 @@ if(MPI_FOUND)
                                                             MPI::MPI_CXX ${HDF5_C_LIBRARIES})
     target_compile_features(test_mms_variable_elastic PRIVATE cxx_std_17)
     if(SEM_DOUBLE_PRECISION)
+        add_executable(test_mms_viscoelastic test_mms_viscoelastic.cpp)
+        target_include_directories(test_mms_viscoelastic
+                                   PRIVATE ${CMAKE_SOURCE_DIR}/forward/share/include)
+        target_link_libraries(test_mms_viscoelastic PRIVATE sem_visco sem_shared)
+        target_compile_features(test_mms_viscoelastic PRIVATE cxx_std_17)
+        target_compile_options(test_mms_viscoelastic PRIVATE -O3)
         add_test(
             NAME "Variable-coefficient order-5 elastic MMS satisfies initial and dynamic bounds"
             COMMAND $<TARGET_FILE:test_mms_variable_elastic> "[mms]")

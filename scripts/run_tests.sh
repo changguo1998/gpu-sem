@@ -12,6 +12,7 @@
 #   seven-group  FP64 seven-group scientific verification suite (1, 2, 3, 4a-c, 5, 6, 7)
 #   studies      Standard parameter studies (layer-shallow-source, halfspace-50x50x25, ...)
 #   results      Opt-in heavy convergence/interface suites (results/)
+#   sls          Opt-in station-only SLS domain and refinement sweeps
 #   meshsize     Opt-in five-grid meshsize study (examples/studies/meshsize)
 #
 # Aliases:
@@ -59,7 +60,7 @@ Usage: bash scripts/run_tests.sh [OPTIONS]
 Options:
   --suite SUITE[,SUITE...]  Suites to run (default: quick)
                             Suites:  unit, check, canonical, verification,
-                                     seven-group, studies, results, meshsize
+                            seven-group, studies, results, sls, meshsize
                             Aliases: quick (unit,check)
                                      standard (unit,check,canonical,verification,seven-group)
                                      all (unit,check,canonical,verification,seven-group,studies)
@@ -218,10 +219,14 @@ register_entry "verification" "free-surface-rayleigh" "bin-debug" "Analytical Ra
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/verification/free-surface-rayleigh/forward.sh ${DEFAULT_VERIF_BACKEND}"
 register_entry "verification" "visco-interface" "bin-debug" "Viscoelastic planar interface complex Zoeppritz" \
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/verification/visco-interface/forward.sh ${DEFAULT_VERIF_BACKEND}"
+register_entry "verification" "sls-material-band" "none" "Causal Q bands and independent point-force reference" \
+	"'${PYTHON_BIN}' -m results.sls.material_band"
 register_entry "verification" "finite-q-s" "bin-debug" "Finite Q_mu shear attenuation and dispersion" \
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/verification/finite-q-s/run.sh ${BACKEND}"
 register_entry "verification" "finite-q-p" "bin-debug" "Finite Q_kappa bulk attenuation and dispersion" \
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/verification/finite-q-p/run.sh ${BACKEND}"
+register_entry "verification" "sls-coupled-waveform" "bin-fp64" "Full-space coupled station waveforms" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -m results.sls.propagation \"\${RUN_LOG_DIR}/coupled-waveform\" waveform ${DEFAULT_VERIF_BACKEND}"
 register_entry "verification" "finite-q-coupled" "bin-debug" "Coupled finite-(Q_mu, Q_kappa) attenuation & pressure" \
 	"SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/verification/finite-q-coupled/run.sh ${BACKEND}"
 register_entry "verification" "cpml-nonuniform" "bin-debug" "Non-uniform stretched C-PML accuracy & 20 s stability" \
@@ -262,6 +267,22 @@ register_entry "studies" "halfspace-50x50x25" "gpu-debug" "Large half-space (50x
 	"SEM_REUSE_OUTPUT=0 SEM_REUSE_PREPROCESSED=0 SEM_BIN_DIR='${PROJECT_ROOT}/bin-debug' bash examples/studies/halfspace-50x50x25/run.sh"
 
 # Suite: results (opt-in heavy convergence & interface studies)
+register_entry "sls" "sls-boundary" "bin-release-mpi" "Station-only CPU MPI boundary diagnostics" \
+	"bash scripts/with_mem_limit.sh -- '${PYTHON_BIN}' -u -m results.sls.propagation \"\${RUN_LOG_DIR}/boundary\" mpi"
+register_entry "sls" "sls-wide-low" "bin-fp64" "Station-only 0.5-2 Hz SLS propagation" \
+	"OPENBLAS_NUM_THREADS=1 bash scripts/with_mem_limit.sh -- '${PYTHON_BIN}' -u -m results.sls.propagation \"\${RUN_LOG_DIR}/wide-low\" wide-low"
+register_entry "sls" "sls-wide-high" "bin-fp64" "Station-only 2-3 Hz SLS propagation" \
+	"OPENBLAS_NUM_THREADS=1 bash scripts/with_mem_limit.sh -- '${PYTHON_BIN}' -u -m results.sls.propagation \"\${RUN_LOG_DIR}/wide-high\" wide-high"
+register_entry "sls" "sls-refine" "bin-fp64" "Station-only FP64 space and time refinement" \
+	"OPENBLAS_NUM_THREADS=1 bash scripts/with_mem_limit.sh -- '${PYTHON_BIN}' -u -m results.sls.refine_stations \"\${SEM_SLS_REFINE_DIR:-\${RUN_LOG_DIR}/refine}\""
+register_entry "results" "sls-mms" "build-debug-fp64" "Variable-coefficient SLS manufactured solution" \
+	"'${PYTHON_BIN}' -m results.sls.mms"
+register_entry "results" "sls-depth" "gpu-fp64" "Depth-dependent Q across CPU, MPI and CUDA" \
+	"'${PYTHON_BIN}' -m results.sls.station_cases \"\${RUN_LOG_DIR}/sls-depth\""
+register_entry "results" "sls-controls" "none" "SLS spectral controls on two receiver lines" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -m results.sls.spectrum"
+register_entry "results" "sls-history-stations" "gpu-fp64" "SLS historical meshes with station output" \
+	"'${PYTHON_BIN}' -m results.sls.propagation \"\${RUN_LOG_DIR}/sls-history\" cuda"
 register_entry "results" "elastic-interface" "gpu-release" "Normal-incidence density-jump interface (8/12/16 cubes)" \
 	"'${PYTHON_BIN}' results/elastic/interface.py"
 register_entry "results" "elastic-zoeppritz" "gpu-release" "Oblique elastic Zoeppritz & supercritical evanescent suite" \
@@ -348,7 +369,7 @@ expand_suites() {
 		quick) out+=("unit" "check") ;;
 		standard) out+=("unit" "check" "canonical" "verification" "seven-group") ;;
 		all) out+=("unit" "check" "canonical" "verification" "seven-group" "studies") ;;
-		unit | check | canonical | verification | seven-group | studies | results | meshsize)
+		unit | check | canonical | verification | seven-group | studies | results | sls | meshsize)
 			out+=("${token}")
 			;;
 		*)
