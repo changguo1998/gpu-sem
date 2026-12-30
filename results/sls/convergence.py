@@ -231,7 +231,7 @@ attenuation_reference_frequency_hz = 1.0
 
 
 def _extract_traces(
-    work_dir: Path, *, target_offsets_m: np.ndarray, expected_frames: int
+    work_dir: Path, *, target_offsets_m: np.ndarray, expected_frames: int, layer_rows=None
 ) -> dict[str, np.ndarray]:
     with h5py.File(work_dir / "config.h5", "r") as cfg:
         source_xyz = np.array(
@@ -246,11 +246,15 @@ def _extract_traces(
 
     with h5py.File(work_dir / "model.h5", "r") as model:
         cells = model["field/cell"]
-        if len(cells["tau_sigma"]) > 1 and any(
-            not np.allclose(cells[key][0], cells[key][-1], rtol=1e-12, atol=1e-12)
-            for key in ("tau_epsilon_mu", "tau_epsilon_kappa")
+        if (
+            layer_rows is not None
+            or len(cells["tau_sigma"]) > 1
+            and any(
+                not np.allclose(cells[key][0], cells[key][-1], rtol=1e-12, atol=1e-12)
+                for key in ("tau_epsilon_mu", "tau_epsilon_kappa")
+            )
         ):
-            rows = [0, len(cells["tau_sigma"]) - 1]
+            rows = layer_rows if layer_rows is not None else [0, len(cells["tau_sigma"]) - 1]
             tau_times = np.stack(
                 [
                     cells[f"tau_{key}"][rows].reshape(len(rows), -1, 3)[:, 0]
@@ -427,6 +431,11 @@ SURFACE_MODELS = {
     "shear_jump": [(0.5, 3.0, 5.0, 2.7, 50.0, 35.0), BASE_LAYER],
     "bulk_jump": [(0.5, 3.0, 5.0, 2.7, 25.0, 70.0), BASE_LAYER],
     "joint_jump": [(0.5, 1.5, 2.5, 2.2, 50.0, 70.0), BASE_LAYER],
+    "three_layer": [
+        (0.5, 1.5, 2.5, 2.2, 50.0, 70.0),
+        (0.9, 2.25, 3.75, 2.45, 37.5, 52.5),
+        BASE_LAYER,
+    ],
 }
 
 
@@ -439,7 +448,7 @@ def _run_surface_wide_case(
         return dict(np.load(cache_path))
 
     generated = name in SURFACE_MODELS
-    # Use identical mesh and source placement for all four generated cases.
+    # Use identical mesh and source placement for all generated cases.
     if generated:
         orig_source = np.array([5000.0, 5000.0, 750.0])
         orig_offsets = np.array([[distance, 0.0, -750.0] for distance in (1000.0, 2000.0, 3000.0)])
@@ -476,6 +485,8 @@ def _run_surface_wide_case(
 
     # The legacy archive has a distinct material profile.
     q_kappa_expr = "20.0"
+    layer_rows = None
+    material_profile = ""
     if name == "layer_wide":
         vp_top, vs_top, rho_top = 2500.0, 1500.0, 2200.0
         q_mu_expr = "lambda depth: np.where(depth <= 500.0 + 1.0e-6, 40.0, 70.0)"
@@ -484,12 +495,29 @@ def _run_surface_wide_case(
         q_mu_expr = "20.0"
     else:
         layers = SURFACE_MODELS[name]
-        _, vs_top, vp_top, rho_top, shear_quality, bulk_quality = layers[0]
-        vp_top *= 1000
-        vs_top *= 1000
-        rho_top *= 1000
-        q_mu_expr = f"lambda depth: np.where(depth < 500., {shear_quality}, {layers[-1][4]})"
-        q_kappa_expr = f"lambda depth: np.where(depth < 500., {bulk_quality}, {layers[-1][5]})"
+        interfaces = np.cumsum([layer[0] for layer in layers[:-1]]) * 1000
+        # Cells are ordered with x fastest, then y, then depth.
+        depth_indices = [
+            0,
+            *(int(np.flatnonzero(np.isclose(z_coords, depth))[0]) for depth in interfaces),
+        ]
+        layer_rows = [index * nx_new * ny_new for index in depth_indices]
+        material_profile = f"""
+layers = np.array({layers!r})
+def material(depth, column):
+    return layers[np.searchsorted({interfaces.tolist()!r}, depth, side="right"), column]
+"""
+        q_mu_expr = "lambda depth: material(depth, 4)"
+        q_kappa_expr = "lambda depth: material(depth, 5)"
+    if generated:
+        velocity_p, velocity_s, density = [
+            f"1000.0 * material(z_m, {column})" for column in (2, 1, 3)
+        ]
+    else:
+        velocity_p, velocity_s, density = [
+            f"np.where(z_m <= 500.0 + 1.0e-6, {top!r}, {base!r})"
+            for top, base in ((vp_top, 5000.0), (vs_top, 3000.0), (rho_top, 2700.0))
+        ]
     config_text = f"""
 import numpy as np
 title = {name!r}
@@ -518,12 +546,13 @@ f0_for_pml_hz = 1.0
 def stf_func(t_s):
     phase = np.pi * 1.0 * (t_s - 1.0)
     return source_force_amplitude_n * (1.0 - 2.0 * phase**2) * np.exp(-(phase**2))
+{material_profile}
 def vp_m_s(x_m, y_m, z_m):
-    return np.where(z_m <= 500.0 + 1.0e-6, {vp_top!r}, 5000.0)
+    return {velocity_p}
 def vs_m_s(x_m, y_m, z_m):
-    return np.where(z_m <= 500.0 + 1.0e-6, {vs_top!r}, 3000.0)
+    return {velocity_s}
 def density_kg_m3(x_m, y_m, z_m):
-    return np.where(z_m <= 500.0 + 1.0e-6, {rho_top!r}, 2700.0)
+    return {density}
 q_mu = {q_mu_expr}
 q_kappa = {q_kappa_expr}
 n_sls = 3
@@ -560,7 +589,9 @@ attenuation_reference_frequency_hz = 1.0
             subprocess.run(
                 [str(solver_path), "--output-dir", "output"], cwd=work_dir, check=True, text=True
             )
-            data = _extract_traces(work_dir, target_offsets_m=orig_offsets, expected_frames=250)
+            data = _extract_traces(
+                work_dir, target_offsets_m=orig_offsets, expected_frames=250, layer_rows=layer_rows
+            )
     finally:
         if use_default_root:
             try:
