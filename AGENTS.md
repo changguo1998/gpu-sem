@@ -74,5 +74,6 @@ Engineering conventions, module contracts, and documentation index for the repos
 
 - **Toolchain**: `source scripts/env.sh` loads pinned Spack packages (`openmpi@5.0.10`, `cuda@13.2.1` optional, `hdf5@1.14.6`, `eigen@3.4.0`, `metis@5.1.0`, `llvm@22.1.5`).
 - **Tiers & entry point**: L0 unit tests (`pytest`, Catch2); L1 small component integration (HDF5 round-trip, element kernels, MPI halo, CUDA residuals, station recorder, VTK tools); L2 canonical examples (`examples/canonical/{halfspace,layer,fullspace-cubic}`); L3 analytical verification (`examples/verification/`, including `seven_group_suite.py`) and parameter studies (`examples/studies/`). Use `scripts/run_tests.sh` (`--list`, `--suite quick|standard|all|seven-group|...`, `--case`) as the unified automated runner; `scripts/run_all_examples.sh` remains available for canonical pipelines.
+- **默认计算方式**：除非专门验证 CPU、FP64、MPI 等计算配置，否则默认优先使用 GPU＋FP32 进行计算。
 - **Precision comparisons**: Fix mesh, timestep, physics, and output schema when comparing FP32 vs FP64 (prefer FP64 snapshots to avoid write-time rounding).
 - **Verification records**: Record acceptance thresholds, benchmark test results, and validation boundaries in [docs/verification-report.md](docs/verification-report.md) — do not store raw simulation data or benchmark reports in `AGENTS.md`.
