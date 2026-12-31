@@ -163,7 +163,18 @@ def partition(directory, kind, count, control, mode):
     return points, force, source, specs, locations, bounds
 
 
-def solve(output, kind, count, mode, control=False, half=False, steps=None, precision="bin"):
+def solve(
+    output,
+    kind,
+    count,
+    mode,
+    control=False,
+    half=False,
+    steps=None,
+    precision="bin",
+    *,
+    material=None,
+):
     output.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as temporary:
@@ -173,6 +184,8 @@ def solve(output, kind, count, mode, control=False, half=False, steps=None, prec
         points, force, source, specs, locations, bounds = partition(
             directory, kind, count, control, mode
         )
+        if material:
+            initialize = material(directory / "partitions/partition_0.h5", kind, mode, points)
         solver_dt = (0.002 if kind == "tilted" else 0.0004) / (2 if half else 1)
         duration = {"tilted": 2, "sphere": 5.5, "canyon": 5}[kind]
         times = np.arange((steps or round(duration / solver_dt)) + 1) * solver_dt
@@ -230,7 +243,14 @@ def solve(output, kind, count, mode, control=False, half=False, steps=None, prec
         with (output / "solver.log").open("w") as log:
             if source:
                 subprocess.run(
-                    [binary / "sem_solver_elastic_cuda"],
+                    [
+                        binary
+                        / (
+                            "sem_solver_viscoelastic_cuda"
+                            if material
+                            else "sem_solver_elastic_cuda"
+                        )
+                    ],
                     cwd=directory,
                     stdout=log,
                     stderr=subprocess.STDOUT,
@@ -243,7 +263,8 @@ def solve(output, kind, count, mode, control=False, half=False, steps=None, prec
                     child,
                     subprocess.Popen(
                         [
-                            binary / "sem_elastic_packet_cuda",
+                            binary
+                            / ("sem_interface_cuda" if material else "sem_elastic_packet_cuda"),
                             str(child.fileno()),
                             "--stations-only",
                         ],
@@ -254,7 +275,7 @@ def solve(output, kind, count, mode, control=False, half=False, steps=None, prec
                     ) as process,
                 ):
                     child.close()
-                    for values in initial(kind, mode, points):
+                    for values in initialize() if material else initial(kind, mode, points):
                         parent.sendall(values)
                     parent.shutdown(socket.SHUT_WR)
                     if process.wait():

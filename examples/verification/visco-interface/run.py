@@ -544,6 +544,7 @@ def propagate(
     initial_state,
     *,
     stations_only=False,
+    archive=None,
 ):
     """Run one single-rank packet, optionally returning full fields in memory."""
     nx_elements, ny_elements, nz_elements = dimensions
@@ -713,6 +714,12 @@ def propagate(
                 raise RuntimeError("Interface solver failed")
         if set((work_dir / "output").iterdir()) != {work_dir / "output/stations.h5"}:
             raise RuntimeError("Expected only stations.h5")
+        if archive is not None:
+            import shutil
+
+            archive.mkdir(parents=True, exist_ok=True)
+            shutil.copy(work_dir / "output/stations.h5", archive)
+            print("input bytes", sum(path.stat().st_size for path in work_dir.glob("**/*.h5")))
         station_data = load_station_output(work_dir / "output")
     return (*diagnostics, station_data)
 

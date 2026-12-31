@@ -3,7 +3,11 @@
 import argparse
 
 import numpy as np
-from run import ViscoelasticMedium, _resolve_solver, propagate
+
+if __package__:
+    from .run import ViscoelasticMedium, _resolve_solver, propagate
+else:
+    from run import ViscoelasticMedium, _resolve_solver, propagate
 from scipy.optimize import brentq, root
 
 from preprocess.gll_geometry import gll_quadrature_points, gll_weights
@@ -101,9 +105,9 @@ def depth_profile(mode, horizontal, first, second, depth, upper):
     return profile, derivative
 
 
-def initial_packet(mode, roots, horizontal_positions, depth, upper):
+def initial_packet(mode, roots, horizontal_positions, depth, upper, layers=None):
     # Evaluate the separable Fourier sum on the x-z section before expanding along y.
-    horizontal = roots[:, 0]
+    horizontal = roots[:, 0] if layers is None else roots[0]
     omega = 2 * np.pi * FREQUENCIES
     phases = np.exp(1j * np.outer(horizontal_positions, horizontal)) * WEIGHTS
 
@@ -112,8 +116,13 @@ def initial_packet(mode, roots, horizontal_positions, depth, upper):
             len(phases), *values.shape[1:]
         )
 
-    profiles, derivatives = map(
-        np.asarray, zip(*[depth_profile(mode, *parameters, depth, upper) for parameters in roots])
+    profiles, derivatives = (
+        roots[1:]
+        if layers is not None
+        else map(
+            np.asarray,
+            zip(*[depth_profile(mode, *parameters, depth, upper) for parameters in roots]),
+        )
     )
     motion = [synthesize(profiles * (-1j * omega[:, None, None]) ** power) for power in range(3)]
     gradient = 1j * horizontal[:, None, None] * profiles
@@ -130,7 +139,12 @@ def initial_packet(mode, roots, horizontal_positions, depth, upper):
         axis=-1,
     )
     memory = np.empty((len(phases), len(depth), 3, 6))
-    for mask, medium in ((upper, UPPER), (~upper, LOWER)):
+    materials = (
+        ((upper, UPPER), (~upper, LOWER))
+        if layers is None
+        else [(upper == index, medium) for index, medium in enumerate(layers)]
+    )
+    for mask, medium in materials:
         if not mask.any():
             continue
         relaxation, _, _, shear_weights, bulk_weights, shear, _, bulk = medium.sls_parameters()
@@ -143,12 +157,13 @@ def initial_packet(mode, roots, horizontal_positions, depth, upper):
     return motion, memory, synthesize(strain)
 
 
-def simulate(mode, roots, solver_path):
+def simulate(mode, roots, solver_path, *, layers=None, solver_dt=0.002, steps=None, archive=None):
+    center = CENTER_M if layers is None else 20000.0
     order = 5
     points = gll_quadrature_points(order)
     weights = gll_weights(points, order)
     spacing = 500.0
-    dimensions = (104, 1, 20)
+    dimensions = (104, 1, 20) if layers is None else (128, 1, 32)
     cell_x, cell_y, cell_z = np.indices(dimensions).reshape(3, -1)
     cell_count = len(cell_x)
     shape = (cell_count,) + (order + 1,) * 3
@@ -165,27 +180,39 @@ def simulate(mode, roots, solver_path):
         (indices[0], indices[1] % order, indices[2]),
         (dimensions[0] * order + 1, order, dimensions[2] * order + 1),
     ).astype(np.int32)
-    upper_cells = (cell_z * spacing < THICKNESS) | (mode == "Rayleigh")
+    if layers is None:
+        materials = (UPPER, LOWER)
+        layer_ids = ((cell_z * spacing >= THICKNESS) & (mode != "Rayleigh")).astype(int)
+    else:
+        materials = layers
+        layer_ids = np.minimum(cell_z // 3, 2)
 
-    def material(top, bottom):
-        return np.broadcast_to(np.where(upper_cells[:, None, None, None], top, bottom), shape)
+    def material(name):
+        values = np.array([getattr(item, name) for item in materials], float)
+        return np.broadcast_to(values[layer_ids, None, None, None], shape)
 
-    density = material(UPPER.density_kg_m3, LOWER.density_kg_m3).astype(float)
-    velocity_p = material(UPPER.vp_ref_m_s, LOWER.vp_ref_m_s).astype(float)
-    velocity_s = material(UPPER.vs_ref_m_s, LOWER.vs_ref_m_s).astype(float)
-    top, bottom = UPPER.sls_parameters(), LOWER.sls_parameters()
+    density = material("density_kg_m3")
+    velocity_p = material("vp_ref_m_s")
+    velocity_s = material("vs_ref_m_s")
+    params = [item.sls_parameters() for item in materials]
+
+    def parameter(index):
+        return np.array([item[index] for item in params])[layer_ids]
+
     relaxation_times = [
-        np.broadcast_to(
-            np.where(upper_cells[:, None, None, None, None], top[i], bottom[i]), shape + (3,)
-        )
-        for i in range(3)
+        np.broadcast_to(parameter(i)[:, None, None, None, :], shape + (3,)) for i in range(3)
     ]
     jacobian = (spacing / 2) ** 3
     mass = density * jacobian * np.einsum("i,j,k->ijk", weights, weights, weights)
     stations = [
-        dict(name=f"S{i}", x_m=CENTER_M + distance, y_m=spacing / 2, z_m=0.0)
+        dict(name=f"S{i}", x_m=center + distance, y_m=spacing / 2, z_m=0.0)
         for i, distance in enumerate(OFFSETS)
     ]
+    if layers is not None:
+        stations.extend(
+            dict(name=f"D{i}", x_m=center + OFFSETS[4], y_m=spacing / 2, z_m=i * spacing)
+            for i in range(1, 9)
+        )
     locations = locate_stations(stations, coords, velocity_p, velocity_s, density, order)
 
     # Keep separate strain and memory values on the two sides of the Love interface.
@@ -195,7 +222,9 @@ def simulate(mode, roots, solver_path):
     upper = (np.repeat(np.arange(dimensions[2]), order + 1) * spacing < THICKNESS) | (
         mode == "Rayleigh"
     )
-    motion, memory, strain = initial_packet(mode, roots, positions - CENTER_M, depths, upper)
+    if layers is not None:
+        upper = np.minimum(np.arange(len(depths)) // 18, 2)
+    motion, memory, strain = initial_packet(mode, roots, positions - center, depths, upper, layers)
     _, unique = np.unique(node_ids.ravel(), return_index=True)
     initial = [field[horizontal_index[unique], depth_index[unique]] for field in motion]
     initial.extend([memory[horizontal_index, depth_index], strain[horizontal_index, depth_index]])
@@ -205,9 +234,9 @@ def simulate(mode, roots, solver_path):
         order,
         dimensions,
         np.multiply(dimensions, spacing),
-        0.002,
-        10000,
-        5,
+        solver_dt,
+        steps or round(20 / solver_dt),
+        round(0.01 / solver_dt),
         locations,
         coords,
         node_ids,
@@ -217,11 +246,12 @@ def simulate(mode, roots, solver_path):
         density,
         velocity_p,
         velocity_s,
-        np.where(upper_cells, top[5], bottom[5]),
-        np.where(upper_cells, top[6], bottom[6]),
+        parameter(5),
+        parameter(6),
         relaxation_times,
         initial,
         stations_only=True,
+        archive=archive,
     )[-1]
 
 

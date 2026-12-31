@@ -6,11 +6,11 @@ from scipy.special import eval_legendre, h1vp, hankel1, jvp, spherical_jn, spher
 from .geometry import receivers
 
 
-def canyon_field(frequency, angle, degree):
+def canyon_field(frequency, angle, degree, shear_speed=2.5):
     points = receivers("canyon") / 1000
     radial = np.linalg.norm(points[:, [0, 2]], axis=1)
     azimuth = np.arctan2(points[:, 2], points[:, 0])
-    wavenumber = 2 * np.pi * frequency[:, None] / 2.5
+    wavenumber = 2 * np.pi * frequency[:, None] / shear_speed
     incidence = np.deg2rad(angle) - np.pi / 2
     result = sum(
         np.exp(

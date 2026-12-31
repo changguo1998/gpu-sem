@@ -29,8 +29,12 @@ def sample(stop, peaks):
         stop.wait(0.2)
 
 
-def main(root):
-    for kind, count, mode in [("canyon", 24, 30), ("sphere", 16, "P"), ("tilted", 30, "normal")]:
+def main(root, runner=solve, cases=None):
+    for kind, count, mode in cases or [
+        ("canyon", 24, 30),
+        ("sphere", 16, "P"),
+        ("tilted", 30, "normal"),
+    ]:
         peaks = [0, 0]
         stop = threading.Event()
         monitor = threading.Thread(target=sample, args=(stop, peaks))
@@ -39,7 +43,7 @@ def main(root):
         try:
             for steps in (50, 300):
                 output = root / f"{kind}-{steps}"
-                solve(output, kind, count, mode, steps=steps)
+                runner(output, kind, count, mode, steps=steps)
                 elapsed.append(
                     float(
                         re.search(r"steps in ([0-9.]+)s", (output / "solver.log").read_text())[1]

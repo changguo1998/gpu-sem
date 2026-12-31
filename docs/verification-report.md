@@ -4,6 +4,49 @@ Standalone record of acceptance thresholds, verified analytical benchmark result
 
 No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; every benchmark can be reproduced with the commands listed below.
 
+## 2026 年 12 月 31 日 P3 黏弹性复杂几何与高阶面波
+
+### 参考解与资源预检
+
+严格运行记录位于 `log/test_runs/run_20261231_181038_2DxrIR/`，两项目标均通过，没有跳过，临时目录和跟踪文件检查均为 clean。另有 6 项判据和模态测试通过。
+
+| 编号 | 最大网格 | 每步耗时（ms） | 整卡显存（MiB） | 主机 RSS（MiB） | 临时输入（GB） |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 30° 斜面 | 23.85 | 2985 | 2838 | 2.61 |
+| 2 | 96 段峡谷 | 4.31 | 1544 | 1404 | 0.49 |
+| 3 | 球面每边 16 单元 | 106.14 | 9422 | 16400 | 11.84 |
+| 4 | 多层 Rayleigh 第一高阶 | 3.53 | 1440 | 1055 | 0.21 |
+
+同一模型分别推进 50 和 300 步，以求解器计时差除以 250。整卡占用含其他进程。测量期间关闭波场和重启，仅输出无压缩 FP64 检波器。
+
+1. 斜面无损互易张量首次径向偏差 0.2604%，超过 0.2%。Johnson 积分改用端点变量替换，并按到时分段积分阶跃响应与震源导数，四分量最大差异降至 0.01114%。有损 PyFK 积分加密最大变化 0.00583%。
+1. 峡谷和球形异常体分别核对级数 32／40 阶、周期 32／64 s、截频 4／5 Hz。相对峡谷散射及球体损耗增量的最大变化为 0.02468% 以内。旧弹性 SP 散度半步长变化全频为 1.08593%，0～3 Hz 为 0.00888%。P3 仅该项按带内 0.5% 验收，全频值保留诊断。P2 结论不变。
+1. 两层各厚 1.5 km 的覆盖层及半空间中，Rayleigh、Love 基阶与第一高阶均已核对复根残差、振型连续性和底部衰减。解析波形在 0.9、1、1.1 Hz 的相速度和衰减系数提取误差分别低于 0.00046%、0.039%，限值为 0.05%、0.5%。
+
+### 正式验证
+
+**39 次单卡 FP32 正演完成，4 个目标严格验收通过。SP 散度半步长变化仅在 0～3 Hz 内达标。** 记录位于 `log/test_runs/run_20261231_183254_t24diP/`，总用时 4 小时 31 分钟。失败和跳过均为零，临时目录与跟踪文件检查均为 clean。归档的 39 个 HDF5 文件全部为无压缩 FP64 检波器记录，无波场和重启文件。
+
+1. 斜面共 6 次，耗时 252 s。沿用 P2 几何及两种点力，Qμ、Qκ 为 25、35，主频与参考频率为 2 Hz。相对 PyFK 互易解，径向和法向逐分量最大误差 0.04715%，相关系数均 ≥0.999。旋转差最大 0.000151%，横向泄漏、牵引比分别满足 0.1%、2% 限值。
+1. 峡谷共 16 次，耗时 879 s。与 P2 相同的两种入射分别计算峡谷和平地，主频和参考频率均为 1 Hz，Qμ＝25、Qκ＝35。细网格两档时间步的逐台总场和散射最大误差为 0.02684%、0.05399%。垂直入射对称性和非 SH 分量泄漏通过 0.1% 限值。SH 结果仅检验剪切损耗。
+1. 多层面波共 8 次，耗时 434 s。两层覆盖层和基底的纵波速度依次为 3000、4000、5000 m/s，横波速度为 1500、2100、3000 m/s，密度为 2000、2300、2500 kg/m³，Qμ 为 25、40、60，Qκ 为 35、60、100。两种波型的基阶和第一高阶分别以 2、1 ms 推进 20 s。九台地表逐分量及中台下八台振型最大误差分别为 0.05404%、0.04266%。0.9、1、1.1 Hz 实测相速度和空间衰减最大误差分别为 0.001362%、0.04596%，限值为 0.5%、5%。半步长变化和极化泄漏分别满足 0.2%、0.1% 限值。
+1. 球形异常体共 9 次，耗时 14695 s。复用 P2 的 16 份 FP32 弹性记录。最细网格无损 S 入射有球复算通过逐台位移 0.1%、各散射通道整体 0.2% 的内核一致性检查。保持背景弹性，半径 1 km 的球内 Qμ＝25、Qκ＝35，主频和参考频率为 1 Hz。细网格两档步长的逐台总位移最大误差 0.58119%，散射位移及转换通道最大误差 1.69565%。有损球减弹性球的波形变化与对应理论差值比较，各通道整体误差最大 1.7613%，低于 10%。未覆盖背景也有损耗的球体散射。
+
+下表为固定 0.4 ms 的散射场整体相对 L₂。峡谷取 24、48、96 弧段，球面每边取 8、12、16 个单元。所有通道误差随加密严格下降。
+
+| 编号 | 观测量 | 粗（%） | 中（%） | 细（%） |
+| --- | --- | --- | --- | --- |
+| 1 | 峡谷 0° | 0.5301 | 0.1329 | 0.0345 |
+| 2 | 峡谷 30° | 0.5279 | 0.1318 | 0.0332 |
+| 3 | 球 P 位移 | 1.8356 | 0.8207 | 0.4631 |
+| 4 | PP 散度 | 2.0398 | 0.9360 | 0.5433 |
+| 5 | PS 半旋度 | 2.0416 | 0.9081 | 0.5118 |
+| 6 | 球 S 位移 | 2.1242 | 0.9584 | 0.5481 |
+| 7 | SP 散度 | 2.1748 | 1.0226 | 0.6815 |
+| 8 | SS 半旋度 | 2.0591 | 0.9257 | 0.5450 |
+
+两类散射的对照、总场、散射逐台限值分别为 0.5%、2%、5%，总场相关系数 ≥0.999。细网格减半至 0.2 ms，总场与散射变化限值分别为 0.2%、0.5%。逐台分母下限取组内最大范数的 5%。SP 散度半步长变化全频最大 **1.20766%**，7／18 台超限。对两档记录作相同的全窗 0～3 Hz 傅里叶投影后最大 **0.01348%**，0／18 台超限。该投影仅用于 SP 步长判据，其余检查使用原始波形。本轮没有对有损球执行 FP64 正演，未独立确认全频超限的原因。
+
 ## 2026 年 12 月 30～31 日 P2 弹性复杂几何验证
 
 **斜面和峡谷通过，球形异常体的 SP 时间步复核在 FP32 下未通过，在 FP64 下通过。** 旋转单元的反定位、逆雅可比排列和共享面节点匹配在修复前均未通过。修复后，包含既有规则网格回归的 55 项检查通过。记录位于本地 `log/test_runs/p2-before.log` 和 `log/test_runs/p2-after.log`。C++ 与 Python 在旋转、拼接网格上核对节点位置，四阶八单元拼接得到 729 个唯一节点。旧非正交模型须重新预处理。
@@ -20,7 +63,7 @@ No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; e
 
 ### 正式计算
 
-单卡 FP32 完成 38 个配置，仅保存无压缩 FP64 检波器。严格验收记录位于 `log/test_runs/run_20261230_183058_eu2Y5o/`，峡谷复测位于 `log/test_runs/run_20261230_222147_tNWxsA/`。两轮均无跳过，临时目录和跟踪文件检查均为 clean。结论仅适用于本次弹性模型，未验证黏弹性复杂地形。
+单卡 FP32 完成 38 个配置，仅保存无压缩 FP64 检波器。严格验收记录位于 `log/test_runs/run_20261230_183058_eu2Y5o/`，峡谷复测位于 `log/test_runs/run_20261230_222147_tNWxsA/`。两轮均无跳过，临时目录和跟踪文件检查均为 clean。P2 结论仅适用于弹性模型。P3 补充验证了有限 Q 介质中的旋转斜面和半圆柱峡谷。
 
 1. 旋转斜面 Lamb 共 6 组。法向、径向力分别在 0°、15°、30° 下与 Johnson 解对照。地下台站径向及法向最大相对误差 0.261%，相关系数均不低于 0.999。旋转差最大 0.000264%，横向泄漏和地表牵引比分别通过 0.1% 和 2% 限值。
 1. 半圆柱峡谷 SH 共 16 组。首轮误将两岸 1.5 km 与 2 km 台站配对，粗网格对称误差达 36.47%。改为等距镜像配对后重算，垂直入射最大对称误差 0.000878%。两种入射的细网格及半步长逐台总场、散射最大误差分别为 0.0325%、0.0583%。
@@ -281,7 +324,7 @@ Rayleigh 波使用均匀半空间，Love 波使用厚 1 km 的低速层及高速
 | 1 | Rayleigh | 1399.589 | 8.66921×10⁻⁵ | 0.052142% | 0.001214% | 0.031211% |
 | 2 | Love | 1604.690 | 8.60413×10⁻⁵ | 0.044714% | 0.001001% | 0.024634% |
 
-结论限于上述各向同性模型、角度、波型和频点。未验证曲面界面、分层 Rayleigh 波、高阶面波或多进程传播。
+P1 结论限于上述各向同性模型、角度、波型和频点。P3 补充验证了弹性背景中的有限 Q 球形异常体，以及两层覆盖层加半空间模型中 Rayleigh 波和 Love 波的基阶与第一高阶。上述算例尚未验证多进程传播。
 
 ## 2026 年 12 月 30 日 SLS 稳定性与规模（P1）
 
@@ -843,7 +886,7 @@ Environment-ready cases intentionally left unexecuted due to runtime or scratch-
 
 ## Validation Boundaries & Known Limitations
 
-1. **Full-space error decomposition**: Reference-time handling errors are isolated, but residual discrepancies are not yet decomposed into source representation, spatial discretization, and boundary effects.
+1. **全空间误差分解**。早期弹性全空间对比已分离参考时间处理误差，尚未逐项量化震源离散、空间离散和边界对剩余误差的贡献。P0 的误差分解仅适用于相应的均匀有限 Q 算例。
 1. **Grid convergence studies**: Five-grid `meshsize` (`18³–28³`, 64 fixed receivers) shows monotonic decrease/plateau (`scale-fitted L2 = 0.0041 -> 0.0028 -> 0.0024 -> 0.0024 -> 0.0023`, `mean_l2 = 0.0039 -> 0.0030 -> 0.0027 -> 0.0026 -> 0.0026`); residual error at the finest grid is dominated by fixed timestep / PML width / source representation rather than mesh spacing.
 1. **Strict surface vs shallow source**: Strict `z = 0` free-surface point force to buried receiver is verified against reciprocity-transposed Johnson (1974) Lamb solution in `examples/verification/surface-lamb` (unfitted `rel_l2 = 5.20e-4–2.61e-3 (0.052%–0.261%)`, `corr = 0.999997–1.000000`, transverse leakage `<= 1.14e-4`). The strict surface-to-surface singular Lamb limit and refined reference checks for the 1 km baseline remain pending.
 1. **Layered interface sources**: PyFK rejects exact free-surface sources and uses a 1 m depth approximation for 0 m SEM cases. Exact 500 m interface point source was checked on 22×22×11 (0.15% vs PyFK 499.9/500.1 m); exact 1 km interface source on 50×50×25 is untested.
@@ -853,7 +896,7 @@ Environment-ready cases intentionally left unexecuted due to runtime or scratch-
 1. **Periodic plane-wave spatial convergence**: FP32 P-wave time-extrapolated error turns upward from 16³ to 24³ (observed order −0.28); FP64 (`--double`) eliminates this roundoff floor (`results/refinement/periodic.sh`: P `8³→24³` reaches `5.04e-7` with observed order `5.81`, S reaches `7.10e-6` with observed order `6.95`, 1D discrete modal difference `<= 3.653e-12`; `results/periodic/suite.sh`: observed 2nd-order Newmark temporal convergence `1.98–2.00` at `48³`). Oblique 3D P/S waves on smoothly deformed meshes with full non-diagonal `dxi_dx` and monotonic `N=2,3,4` spectral order convergence are verified in `examples/verification/oblique-deformed` (CUDA + 2/4/8-rank CPU MPI).
 1. **Large layered horizontal refinement**: Archived refined records end at 7.3 s; 7.3–10 s remains uncompared.
 1. **Non-uniform grid PML width**: Structured rectangular grids compute one PML width per face from actual outer element spans; asymmetric stretched meshes and 20 s stability are verified in `examples/verification/cpml-nonuniform` (`late/peak <= 1.5e-4`), and grazing-incidence reflections vs `expanded` are verified in `examples/verification/grazing` (`global=0.17%`, `max_station=1.68%`). Spatially varying PML width along a face remains unverified.
-1. **弹性与黏弹性界面范围**。弹性平面界面已验证 Zoeppritz 模式转换与超临界倏逝透射，细网格相对 L₂ 为 0.080%～0.176%。黏弹性平面界面已核对 15°、20°、25° 的 P、SV、SH 入射，最大振幅比误差为 0.0076321%，最大牵引误差为 0.32630%。尚未验证非平面界面或各向异性介质界面。
+1. **弹性与黏弹性界面范围**。弹性平面界面已验证 Zoeppritz 模式转换与超临界倏逝透射，细网格相对 L₂ 为 0.080%～0.176%。黏弹性平面界面已核对 15°、20°、25° 的 P、SV、SH 入射，最大振幅比误差为 0.0076321%，最大牵引误差为 0.32630%。曲面材料界面已验证弹性背景中的弹性球形异常体（P2）和有限 Q 球形异常体（P3）。尚未验证有损背景中的球形异常体、任意曲面或各向异性介质界面。
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
 1. **External reference & plotting dependencies**:

@@ -295,6 +295,18 @@ register_entry "results" "sls-controls" "none" "SLS spectral controls on two rec
 	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -m results.sls.spectrum"
 register_entry "results" "sls-history-stations" "gpu-fp64" "SLS historical meshes with station output" \
 	"'${PYTHON_BIN}' -m results.sls.propagation \"\${RUN_LOG_DIR}/sls-history\" cuda"
+register_entry "results" "sls-geometry-reference" "ref-venv" "SLS geometry-reference" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.scattering reference \"\${RUN_LOG_DIR}/scattering-reference\" && OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.modes reference \"\${RUN_LOG_DIR}/modes-reference\" && OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.tilted reference \"\${RUN_LOG_DIR}/tilted-reference\""
+register_entry "results" "sls-geometry-preflight" "gpu-release" "SLS geometry-preflight" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.modes pilot \"\${RUN_LOG_DIR}/modes-pilot\" && OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.geometry \"\${RUN_LOG_DIR}/geometry\""
+register_entry "results" "sls-tilted-lamb" "gpu-ref-venv" "SLS tilted-lamb" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.tilted verify \"\${RUN_LOG_DIR}/tilted-verify\""
+register_entry "results" "sls-canyon-sh" "gpu-release" "SLS canyon-sh" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.scattering canyon \"\${RUN_LOG_DIR}/scattering-canyon\""
+register_entry "results" "sls-multilayer-modes" "gpu-release" "SLS multilayer-modes" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.modes verify \"\${RUN_LOG_DIR}/modes-verify\""
+register_entry "results" "sls-sphere" "gpu-release" "SLS sphere" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.scattering sphere \"\${RUN_LOG_DIR}/scattering-sphere\""
 register_entry "results" "elastic-geometry-preflight" "gpu-release" "Elastic geometry CUDA pilot" \
 	"'${PYTHON_BIN}' -u -m results.elastic.preflight \"\${RUN_LOG_DIR}/geometry\""
 register_entry "results" "elastic-tilted-lamb" "gpu-release" "Elastic tilted station comparison" \

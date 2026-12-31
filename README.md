@@ -192,6 +192,8 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
 
 ## Validation Entry Points
 
+P3 黏弹性复杂几何与高阶面波使用单卡 FP32，仅写 FP64 检波器。执行 `bash scripts/run_tests.sh --case sls-geometry-preflight,sls-geometry-reference --strict` 检查资源和参考解，需要带 SLS 补丁的 PyFK。正式目标为 `sls-tilted-lamb`、`sls-canyon-sh`、`sls-multilayer-modes`、`sls-sphere`。将 `SEM_SLS_SPHERE_ELASTIC_DIR` 指向同配置的 `elastic-sphere` 输出中的 `sphere/` 可复用弹性记录。未设置时将额外计算弹性对照。
+
 稳定性与规模专项使用 `sls` 套件中的 `sls-stability`（长时与时间步）、`sls-reciprocity`（互易性）、`sls-parallel`（跨后端）、`sls-restart`（续算）和 `sls-layered-scale`（分层基准）。需准备 FP64、FP32 两套 Release 二进制、CUDA 和 MPI。分层基准还需要带 SLS 补丁的 PyFK。周期驻波能量及检查点对照另用 `seven-group-4c`，需 FP64 Debug 测试程序。上述入口均不写波场快照，仅续算和检查点对照保留运行所需的临时检查点。
 
 弹性复杂几何验证使用单卡 CUDA。通过 `scripts/run_tests.sh` 的 `--case` 选择短测 `elastic-geometry-preflight`，或选择正式长算例 `elastic-tilted-lamb`、`elastic-canyon-sh`、`elastic-sphere`。球形异常体验证需要 FP32 和 FP64 两套 Release 构建，完成 16 次 FP32 正演后自动执行 4 次 FP64 复核，详见验证报告。其他三项使用 FP32。波包通过内存初始化，仅保存 FP64 检波器记录。使用旧版生成的旋转、变形或多块拼接网格时，请从原始拓扑重新预处理。
