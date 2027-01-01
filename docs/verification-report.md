@@ -4,7 +4,39 @@ Standalone record of acceptance thresholds, verified analytical benchmark result
 
 No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; every benchmark can be reproduced with the commands listed below.
 
-## 2027 年 1 月 1 日 P4 吸收边界、临界入射与多层宽频传播
+## 2027 年 1 月 1 日 P4 外壁及临界步长修复验证
+
+### 两项失败的原因
+
+1. **波包晚时失稳。** 原共享求解器未约束 C-PML 最外壁位移。部分斜入射波包在入射波通过后仍持续增长，无损对照也能复现。仅修正初态、减半时间步或加密法向网格均未消除增长。对启用吸收的最外壁施加零位移约束后，原有异常消失。入口反射仍需单独评估。
+1. **超临界步长复核超限。** 该组未启用 C-PML。原 2 ms 步长满足解析解误差要求，但三类超临界波形对步长过于敏感。固定网格连续减半步长后，变化量近似缩小至四分之一，表明主要误差来自时间离散。两项修复均在 FP32 下验证通过，本轮未单独量化舍入误差。
+
+### 验收条件与结果
+
+临界入射改以 1 ms 为基准，五类超临界另算 0.5 ms、2 ms 和 1 ms 法向网格加密。1 ms 至 0.5 ms 的逐台位移及牵引变化仍限 0.5%。保留原 2 ms 对照。
+
+波包逐台检查八个字段的有限性。以扩域位移矢量峰值归一化，末 12 秒峰值须小于 2%，后 6 秒均方根须不超过前 6 秒的 1.05 倍加 0.00001。原记录中 3 份非有限、19 份峰值超限、另 5 份增长超限，36 份扩域均通过。反射精度单列。
+
+`run_20270101_160825_Ryg9OK` 严格预检通过，耗时 285 s，零跳过。四组各测 50、300 步，8 份无压缩 FP64 检波器。整卡显存峰值 11658 MiB，主机采样峰值 13723 MiB 以内，临时输入峰值约 22.99 GiB。单分区仍提示可选组 `exchange` 缺失。正式验证共 8 项通过，0 项失败，0 项跳过。四批严格检查均为 `tmp/: clean`、`tracked files: clean`。P4 单卡 FP32 正演共 125 次，归档文件均为无压缩 `stations.h5`，位移为 FP64。
+
+1. 参考解复核通过（`run_20270101_161502_OgYjQb`，500 s）。
+1. 波包及临界入射（`run_20270101_162323_fEJjeA`，4856、4153 s）。42 份波包与 36 份扩域全部重算，234 条台站记录通过稳定性检查。尾窗最大相对峰值 0.01950%，后窗均方根减去前窗均方根的 1.05 倍后最大为 1.053×10⁻⁷。原失稳的 55°、1 Hz 三波型均通过。结果支持外壁条件是所测晚时增长的关键因素，未证明任意参数下稳定。
+1. 反射单列。126 条记录中最大相对位移 L₂ 为 4.569%（SV、55°、1 Hz、入口前 250 m）。正入射 2 Hz 主损耗 SV、SH 在该位置由五层的约 1.469% 变为十五层的约 1.467%。加厚对这部分反射作用有限，与吸收区跳过 SLS 记忆应力造成的入口失配相符。逐台记录见 `p4-packets/stability.csv` 与 `p4-packets/reflections.csv`。
+1. 30 次临界入射解析对照通过。波形及牵引失配最大 0.890%，系数误差最多占容差 68.61%，法向衰减误差最大 0.091%。下表给出超临界各组逐台位移和牵引的最大相对变化及观测阶范围。2 ms 对照仍有三类超过 0.5%，1 ms 基准全部通过。观测阶接近二阶，支持时间离散误差解释。
+
+| 编号 | 过渡 | 2 至 1 ms | 1 至 0.5 ms | 观测阶 |
+| --- | --- | --- | --- | --- |
+| 1 | P 透射 P | 0.6336% | 0.1649% | 1.893～1.991 |
+| 2 | SV 透射 P | 0.2498% | 0.0629% | 1.988～1.989 |
+| 3 | SV 反射 P | 0.3372% | 0.0850% | 1.988～1.989 |
+| 4 | SV 透射 SV | 0.6713% | 0.1749% | 1.941～1.989 |
+| 5 | SH 透射 SH | 0.6740% | 0.1873% | 1.847～1.989 |
+
+三维点力 7 次、多层宽频 10 次（`run_20270101_185334_SqVQuH`，785、4681 s）通过。点力 0.5%、1%、2% 限值的最小已测外移量分别为 4、4、2 km。三层水平加密最大误差依次为 0.08715%、0.08674%、0.08676%，未严格单调。五层依次为 0.09866%、0.09281%、0.09200%。
+
+弹性非均匀吸收、掠入射及黏弹性并行对照（`run_20270101_202442_JFLcQ7`）分别耗时 24、112、187 s，均通过。
+
+## 2027 年 1 月 1 日 P4 修复前记录：吸收边界、临界入射与多层宽频传播
 
 ### 参考解和资源预检
 
@@ -50,7 +82,7 @@ No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; e
 P 波重算后，入口前 250 m 正入射主损耗相对扩域位移 L₂ 在 1、2 Hz 分别为 3.949%、1.283%。2 Hz 加厚至 15 层后为 1.278%。30°、1 Hz 晚时增长使误差达 55.18 倍。55°、1 Hz 在 80.66 s 出现非有限值，修正初态未消除失稳。
 
 1. 以下波包结果均取修正初态或无损对照，检波器在入口前 250 m。正入射 SV、SH 在 2 Hz 的相对扩域位移 L₂ 均约为无损 0.0012%、弱损耗（Qμ、Qκ 为 200、300）0.193%、主损耗（25、35）1.469%。主损耗加厚至 15 层仍为 1.467%，同型反射幅值约 1.523%，与入口复阻抗预测约 1.523% 相符。1 Hz 主损耗 SV、SH 分别为 1.955%、1.858%。
-1. 五层吸收区在 30°、2 Hz 主损耗 SV、SH 下误差为 1.129%、0.945%，但 1 Hz 下晚时增长使两者相对 L₂ 均超过 200 倍。55°、1 Hz 主损耗 SV、SH 分别在 75.62、80.95 s 出现非有限记录。55°、2 Hz 的 P、SV、SH 在三种损耗下均发生异常增长，单独减半法向网格或步长仍未消除。此时整窗比值不能解释为反射系数。固定入口加厚至 15 层后，主损耗三波型误差分别为 1.062%、2.991%、1.683%。该对照显示增长与吸收区设置有关，无损时亦能触发，尚不能确定具体不稳定机制。
+1. 五层吸收区在 30°、2 Hz 主损耗 SV、SH 下误差为 1.129%、0.945%，但 1 Hz 下晚时增长使两者相对 L₂ 均超过 200 倍。55°、1 Hz 主损耗 SV、SH 分别在 75.62、80.95 s 出现非有限记录。55°、2 Hz 的 P、SV、SH 在三种损耗下均发生异常增长，单独减半法向网格或步长仍未消除。此时整窗比值不能解释为反射系数。固定入口加厚至 15 层后，主损耗三波型误差分别为 1.062%、2.991%、1.683%。该对照显示增长与吸收区设置有关，无损时亦能触发，当时尚未隔离最外壁条件的影响。
 1. 三维点力原物理域 20×12×12 km，五阶、1 km、5 ms、记录 5.5 s。对 3、6、5、10 km 四台的总位移、纵向和横向取最差值。参考域六面各外移 9 km。下表的外移量按每面计算，默认五层吸收。要求该档及更远实测档均达标，且对解析解误差 ≤2%、相关 ≥0.999。**本配置的 1% 和 0.5% 边界误差均建议外移 4 km，2% 建议外移 2 km。** 该距离不外推到长窗或其他源台布局。
 
 | 编号 | 外移量（km） | 相对参考域最大 L₂（%） | 相对解析解最大 L₂（%） | 最低相关 |
@@ -968,8 +1000,8 @@ Environment-ready cases intentionally left unexecuted due to runtime or scratch-
 1. **Periodic plane-wave spatial convergence**: FP32 P-wave time-extrapolated error turns upward from 16³ to 24³ (observed order −0.28); FP64 (`--double`) eliminates this roundoff floor (`results/refinement/periodic.sh`: P `8³→24³` reaches `5.04e-7` with observed order `5.81`, S reaches `7.10e-6` with observed order `6.95`, 1D discrete modal difference `<= 3.653e-12`; `results/periodic/suite.sh`: observed 2nd-order Newmark temporal convergence `1.98–2.00` at `48³`). Oblique 3D P/S waves on smoothly deformed meshes with full non-diagonal `dxi_dx` and monotonic `N=2,3,4` spectral order convergence are verified in `examples/verification/oblique-deformed` (CUDA + 2/4/8-rank CPU MPI).
 1. **Large layered horizontal refinement**: Archived refined records end at 7.3 s; 7.3–10 s remains uncompared.
 1. **Non-uniform grid PML width**: Structured rectangular grids compute one PML width per face from actual outer element spans; asymmetric stretched meshes and 20 s stability are verified in `examples/verification/cpml-nonuniform` (`late/peak <= 1.5e-4`), and grazing-incidence reflections vs `expanded` are verified in `examples/verification/grazing` (`global=0.17%`, `max_station=1.68%`). Spatially varying PML width along a face remains unverified.
-1. **C-PML 长窗稳定性**。上述短窗结果不能外推到 P4 的横向周期斜入射波包。五层吸收区在 55°、1 Hz 下的 P、SV、SH 三种波型均出现非有限值。2 Hz 无损对照也出现晚时增长。三维点力的边界外移建议仅适用于所测 5.5 s 记录和源台布局。
-1. **弹性与黏弹性界面范围**。弹性平面界面已验证 Zoeppritz 模式转换与超临界倏逝透射，细网格相对 L₂ 为 0.080%～0.176%。P1 黏弹性平面界面已核对 15°、20°、25° 的 P、SV、SH 入射，最大振幅比误差为 0.0076321%，最大牵引误差为 0.32630%。P4 五类临界过渡的解析对照均达标。超临界 P 透射 P、SV 透射 SV、SH 透射 SH 的步长从 2 ms 减至 1 ms 时，波形变化超过 0.5%，尚未确认时间收敛。曲面材料界面已验证弹性背景中的弹性球形异常体（P2）和有限 Q 球形异常体（P3）。尚未验证有损背景中的球形异常体、任意曲面或各向异性介质界面。
+1. **C-PML 长窗稳定性**。约束最外壁后，P4 所测 78 份横向周期波包均通过长窗稳定性检查，但入口附近仍有可测反射。三维点力的边界外移建议仅适用于所测 5.5 s 记录和源台布局。
+1. **弹性与黏弹性界面范围**。弹性平面界面已验证 Zoeppritz 模式转换与超临界倏逝透射，细网格相对 L₂ 为 0.080%～0.176%。P1 黏弹性平面界面已核对 15°、20°、25° 的 P、SV、SH 入射，最大振幅比误差为 0.0076321%，最大牵引误差为 0.32630%。P4 五类临界过渡的解析对照均达标。超临界 P 透射 P、SV 透射 SV、SH 透射 SH 的步长从 2 ms 减至 1 ms 时，波形变化超过 0.5%，从 1 ms 减至 0.5 ms 时五类均达标。曲面材料界面已验证弹性背景中的弹性球形异常体（P2）和有限 Q 球形异常体（P3）。尚未验证有损背景中的球形异常体、任意曲面或各向异性介质界面。
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
 1. **External reference & plotting dependencies**:

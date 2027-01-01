@@ -196,9 +196,11 @@ P4 验证黏弹性吸收边界、临界入射与多层宽频传播。在项目�
 
 正式目标为 `sls-cpml-packets`（人工反射诊断）、`sls-cpml-distance`（三维点力边界距离）、`sls-critical-interface`（临界过渡）和 `sls-layered-broadband`（三层与五层传播）。通过 `--case` 分别选择。正演仅输出无压缩 FP64 检波器，波包通过内存初始化。反射诊断完成不表示边界误差满足使用要求，距离分级由点力对照给出。
 
-续算时可将 `SEM_SLS_PACKET_DIR` 指向同配置的 `p4-packets/`。有损记录要求目录含修正初态的 `causal-memory` 标记。非有限记录会保留并判失败。复用记录仍参与验收。
+共享求解器将已启用的 C-PML 最外壁约束为零位移。手工构造输入时应在 `config.h5` 的 `simulation` 属性中填写各面实际吸收层数，并提供全局域边界。临界验证以 1 ms 为基准，超临界另做 0.5 ms、2 ms 及法向加密对照。
 
-P4 的三维点力和 0.5～5 Hz 多层宽频测试通过。五层 C-PML 在 55°、1 Hz 长窗波包中出现非有限值。临界入射与解析解的对照达标，但三类超临界工况未通过步长减半检查。边界距离建议和步长适用范围见[验证报告](docs/verification-report.md)的 P4 节。
+续算时可将 `SEM_SLS_PACKET_DIR` 指向同配置的 `p4-packets/`。仅接受含 `fixed-wall-v1` 标记的新外壁记录。有损记录要求目录含修正初态的 `causal-memory` 标记。非有限记录会保留并判失败。复用记录仍参与验收。
+
+约束最外壁位移后，78 份波包全部通过长窗稳定性检查，入口附近仍有反射。五类超临界工况从 1 ms 减至 0.5 ms 均达标，2 ms 对照仍有三类超限。三维点力和 0.5～5 Hz 多层宽频回归通过。边界距离建议和步长适用范围见[验证报告](docs/verification-report.md)的 P4 节。
 
 P3 黏弹性复杂几何与高阶面波使用单卡 FP32，仅写 FP64 检波器。执行 `bash scripts/run_tests.sh --case sls-geometry-preflight,sls-geometry-reference --strict` 检查资源和参考解，需要带 SLS 补丁的 PyFK。正式目标为 `sls-tilted-lamb`、`sls-canyon-sh`、`sls-multilayer-modes`、`sls-sphere`。将 `SEM_SLS_SPHERE_ELASTIC_DIR` 指向同配置的 `elastic-sphere` 输出中的 `sphere/` 可复用弹性记录。未设置时将额外计算弹性对照。
 

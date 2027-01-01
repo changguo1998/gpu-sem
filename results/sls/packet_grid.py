@@ -141,6 +141,7 @@ def simulate(
         stations_only=True,
         archive=archive,
         cpml_fields=cpml,
+        pml_xmax=0 if case.branch else round(thickness / spacing),
     )[-1]
     np.testing.assert_allclose(output["coords"][:, 0] - origin, case.positions, atol=1e-8)
     times_expected = (
@@ -177,7 +178,19 @@ def traces(output, case):
         ),
         axis=2,
     )
-    invalid = np.flatnonzero(~np.isfinite(result).all(axis=(1, 2)))
+    valid = np.isfinite(result).all(axis=(1, 2))
+    for field in (
+        "displacement",
+        "velocity",
+        "acceleration",
+        "stress",
+        "strain",
+        "rotation",
+        "divergence",
+        "pressure",
+    ):
+        valid &= np.isfinite(output[field]).reshape(len(valid), -1).all(axis=1)
+    invalid = np.flatnonzero(~valid)
     if invalid.size:
         raise FloatingPointError(f"nonfinite packet at {output['time_s'][invalid[0]]:.6g} s")
     return result

@@ -546,6 +546,7 @@ def propagate(
     stations_only=False,
     archive=None,
     cpml_fields=None,
+    pml_xmax=0,
 ):
     """Run one single-rank packet, optionally returning full fields in memory."""
     nx_elements, ny_elements, nz_elements = dimensions
@@ -576,6 +577,12 @@ def propagate(
                 snapshot_precision="float64",
                 restart_dt_s=0.0,
                 log_stride=final_step,
+                pml_xmax=pml_xmax,
+                pml_xmin=0,
+                pml_ymin=0,
+                pml_ymax=0,
+                pml_zmin=0,
+                pml_zmax=0,
                 nx_elements=nx_elements,
                 ny_elements=ny_elements,
                 nz_elements=nz_elements,

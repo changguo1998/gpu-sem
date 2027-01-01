@@ -44,7 +44,7 @@ def test_nonfinite_packet_keeps_control_and_fails_scan(tmp_path, monkeypatch):
 def test_matrix():
     boundary = list(jobs(False))
     critical = list(jobs(True))
-    assert len(boundary) == 78 and len(critical) == 25
+    assert len(boundary) == 78 and len(critical) == 30
     for cases in (boundary, critical):
         assert len({(case.label, label) for case, label, _ in cases}) == len(cases)
         for case, _, parameters in cases:
@@ -183,3 +183,32 @@ def test_broadband_rejects_missing_loss_and_high_frequency_error():
     measured[:, 2, 0] += 0.003 * np.sin(2 * np.pi * 4.5 * broadband.TIMES)
     assert broadband.errors(measured[:, :, [0, 2]], target).max() < 0.02
     assert not broadband.assess(measured, target, "high frequency")
+
+
+def test_wall_stability_limits():
+    control = np.zeros((1500, 3, 3))
+    control[0, :, 0] = 1
+    measured = control.copy()
+    measured[-600:, 0, 0] = 1e-4
+    measured[-1200:, 1, 1] = 0.02
+    measured[-1200:, 2, 2] = 1e-3
+    measured[-600:, 2, 2] = 1e-4
+    np.testing.assert_array_equal(
+        packet_scan.stability_metrics(measured, control)[:, -1], [0, 0, 1]
+    )
+
+
+def test_critical_timestep_matrix():
+    for case, label, options in jobs(True):
+        assert (
+            options["solver_dt"]
+            == {"base": 0.001, "coarse": 0.002, "fine": 0.001, "half": 0.0005}[label]
+        )
+        assert options.get("spacing", 500) == (250 if label == "fine" else 500)
+        assert label == "base" or case.offset > 0
+
+
+def test_reject_unconstrained_archive(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEM_SLS_PACKET_DIR", str(tmp_path))
+    with pytest.raises(ValueError, match="wall"):
+        packet_scan.packet_record(Packet("P", 55, 1), tmp_path)

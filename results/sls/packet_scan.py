@@ -40,10 +40,11 @@ def absorption_cases():
 
 def critical_cases():
     for packet in transitions():
-        yield packet, "base", {}
+        yield packet, "base", dict(solver_dt=0.001)
         if packet.offset > 0:
-            yield packet, "fine", dict(spacing=250.0)
-            yield packet, "half", dict(solver_dt=0.001)
+            yield packet, "fine", dict(spacing=250.0, solver_dt=0.001)
+            yield packet, "coarse", dict(solver_dt=0.002)
+            yield packet, "half", dict(solver_dt=0.0005)
 
 
 def jobs(critical):
@@ -115,6 +116,8 @@ def normal_impedance(case):
 def packet_record(case, destination, **options):
     previous = os.environ.get("SEM_SLS_PACKET_DIR")
     if previous:
+        if not (Path(previous) / "fixed-wall-v1").is_file():
+            raise ValueError("Incompatible C-PML wall condition")
         source = Path(previous) / case.label / destination.name / "stations.h5"
         if source.is_file():
             if not (Path(previous) / "causal-memory").is_file() and not (
@@ -141,7 +144,23 @@ def packet_record(case, destination, **options):
     return simulate(case, destination, **options)
 
 
+def stability_metrics(record, control):
+    """Normalize each station by the full incident vector peak."""
+    peak = np.linalg.norm(control[:, :, :3], axis=2).max(axis=0)
+    if not np.all(peak > 0):
+        raise FloatingPointError("Missing incident pulse")
+    tail = np.linalg.norm(record[-1200:, :, :3], axis=2) / peak
+    early, late = np.split(tail, 2)
+    first = np.sqrt(np.mean(early**2, axis=0))
+    last = np.sqrt(np.mean(late**2, axis=0))
+    maximum = tail.max(axis=0)
+    return np.column_stack(
+        (maximum, first, last, (maximum < 0.02) & (last <= 1.05 * first + 1e-5))
+    )
+
+
 def reflections(archive):
+    (archive / "fixed-wall-v1").touch()
     controls = {}
     failures = []
     (archive / "causal-memory").write_text("exp(-i omega t), denominator 1 - i omega tau\n")
@@ -155,12 +174,20 @@ def reflections(archive):
             return None
 
     # Finish independent pairs even when another packet has diverged.
-    with (archive / "reflections.csv").open("w") as stream:
+    with (
+        (archive / "reflections.csv").open("w") as stream,
+        (archive / "stability.csv").open("w") as stability,
+    ):
+        print("packet,run,offset_m,peak,early_rms,late_rms,passed", file=stability)
         print(
             "packet,run,offset_m,relative_l2,peak_ratio,same_amplitude,same_phase,local_conversion,peak_s",
             file=stream,
         )
-        for case, label, options in absorption_cases():
+        cases = sorted(
+            absorption_cases(),
+            key=lambda item: not (item[0].angle == 55 and item[0].frequency == 1),
+        )
+        for case, label, options in cases:
             directory = archive / case.label
             measured = record(case, directory / label, **options)
             if label != "thick":
@@ -174,7 +201,24 @@ def reflections(archive):
                     controls[case] = control
             else:
                 control = controls.pop(case)
-            if measured is None or control is None:
+            if control is None:
+                continue
+            stable = True
+            for name, recorded in [(label, measured), (label + "-expanded", control)]:
+                if recorded is None or name == "thick-expanded":
+                    continue
+                try:
+                    metrics = stability_metrics(recorded, control)
+                except FloatingPointError as error:
+                    failures.append((case.label, name, str(error)))
+                    stable = False
+                    continue
+                for position, values in zip(case.positions, metrics):
+                    print(case.label, name, position, *values, sep=",", file=stability, flush=True)
+                    if not values[-1]:
+                        failures.append((case.label, name, position, values.tolist()))
+                        stable = False
+            if measured is None or not stable:
                 continue
             ratios = reflection_metrics(case, measured, control)
             assert np.isfinite(ratios).all()
@@ -220,11 +264,31 @@ def critical(archive):
             exact = reference(case, 1921)
             original = records
         passed &= check_interface(case, records, exact)
+        if label == "coarse":
+            coarse = records
         if label == "half":
             for group in (slice(0, 3), slice(3, 6)):
                 change = np.linalg.norm(
                     (records - original)[:, :, group], axis=(0, 2)
                 ) / np.linalg.norm(records[:, :, group], axis=(0, 2))
-                print(case.label, "step variation", change)
+                coarse_difference = np.linalg.norm((coarse - original)[:, :, group], axis=(0, 2))
+                coarse_change = coarse_difference / np.linalg.norm(
+                    original[:, :, group], axis=(0, 2)
+                )
+                order = np.log2(
+                    coarse_difference
+                    / np.linalg.norm((original - records)[:, :, group], axis=(0, 2))
+                )
+                print(
+                    case.label,
+                    group,
+                    "2 to 1 ms",
+                    coarse_change,
+                    "within 0.5%",
+                    coarse_change <= 0.005,
+                    "order",
+                    order,
+                )
+                print(case.label, "1 to 0.5 ms step variation", change)
                 passed &= change.max() <= 0.005
     assert passed
