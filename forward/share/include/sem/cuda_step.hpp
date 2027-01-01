@@ -33,6 +33,8 @@ struct CudaDeviceState {
     sem::Real* d_src_weights = nullptr;  // [n_src_cell * n_node] Lagrange weights (uploaded once)
 
     // --- C-PML device buffers (persistent, allocated when has_cpml) ---
+    int32_t* d_wall_nodes = nullptr;
+    int wall_count = 0;
     int32_t* d_pml_region = nullptr;         // [n_local_cell]
     sem::Real* d_pml_coef_alpha = nullptr;   // [n_total_nodes * 9]
     sem::Real* d_pml_coef_beta = nullptr;    // [n_total_nodes * 9]
@@ -124,6 +126,8 @@ void cuda_free_state(CudaDeviceState& state);
 // -----------------------------------------------------------------------
 // Per-step GPU kernels (host wrappers)
 // -----------------------------------------------------------------------
+
+void cuda_zero_wall(const CudaDeviceState& state, Real* field);
 
 /// Newmark predictor.
 void cuda_newmark_predict(CudaDeviceState& state, sem::Real solver_dt, sem::Real beta);

@@ -290,6 +290,7 @@ TEST_CASE("CUDA C-PML timestep updates match CPU reference", "[pml][cpml][cuda]"
         }
     }
     cpml_initialize(cpu_part, n_node);
+    cpu_part.cpml_wall_nodes = {0, n_node - 1};
     RankData gpu_part = cpu_part;
 
     std::vector<sem::Real> displacement(n_dof);
@@ -326,6 +327,12 @@ TEST_CASE("CUDA C-PML timestep updates match CPU reference", "[pml][cpml][cuda]"
     cuda_zero_residual(gpu_state);
     cuda_cpml_accel_contribution(gpu_state, solver_dt, ngll, n_node);
     cuda_copy_cpml_to_host(gpu_state, gpu_part);
+    std::vector<sem::Real> wall_residual(n_dof, 1);
+    cuda_copy_residual_from_host(gpu_state, wall_residual.data());
+    cuda_zero_wall(gpu_state, gpu_state.d_rank_node_residual);
+    cuda_copy_residual_to_host(gpu_state, wall_residual.data());
+    for (int index = 0; index < n_dof; ++index)
+        REQUIRE(wall_residual[index] == (index >= 3 && index < n_dof - 3));
 
     std::vector<sem::Real> gpu_residual(n_dof);
     cudaMemcpy(gpu_residual.data(), gpu_state.d_local_cell_residual,

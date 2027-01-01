@@ -315,3 +315,48 @@ TEST_CASE("cpml_update_strain_memory no-op when has_cpml is false", "[pml][cpml]
         REQUIRE(std::abs(v) < 1e-15);
     }
 }
+
+TEST_CASE("C-PML constraints select active exterior nodes only", "[cpml]") {
+    RankData part;
+    ConfigData config;
+    part.ngll = 3;
+    part.n_local_cell = 1;
+    part.n_rank_node = 27;
+    part.pml_region = {7};
+    config.xmax = config.ymax = config.zmax = 3;
+    config.pml_xmax = 1;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            for (int k = 0; k < 3; ++k) {
+                part.local_cell2rank_node.push_back(9 * i + 3 * j + k);
+                for (int index : {i, j, k})
+                    part.coords.push_back(index == 2 ? 3 : index);
+            }
+    REQUIRE(cpml_wall_nodes(part, config).empty());
+    part.has_cpml = true;
+    part.pml_region = {1};
+    REQUIRE(cpml_wall_nodes(part, config).size() == 9);
+    part.local_cell2rank_node[26] = 18;
+    REQUIRE(cpml_wall_nodes(part, config).size() == 8);
+    part.local_cell2rank_node[26] = 26;
+    part.pml_region = {7};
+    config.pml_xmin = config.pml_ymin = config.pml_ymax = config.pml_zmax = 1;
+    REQUIRE(cpml_wall_nodes(part, config).size() == 25);
+    config.pml_zmin = 1;
+    part.cpml_wall_nodes = cpml_wall_nodes(part, config);
+    REQUIRE(part.cpml_wall_nodes.size() == 26);
+    cpml_initialize(part, 27);
+    for (auto* field :
+         {&part.pml_displ_old, &part.pml_displ_new, &part.rmemory_displ, &part.rmemory_strain})
+        field->assign(field->size(), 1);
+    reset_wall_memory(part);
+    std::vector<Real> motion(81, 1);
+    zero_wall_field(part, motion);
+    for (int node = 0; node < 27; ++node) {
+        REQUIRE(motion[node * 3] == (node == 13));
+        REQUIRE(part.rmemory_displ[node * 9] == (node == 13));
+        REQUIRE(part.pml_displ_old[node * 3] == (node == 13));
+        REQUIRE(part.pml_displ_new[node * 3] == (node == 13));
+        REQUIRE(part.rmemory_strain[node * 39] == 1);
+    }
+}

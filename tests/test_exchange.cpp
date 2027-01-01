@@ -145,6 +145,13 @@ TEST_CASE("Exchange accumulate adds received data (CG-SEM assembly)", "[exchange
     REQUIRE(field[1] == expected1);
     REQUIRE(field[2] == expected2);
 
+    std::vector<double> wall_markers(6, 0.);
+    if (rank == 1)
+        wall_markers[0] = wall_markers[1] = wall_markers[2] = 1.;
+    exchange_halo_max(patterns, wall_markers, 3);
+    for (int index = 0; index < 6; ++index)
+        REQUIRE(wall_markers[index] == (index < 3));
+
     // DOFs 3..5 should be unchanged
     double own3 = rank * 10.0 + 4.0;
     REQUIRE(field[3] == own3);

@@ -1,8 +1,10 @@
 // forward/share/src/pml.cpp
 #include "sem/pml.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 
 namespace sem {
 
@@ -15,6 +17,58 @@ static constexpr sem::Real THETA = 1.0f / 8.0f;
 // ---------------------------------------------------------------------------
 // C-PML implementation
 // ---------------------------------------------------------------------------
+
+std::vector<int32_t> cpml_wall_nodes(const RankData& part, const ConfigData& config) {
+    if (!part.has_cpml)
+        return {};
+    const int layers[] = {config.pml_xmin, config.pml_xmax, config.pml_ymin,
+                          config.pml_ymax, config.pml_zmin, config.pml_zmax};
+    const double bounds[] = {config.xmin, config.xmax, config.ymin,
+                             config.ymax, config.zmin, config.zmax};
+    // Region numbers are not bit masks. Convert to active Cartesian axes.
+    constexpr int axes[] = {0, 1, 2, 4, 3, 5, 6, 7};
+    const int nodes = part.ngll * part.ngll * part.ngll;
+    std::vector<int32_t> wall;
+    for (int cell = 0; cell < part.n_local_cell; ++cell) {
+        const int region = part.pml_region[cell];
+        if (!region)
+            continue;
+        for (int face = 0; face < 6; ++face) {
+            const int axis = face / 2;
+            if (!layers[face] || !(axes[region] & (1 << axis)))
+                continue;
+            const double tolerance =
+                8 * std::numeric_limits<Real>::epsilon() *
+                std::max({1., std::abs(bounds[2 * axis]), std::abs(bounds[2 * axis + 1])});
+            for (int index = cell * nodes; index < (cell + 1) * nodes; ++index)
+                if (std::abs(part.coords[3 * index + axis] - bounds[face]) <= tolerance)
+                    wall.push_back(part.local_cell2rank_node[index]);
+        }
+    }
+    std::sort(wall.begin(), wall.end());
+    wall.erase(std::unique(wall.begin(), wall.end()), wall.end());
+    return wall;
+}
+
+void zero_wall_field(const RankData& part, std::vector<Real>& field) {
+    for (auto node : part.cpml_wall_nodes)
+        std::fill_n(field.begin() + 3 * node, 3, Real{0});
+}
+
+void reset_wall_memory(RankData& part) {
+    if (part.cpml_wall_nodes.empty())
+        return;
+    std::vector<bool> fixed(part.n_rank_node);
+    for (auto node : part.cpml_wall_nodes)
+        fixed[node] = true;
+    for (size_t index = 0; index < part.local_cell2rank_node.size(); ++index) {
+        if (!fixed[part.local_cell2rank_node[index]])
+            continue;
+        std::fill_n(part.pml_displ_old.begin() + 3 * index, 3, Real{0});
+        std::fill_n(part.pml_displ_new.begin() + 3 * index, 3, Real{0});
+        std::fill_n(part.rmemory_displ.begin() + 9 * index, 9, Real{0});
+    }
+}
 
 void cpml_initialize(RankData& part, int n_node) {
     if (!part.has_cpml)

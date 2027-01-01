@@ -193,6 +193,20 @@ static int grid_blocks(int n, int threads_per_block = 256) {
     return (n + threads_per_block - 1) / threads_per_block;
 }
 
+__global__ void zero_wall_kernel(const int32_t* nodes, int count, Real* field) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < count)
+        for (int component = 0; component < 3; ++component)
+            field[3 * nodes[index] + component] = 0;
+}
+void cuda_zero_wall(const CudaDeviceState& state, Real* field) {
+    if (!state.wall_count)
+        return;
+    zero_wall_kernel<<<grid_blocks(state.wall_count), 256>>>(state.d_wall_nodes, state.wall_count,
+                                                             field);
+    SEM_CUDA_CHECK(cudaGetLastError());
+}
+
 /// GPU-native Newmark predictor.
 void cuda_newmark_predict(CudaDeviceState& state, sem::Real solver_dt, sem::Real beta) {
     sem::Real beta_factor = 0.5f * solver_dt * solver_dt * (1.0f - 2.0f * beta);
@@ -1198,6 +1212,8 @@ void cuda_upload_cpml_data(CudaDeviceState& state, const RankData& part, int n_n
 
     int n_pml_nodes = part.n_local_cell * n_node;
 
+    state.wall_count = part.cpml_wall_nodes.size();
+    upload(state.d_wall_nodes, part.cpml_wall_nodes, sizeof(int32_t));
     upload(state.d_pml_region, part.pml_region, sizeof(int32_t));
     upload(state.d_pml_coef_alpha, part.pml_coef_alpha, sizeof(sem::Real));
     upload(state.d_pml_coef_beta, part.pml_coef_beta, sizeof(sem::Real));
@@ -1241,6 +1257,8 @@ void cuda_free_cpml_data(CudaDeviceState& state) {
             ptr = nullptr;
         }
     };
+    f(state.d_wall_nodes);
+    state.wall_count = 0;
     f(state.d_pml_region);
     f(state.d_pml_coef_alpha);
     f(state.d_pml_coef_beta);

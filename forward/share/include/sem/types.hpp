@@ -90,6 +90,8 @@ struct RankData {
     std::vector<sem::Real> pml_damping;      // PML damping, 0=interior (legacy linear-ramp)
     std::vector<int8_t> is_pml;              // [n_local_cell] 1=PML, 0=interior
 
+    std::vector<int32_t> cpml_wall_nodes;  // Unique constrained rank nodes
+
     // C-PML data (recursive convolution PML, Wang et al. 2006)
     // Per-element region code: 0=interior, 1-7=PML region (see cpml.md §2.2)
     std::vector<int32_t> pml_region;  // [n_local_cell]

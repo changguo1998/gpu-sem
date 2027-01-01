@@ -448,6 +448,19 @@ int run_forward(const RunOptions& options) {
         // === Initialize C-PML memory state ===
         if (part.has_cpml) {
             cpml_initialize(part, n_node);
+            part.cpml_wall_nodes = cpml_wall_nodes(part, cfg);
+            if (!exchange_patterns.empty()) {
+                std::vector<double> markers(n_rank_dof);
+                for (auto node : part.cpml_wall_nodes)
+                    std::fill_n(markers.begin() + 3 * node, 3, 1.);
+                exchange_halo_max(exchange_patterns, markers, 3);
+                part.cpml_wall_nodes.clear();
+                for (int node = 0; node < part.n_rank_node; ++node)
+                    if (markers[3 * node])
+                        part.cpml_wall_nodes.push_back(node);
+            }
+            logger.info("  constrained C-PML nodes=" +
+                        std::to_string(part.cpml_wall_nodes.size()));
             SEM_FORWARD_DEBUG_LOG(logger,
                                   "  C-PML initialized: " + std::to_string(part.n_local_cell) +
                                       " elements, memory vars allocated");
@@ -932,6 +945,12 @@ int run_forward(const RunOptions& options) {
                              " — starting from scratch");
             }
         }
+        // Zero initial motion plus zero assembled force preserves the fixed wall.
+        zero_wall_field(part, displacement);
+        zero_wall_field(part, velocity);
+        zero_wall_field(part, acceleration);
+        if (start_step > 0)
+            reset_wall_memory(part);
         std::unique_ptr<RestartWriter> restart_writer;
         if (do_restart) {
             restart_writer = std::make_unique<RestartWriter>(output_dir, rank, n_local_cell, ngll,
@@ -995,6 +1014,7 @@ int run_forward(const RunOptions& options) {
                                                                displacement_tilde.data());
                     SEM_PROFILE_ACCUMULATE(profile.displacement_exchange_s, stage_start);
                 }
+                cuda_zero_wall(gpu_state, gpu_state.d_rank_node_displacement_tilde);
                 SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 2);
 
                 if (part.has_cpml) {
@@ -1050,6 +1070,7 @@ int run_forward(const RunOptions& options) {
                     SEM_PROFILE_ACCUMULATE(profile.residual_exchange_s, stage_start);
                 }
                 SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 11);
+                cuda_zero_wall(gpu_state, gpu_state.d_rank_node_residual);
                 cuda_newmark_correct(gpu_state, solver_dt, beta, gamma);
                 SEM_CUDA_PROFILE_RECORD(cuda_step_profile, 12);
                 SEM_CUDA_PROFILE_ACCUMULATE(cuda_step_profile, profile, !exchange_patterns.empty(),
@@ -1197,6 +1218,7 @@ int run_forward(const RunOptions& options) {
 
                 // 3. Gather predicted displacement → element-local for kernel
                 SEM_PROFILE_RESTART(stage_start);
+                zero_wall_field(part, displacement_tilde);
                 gather_from_rank(displacement_tilde, part.local_cell2rank_node, n_local_cell,
                                  n_node, local_cell_displacement);
                 SEM_PROFILE_ACCUMULATE(profile.gather_s, stage_start);
@@ -1309,6 +1331,7 @@ int run_forward(const RunOptions& options) {
 
                 // 7. Newmark corrector (global arrays, global mass)
                 SEM_PROFILE_RESTART(stage_start);
+                zero_wall_field(part, residual);
                 newmark_correct(solver_dt, beta, gamma, rank_node_mass, displacement, velocity,
                                 acceleration, residual);
                 SEM_PROFILE_ACCUMULATE(profile.newmark_correct_s, stage_start);

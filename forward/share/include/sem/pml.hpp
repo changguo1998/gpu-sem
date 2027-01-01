@@ -205,6 +205,10 @@ namespace sem {
 // C-PML functions (recursive convolution, Wang et al. 2006)
 // ---------------------------------------------------------------------------
 
+std::vector<int32_t> cpml_wall_nodes(const RankData& part, const ConfigData& config);
+void zero_wall_field(const RankData& part, std::vector<Real>& field);
+void reset_wall_memory(RankData& part);
+
 /// Initialize C-PML memory state arrays.
 ///
 /// Allocates and zero-initializes pml_displ_old, pml_displ_new,
