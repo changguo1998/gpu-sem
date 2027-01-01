@@ -192,6 +192,14 @@ Pure C++ preprocessing and benchmark entries use `config_user*.cpp`; the configu
 
 ## Validation Entry Points
 
+P4 验证黏弹性吸收边界、临界入射与多层宽频传播。在项目根目录执行 `bash scripts/run_tests.sh --case sls-p4-reference --strict` 检查复波数参考解和带 SLS 补丁的 PyFK，执行 `bash scripts/run_tests.sh --case sls-p4-preflight --strict` 测量四类最大网格的单卡 FP32 资源。两项均不启动完整扫描。
+
+正式目标为 `sls-cpml-packets`（人工反射诊断）、`sls-cpml-distance`（三维点力边界距离）、`sls-critical-interface`（临界过渡）和 `sls-layered-broadband`（三层与五层传播）。通过 `--case` 分别选择。正演仅输出无压缩 FP64 检波器，波包通过内存初始化。反射诊断完成不表示边界误差满足使用要求，距离分级由点力对照给出。
+
+续算时可将 `SEM_SLS_PACKET_DIR` 指向同配置的 `p4-packets/`。有损记录要求目录含修正初态的 `causal-memory` 标记。非有限记录会保留并判失败。复用记录仍参与验收。
+
+P4 的三维点力和 0.5～5 Hz 多层宽频测试通过。五层 C-PML 在 55°、1 Hz 长窗波包中出现非有限值。临界入射与解析解的对照达标，但三类超临界工况未通过步长减半检查。边界距离建议和步长适用范围见[验证报告](docs/verification-report.md)的 P4 节。
+
 P3 黏弹性复杂几何与高阶面波使用单卡 FP32，仅写 FP64 检波器。执行 `bash scripts/run_tests.sh --case sls-geometry-preflight,sls-geometry-reference --strict` 检查资源和参考解，需要带 SLS 补丁的 PyFK。正式目标为 `sls-tilted-lamb`、`sls-canyon-sh`、`sls-multilayer-modes`、`sls-sphere`。将 `SEM_SLS_SPHERE_ELASTIC_DIR` 指向同配置的 `elastic-sphere` 输出中的 `sphere/` 可复用弹性记录。未设置时将额外计算弹性对照。
 
 稳定性与规模专项使用 `sls` 套件中的 `sls-stability`（长时与时间步）、`sls-reciprocity`（互易性）、`sls-parallel`（跨后端）、`sls-restart`（续算）和 `sls-layered-scale`（分层基准）。需准备 FP64、FP32 两套 Release 二进制、CUDA 和 MPI。分层基准还需要带 SLS 补丁的 PyFK。周期驻波能量及检查点对照另用 `seven-group-4c`，需 FP64 Debug 测试程序。上述入口均不写波场快照，仅续算和检查点对照保留运行所需的临时检查点。

@@ -4,6 +4,78 @@ Standalone record of acceptance thresholds, verified analytical benchmark result
 
 No raw HDF5 simulation outputs or mesh artifacts are stored in the repository; every benchmark can be reproduced with the commands listed below.
 
+## 2027 年 1 月 1 日 P4 吸收边界、临界入射与多层宽频传播
+
+### 参考解和资源预检
+
+**两项预检通过。正式测试中，三维点力和多层宽频通过，吸收层波包和临界入射步长复核失败。** 参考解和短测分别记录于 `log/test_runs/run_20270101_001202_B4lsok/` 和 `log/test_runs/run_20270101_001419_l3yrUh/`，耗时 500、266 s。两次临时目录和跟踪文件检查均为 clean。
+
+1. P1 界面材料下，P 透射 P、SV 透射 P、SV 反射 P、SV 透射 SV、SH 透射 SH 五类过渡分别取弹性临界角及前后 4°。2 Hz 高斯波包按复法向波数逐频积分。初次临界 SV 转 P 的有限窗系数提取偏差占验收容差的 84.4%。五个临界点尾窗由 12 s 延长至 36 s 后，15 组中最大偏差占容差 4.57%。积分从 961 点加密至 1921 点，位移及牵引最大相对变化为 1.35×10⁻¹⁰ 以内，五组超临界法向衰减提取误差最大为 0.00315% 以内。
+1. P1 三层、五层模型均使用 2.25 Hz 竖直点力及同频参考模量。震源深 750 m，地表台距 1、2、3 km，记录 3 s。比较有损、无损及其差值的径向和竖向整窗和四个频段（0.5～2、2～3、3～4、4～5 Hz）。PyFK 波数步长参数从 0.025 减至 0.0125 的最大变化为 0.00179% 以内，保持细步长将序列长度从 2048 加倍至 4096 点，最大变化为 0.00242% 以内，均满足 0.2% 限值。两档步长均小于 PyFK 常规建议范围。这些对照验证参考解对上述参数的敏感性。
+1. 三维点力扩域 9 km 的最早镜像到时约 5.673 s，晚于 5.5 s 记录。多层模型按最近侧壁 14 km 镜像路径分别检查浅层传播、穿过覆盖层进入基底的传播，并核对底面反射。有损三层、五层的最早回波下界分别为 3.167、3.130 s。
+
+下表为 RTX 5060 Ti 单卡 FP32 的 50、300 步短测。单步耗时取两次求解计时之差除以 250。显存为整卡占用，主机内存为 Python 进程及直接子进程 RSS 采样峰值。8 份检波器均为无压缩 FP64，无波场或重启文件。单分区读取时 HDF5 提示可选组 `exchange` 不存在，未使用跨分区交换。
+
+| 编号 | 最大网格 | 单元数 | 单步（ms） | 显存（MiB） | 主机（MiB） | 临时输入（GiB） |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | C-PML 波包 | 6408 | 5.677 | 1759 | 1770 | 0.83 |
+| 2 | 三维点力扩域 | 76800 | 126.084 | 11385 | 13905 | 22.70 |
+| 3 | 临界入射 | 6036 | 5.181 | 1233 | 1088 | 0.29 |
+| 4 | 五层宽频 | 77760 | 109.518 | 11543 | 14129 | 22.99 |
+
+### 正式计算与初态复核
+
+在项目根目录执行 `bash scripts/run_tests.sh --case sls-cpml-packets,sls-cpml-distance,sls-critical-interface,sls-layered-broadband --strict`。首批 `log/test_runs/run_20270101_002411_oWFiwm/` 完成 56 次正演，2 项通过、2 项失败。续算 `log/test_runs/run_20270101_023518_OMaCpu/` 新算 64 次，复用两次无损对照，波包目标失败。两批均为单卡 FP32，跳过 0 项，临时目录和跟踪文件均为 clean。122 份 HDF5 含两份重复记录，全部为无压缩 FP64 检波器。
+
+首批波包采用 exp（−iωt），但初始记忆应力误用 1＋iωτ 作分母。首批 P 波 55°、1 Hz 在 80.47 s 出现非有限位移。临界组最大位移、牵引误差为 2.169%、2.205%，超出 2% 限值，减半时间步最大变化 0.6675%，超出 0.5%。这些数值仅记录失败，不能据此判断求解器精度。修正为 1−iωτ 后，初态记忆应力还原的牵引与独立复模量积分在 P、SV、SH 三组均由失败转为通过。点力组不使用此初态。
+
+重算记录位于 `log/test_runs/run_20270101_150112_lBDhNS/`。修正初态后重算 12 次边界波包、25 次临界入射，复用 66 份波包记录。严格检查两项目标均失败，跳过 0 项，临时目录和跟踪文件均为 clean。
+
+### 临界入射重算
+
+25 次正演的位移、牵引及双侧牵引连续性误差上限分别为 0.890%、0.886%、0.304%，均满足 2%。复系数误差最大占对应容差的 69.52%，超临界法向衰减最大误差 0.0882%，满足 5%。下表给出超临界组各台位移和牵引中的最大相对变化，步长由 2 ms 降至 1 ms。
+
+| 编号 | 过渡 | 半步变化 | 0.5% 判据 |
+| --- | --- | --- | --- |
+| 1 | P 透射 P | 0.6336% | ✗ |
+| 2 | SV 透射 P | 0.2498% | ✓ |
+| 3 | SV 反射 P | 0.3372% | ✓ |
+| 4 | SV 透射 SV | 0.6679% | ✗ |
+| 5 | SH 透射 SH | 0.6469% | ✗ |
+
+三类超限工况的最大波形误差在法向网格减半后仍为 0.844%～0.889%，时间步减半后降至 0.224%～0.252%。结果对时间步更敏感，尚未验证 1 ms 再减半的变化。
+
+### C-PML 波包与点力
+
+P 波重算后，入口前 250 m 正入射主损耗相对扩域位移 L₂ 在 1、2 Hz 分别为 3.949%、1.283%。2 Hz 加厚至 15 层后为 1.278%。30°、1 Hz 晚时增长使误差达 55.18 倍。55°、1 Hz 在 80.66 s 出现非有限值，修正初态未消除失稳。
+
+1. 以下波包结果均取修正初态或无损对照，检波器在入口前 250 m。正入射 SV、SH 在 2 Hz 的相对扩域位移 L₂ 均约为无损 0.0012%、弱损耗（Qμ、Qκ 为 200、300）0.193%、主损耗（25、35）1.469%。主损耗加厚至 15 层仍为 1.467%，同型反射幅值约 1.523%，与入口复阻抗预测约 1.523% 相符。1 Hz 主损耗 SV、SH 分别为 1.955%、1.858%。
+1. 五层吸收区在 30°、2 Hz 主损耗 SV、SH 下误差为 1.129%、0.945%，但 1 Hz 下晚时增长使两者相对 L₂ 均超过 200 倍。55°、1 Hz 主损耗 SV、SH 分别在 75.62、80.95 s 出现非有限记录。55°、2 Hz 的 P、SV、SH 在三种损耗下均发生异常增长，单独减半法向网格或步长仍未消除。此时整窗比值不能解释为反射系数。固定入口加厚至 15 层后，主损耗三波型误差分别为 1.062%、2.991%、1.683%。该对照显示增长与吸收区设置有关，无损时亦能触发，尚不能确定具体不稳定机制。
+1. 三维点力原物理域 20×12×12 km，五阶、1 km、5 ms、记录 5.5 s。对 3、6、5、10 km 四台的总位移、纵向和横向取最差值。参考域六面各外移 9 km。下表的外移量按每面计算，默认五层吸收。要求该档及更远实测档均达标，且对解析解误差 ≤2%、相关 ≥0.999。**本配置的 1% 和 0.5% 边界误差均建议外移 4 km，2% 建议外移 2 km。** 该距离不外推到长窗或其他源台布局。
+
+| 编号 | 外移量（km） | 相对参考域最大 L₂（%） | 相对解析解最大 L₂（%） | 最低相关 |
+| --- | --- | --- | --- | --- |
+| 1 | 0 | 3.9210 | 3.9274 | 0.999313 |
+| 2 | 0，十层吸收 | 3.9538 | 3.9601 | 0.999301 |
+| 3 | 2 | 1.0429 | 1.0509 | 0.999945 |
+| 4 | 4 | 0.2669 | 0.2815 | 0.999996 |
+| 5 | 6 | 0.0441 | 0.2234 | 0.999998 |
+| 6 | 8 | 0.000034 | 0.2234 | 0.999998 |
+| 7 | 9，参考域 | — | 0.2234 | 0.999998 |
+
+### 多层宽频传播
+
+表中为五阶、水平核心区间距 166.67 m、步长 1 ms 有损模型相对 PyFK 的最大 L₂（%），逐台分别核对径向与竖向。半步变化和损耗增量误差按整窗计算。
+
+| 编号 | 模型 | 整窗 | 0.5～2 Hz | 2～3 Hz | 3～4 Hz | 4～5 Hz | 半步变化 | 损耗增量误差 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 三层 | 0.08677 | 0.03669 | 0.08506 | 0.16320 | 0.28609 | 0.02569 | 0.15696 |
+| 2 | 五层 | 0.09200 | 0.03489 | 0.08210 | 0.16089 | 0.26171 | 0.02606 | 0.46480 |
+
+有损细档、半步及无损对照的整窗和分带最大误差 0.3330%（限 2%），最低相关 0.99999974 以上，横向泄漏小于 0.00017%。半步变化和损耗增量分别满足 0.5%、10%。逐频结果见首批 `p4-layered/` 各算例的频谱 CSV。建议在这两种模型及源台条件下采用表中配置覆盖 0.5～5 Hz。
+
+水平间距从 250、200 至 166.67 m，五层整窗最大误差为 0.09866%、0.09281%、0.09200%，三层为 0.08716%、0.08673%、0.08677%。三层末两档接近，减半时间步后降至 0.08183%。时间离散有可测影响，参考解加密变化小于整窗误差。垂向与外侧渐变网格保持固定，无法单独量化两者贡献，也不能由三层数据推断水平收敛阶。
+
 ## 2026 年 12 月 31 日 P3 黏弹性复杂几何与高阶面波
 
 ### 参考解与资源预检
@@ -890,13 +962,14 @@ Environment-ready cases intentionally left unexecuted due to runtime or scratch-
 1. **Grid convergence studies**: Five-grid `meshsize` (`18³–28³`, 64 fixed receivers) shows monotonic decrease/plateau (`scale-fitted L2 = 0.0041 -> 0.0028 -> 0.0024 -> 0.0024 -> 0.0023`, `mean_l2 = 0.0039 -> 0.0030 -> 0.0027 -> 0.0026 -> 0.0026`); residual error at the finest grid is dominated by fixed timestep / PML width / source representation rather than mesh spacing.
 1. **Strict surface vs shallow source**: Strict `z = 0` free-surface point force to buried receiver is verified against reciprocity-transposed Johnson (1974) Lamb solution in `examples/verification/surface-lamb` (unfitted `rel_l2 = 5.20e-4–2.61e-3 (0.052%–0.261%)`, `corr = 0.999997–1.000000`, transverse leakage `<= 1.14e-4`). The strict surface-to-surface singular Lamb limit and refined reference checks for the 1 km baseline remain pending.
 1. **Layered interface sources**: PyFK rejects exact free-surface sources and uses a 1 m depth approximation for 0 m SEM cases. Exact 500 m interface point source was checked on 22×22×11 (0.15% vs PyFK 499.9/500.1 m); exact 1 km interface source on 50×50×25 is untested.
-1. **Finite Q & LOH variants**: Current `loh1`/`loh3` benchmarks use point forces and cannot be compared directly against original moment-tensor reference waveforms. Higher-frequency broadband multi-layer SLS remains uncovered.
+1. **Finite Q & LOH variants**: Current `loh1`/`loh3` benchmarks use point forces and cannot be compared directly against original moment-tensor reference waveforms. P4 的三层、五层宽频验证限于 0.5～5 Hz 和所测源台配置。
 1. **Multi-GPU halo exchange**: Single-GPU CUDA vs CPU-MPI consistency and single-GPU `*_mpi_cuda` rank reduction are verified; cross-GPU MPI halo exchange requires verification on hosts with `>= 2` GPUs.
 1. **Restart/resume scope**: C-PML, SLS, and station shard resume consistency (`tests/test_restart_trajectory.py`) are verified on small grids only (not large production runs).
 1. **Periodic plane-wave spatial convergence**: FP32 P-wave time-extrapolated error turns upward from 16³ to 24³ (observed order −0.28); FP64 (`--double`) eliminates this roundoff floor (`results/refinement/periodic.sh`: P `8³→24³` reaches `5.04e-7` with observed order `5.81`, S reaches `7.10e-6` with observed order `6.95`, 1D discrete modal difference `<= 3.653e-12`; `results/periodic/suite.sh`: observed 2nd-order Newmark temporal convergence `1.98–2.00` at `48³`). Oblique 3D P/S waves on smoothly deformed meshes with full non-diagonal `dxi_dx` and monotonic `N=2,3,4` spectral order convergence are verified in `examples/verification/oblique-deformed` (CUDA + 2/4/8-rank CPU MPI).
 1. **Large layered horizontal refinement**: Archived refined records end at 7.3 s; 7.3–10 s remains uncompared.
 1. **Non-uniform grid PML width**: Structured rectangular grids compute one PML width per face from actual outer element spans; asymmetric stretched meshes and 20 s stability are verified in `examples/verification/cpml-nonuniform` (`late/peak <= 1.5e-4`), and grazing-incidence reflections vs `expanded` are verified in `examples/verification/grazing` (`global=0.17%`, `max_station=1.68%`). Spatially varying PML width along a face remains unverified.
-1. **弹性与黏弹性界面范围**。弹性平面界面已验证 Zoeppritz 模式转换与超临界倏逝透射，细网格相对 L₂ 为 0.080%～0.176%。黏弹性平面界面已核对 15°、20°、25° 的 P、SV、SH 入射，最大振幅比误差为 0.0076321%，最大牵引误差为 0.32630%。曲面材料界面已验证弹性背景中的弹性球形异常体（P2）和有限 Q 球形异常体（P3）。尚未验证有损背景中的球形异常体、任意曲面或各向异性介质界面。
+1. **C-PML 长窗稳定性**。上述短窗结果不能外推到 P4 的横向周期斜入射波包。五层吸收区在 55°、1 Hz 下的 P、SV、SH 三种波型均出现非有限值。2 Hz 无损对照也出现晚时增长。三维点力的边界外移建议仅适用于所测 5.5 s 记录和源台布局。
+1. **弹性与黏弹性界面范围**。弹性平面界面已验证 Zoeppritz 模式转换与超临界倏逝透射，细网格相对 L₂ 为 0.080%～0.176%。P1 黏弹性平面界面已核对 15°、20°、25° 的 P、SV、SH 入射，最大振幅比误差为 0.0076321%，最大牵引误差为 0.32630%。P4 五类临界过渡的解析对照均达标。超临界 P 透射 P、SV 透射 SV、SH 透射 SH 的步长从 2 ms 减至 1 ms 时，波形变化超过 0.5%，尚未确认时间收敛。曲面材料界面已验证弹性背景中的弹性球形异常体（P2）和有限 Q 球形异常体（P3）。尚未验证有损背景中的球形异常体、任意曲面或各向异性介质界面。
 1. **Material discontinuities & fluid limit**: Material evaluation relies on interior-probe one-sided sampling without per-cell material tags (inspect `unresolved` entries on steep gradients or thin layers). Trilinear 8-node hexahedra cannot represent intra-element discontinuities. The elastic kernel skips `mu <= 0`, so `vs = 0` alone does not model fluid acoustics or fluid-solid coupling.
 1. **Interface strain representation**: `station_output` and `sem_wavefield2vtk_detail` preserve per-element strain discontinuities across welded solid interfaces with different moduli, while `sem_wavefield2vtk` cell-averages per element.
 1. **External reference & plotting dependencies**:

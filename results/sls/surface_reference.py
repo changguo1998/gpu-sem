@@ -28,7 +28,7 @@ def predict(data, layers, spacing, *, tensor=False, refinement=1):
         pmax=1.0,
         samples_before_first_arrival=100,
         sls_times=data["tau_times"].reshape(len(layers), 3, 3),
-        sls_reference_hz=2.0 if tensor else 1.0,
+        sls_reference_hz=float(data.get("reference_hz", 2.0 if tensor else 1.0)),
     )
     greens = calculate_gf(config)
     # One newton in dynes. The sampled source already contains the force amplitude.
@@ -82,8 +82,12 @@ if __name__ == "__main__":
         np.load(directory / f"{name}.npz") as data,
         np.load(directory / f"{name}-layers.npz") as params,
     ):
+        extra = {}
+        if "reference_hz" in data:
+            extra["long"] = predict(data, params["layers"], 0.0125, refinement=2)
         np.savez(
             directory / f"{name}-reference.npz",
             base=predict(data, params["layers"], 0.025),
             fine=predict(data, params["layers"], 0.0125),
+            **extra,
         )

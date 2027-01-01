@@ -545,6 +545,7 @@ def propagate(
     *,
     stations_only=False,
     archive=None,
+    cpml_fields=None,
 ):
     """Run one single-rank packet, optionally returning full fields in memory."""
     nx_elements, ny_elements, nz_elements = dimensions
@@ -673,6 +674,9 @@ def propagate(
             field.create_dataset("tau_sigma", data=tau_sigma_arr, compression=None)
             field.create_dataset("tau_epsilon_mu", data=tau_emu_arr, compression=None)
             field.create_dataset("tau_epsilon_kappa", data=tau_eka_arr, compression=None)
+            if cpml_fields is not None:
+                for name, values in cpml_fields.items():
+                    field.create_dataset(name, data=values, compression=None)
 
         # A local socket transfers the initial and final state without checkpoint or snapshot files.
         parent, child = socket.socketpair()

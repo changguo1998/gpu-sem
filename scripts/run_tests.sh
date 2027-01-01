@@ -295,6 +295,18 @@ register_entry "results" "sls-controls" "none" "SLS spectral controls on two rec
 	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -m results.sls.spectrum"
 register_entry "results" "sls-history-stations" "gpu-fp64" "SLS historical meshes with station output" \
 	"'${PYTHON_BIN}' -m results.sls.propagation \"\${RUN_LOG_DIR}/sls-history\" cuda"
+register_entry "results" "sls-p4-reference" "ref-venv" "SLS packet and PyFK reference convergence" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.p4 reference \"\${RUN_LOG_DIR}/p4-reference\""
+register_entry "results" "sls-p4-preflight" "gpu-release" "SLS resource pilots" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.p4 preflight \"\${RUN_LOG_DIR}/p4-preflight\""
+register_entry "results" "sls-cpml-packets" "gpu-release" "SLS C-PML reflection versus expanded packets" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.p4 packets \"\${RUN_LOG_DIR}/p4-packets\""
+register_entry "results" "sls-cpml-distance" "gpu-release" "SLS station error versus boundary distance" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.p4 distance \"\${RUN_LOG_DIR}/p4-distance\""
+register_entry "results" "sls-critical-interface" "gpu-release" "SLS critical and postcritical conversion" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.p4 critical \"\${RUN_LOG_DIR}/p4-critical\""
+register_entry "results" "sls-layered-broadband" "gpu-ref-venv" "SLS multilayer broadband response and loss increment" \
+	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.p4 layered \"\${RUN_LOG_DIR}/p4-layered\""
 register_entry "results" "sls-geometry-reference" "ref-venv" "SLS geometry-reference" \
 	"OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.scattering reference \"\${RUN_LOG_DIR}/scattering-reference\" && OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.modes reference \"\${RUN_LOG_DIR}/modes-reference\" && OPENBLAS_NUM_THREADS=1 '${PYTHON_BIN}' -u -m results.sls.tilted reference \"\${RUN_LOG_DIR}/tilted-reference\""
 register_entry "results" "sls-geometry-preflight" "gpu-release" "SLS geometry-preflight" \
